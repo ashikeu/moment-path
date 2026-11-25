@@ -246,3 +246,66 @@ material privacy, security, cost or architectural consequence was raised separat
   build of the same package name could obtain tokens for this OAuth client. Acceptable while the
   app is pre-release; the debug client should be removed before public release.
 - **Consequence:** a real release keystore is still required before publishing — tracked as I-20.
+
+---
+
+## Phase 2 implementation decisions
+
+Engineering choices made under section 30.3 while implementing approved scope. Recorded for
+traceability. Anything with material security or privacy consequence is spelled out, because
+these are the decisions most worth re-examining later.
+
+### D-20 — Access token lifetime 15 minutes, refresh token 30 days
+- **Status:** engineering decision, configurable
+- Short access tokens limit the damage from a captured one, while the revocable refresh token
+  carries the long-lived part of the session. Both are configuration, not constants.
+
+### D-21 — Access tokens carry only identifiers
+- **Status:** engineering decision, privacy-motivated
+- The JWT contains the user id, the session id and a `jti`. No email, no display name, no
+  location. A JWT is readable by anyone holding it, so every extra claim is data published to
+  the device and to anything that intercepts it.
+
+### D-22 — Replay of a rotated refresh token revokes every session for that user
+- **Status:** engineering decision, security-motivated
+- Presenting an already-rotated token means it was captured, because the legitimate client holds
+  the newer one. At that moment attacker and victim cannot be told apart, so the whole family is
+  revoked and the user signs in again. Reported as `session_revoked` rather than a distinct code,
+  so a caller holding a stolen token is not told the theft was detected.
+
+### D-23 — Device-side renewal is single-flight
+- **Status:** engineering decision, follows directly from D-22
+- Because the server treats reuse as theft, two parallel refreshes from the same device would
+  revoke the account its own sessions. One shared future prevents it, and a test drives three
+  concurrent renewals to prove the token is sent once.
+
+### D-24 — Sign-out is idempotent and silent about unknown tokens
+- **Status:** engineering decision, security-motivated
+- Always 204. Reporting whether the token existed would turn sign-out into an oracle for testing
+  whether a captured refresh token is still live.
+
+### D-25 — Rate limits moved from constants to configuration
+- **Status:** engineering decision
+- Discovered while testing: the integration suite exceeded its own authentication limiter. The
+  right limit depends on deployment and on how many users share an egress IP, and the suite needs
+  to drive the limiter deliberately. Constants would have meant either a flaky suite or an
+  untested limiter; the limiter now has tests for both the allowed and the rejected path.
+
+### D-26 — Developer tools reachable while signed out
+- **Status:** engineering decision, fixes a latent deadlock
+- The diagnostics and server-address screens are allowed by the router when signed out. If the
+  API is unreachable, sign-in is exactly what fails, so gating the screen that fixes the server
+  address behind a successful sign-in would have locked the developer out of the fix.
+
+### D-27 — Kotlin incremental compilation disabled
+- **Status:** `TEMPORARY` workaround, tracked as I-22
+- The Kotlin compiler fails reproducibly on this machine while closing its incremental caches for
+  `google_sign_in_android`. It survives a clean, a cache delete and a Gradle daemon stop, so it is
+  not stale state. `kotlin.incremental=false` in `android/gradle.properties`, with the reason in a
+  comment there. Only plugin modules compile Kotlin, so the cost is a few seconds per build.
+
+### D-28 — Separate test database, migrated by the test host
+- **Status:** engineering decision
+- Integration tests run against `MomentPath_Tests` rather than the development database, and the
+  host migrates it on start-up. Tests therefore never write rows into the database being used for
+  development, and the schema under test is always current.

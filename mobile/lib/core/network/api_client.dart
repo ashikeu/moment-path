@@ -130,7 +130,13 @@ class _FailureMappingInterceptor extends Interceptor {
   }
 }
 
-final dioProvider = Provider<Dio>((ref) {
+/// Builds an API client with the standard interceptor chain.
+///
+/// Shared so that the unauthenticated and authenticated clients cannot drift apart in base URL
+/// handling, timeouts, failure mapping or diagnostics. [additional] interceptors are appended
+/// last, which means the diagnostics log records the original failure as well as any retry a
+/// later interceptor performs.
+Dio buildApiDio(Ref ref, {List<Interceptor> additional = const []}) {
   final dio = Dio(
     BaseOptions(
       connectTimeout: AppConfig.apiConnectTimeout,
@@ -150,12 +156,16 @@ final dioProvider = Provider<Dio>((ref) {
     _BaseUrlInterceptor(ref),
     _FailureMappingInterceptor(),
     _DiagnosticsInterceptor(ref),
+    ...additional,
   ]);
 
   ref.onDispose(dio.close);
 
   return dio;
-});
+}
+
+/// The unauthenticated client: health checks, and the authentication endpoints themselves.
+final dioProvider = Provider<Dio>((ref) => buildApiDio(ref));
 
 /// Unwraps a Dio call into either a value or a thrown [ApiFailure].
 ///

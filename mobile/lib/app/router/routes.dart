@@ -9,6 +9,12 @@ abstract final class Routes {
   static const String earthMate = '/mates';
   static const String profile = '/profile';
 
+  /// Shown while stored tokens are read at launch, so a signed-in user never sees the sign-in
+  /// screen flash past.
+  static const String splash = '/splash';
+
+  static const String signIn = '/sign-in';
+
   static const String settings = '/settings';
   static const String developerSettings = '/settings/developer';
   static const String diagnostics = '/settings/diagnostics';

@@ -6,8 +6,8 @@ using MomentPath.Contracts.Diagnostics;
 
 namespace MomentPath.Api.IntegrationTests;
 
+[Collection(ApiIntegrationCollection.Name)]
 public sealed class DiagnosticsEndpointTests(MomentPathApiFactory factory)
-    : IClassFixture<MomentPathApiFactory>
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);

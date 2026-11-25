@@ -115,6 +115,7 @@ Written during Phase 1, because there is now real implementation to describe:
 | `API.md` | versioning, response and error contract, rate limiting, tunnel and TLS handling |
 | `DATABASE.md` | SQL Server conventions, current schema, migrations, on-device SQLite schema |
 | `TESTING.md` | how to run the suites, what each test protects, actual observed results |
+| `AUTHENTICATION.md` | the Google sign-in flow, session model, rotation and replay handling, secrets and Android OAuth configuration |
 
 The remaining feature documents (`LOCATION_TRACKING.md`, `OFFLINE_SYNC.md`,
 `PRIVACY_AND_SECURITY.md`, `DEPLOYMENT.md`, `COSTS.md`, `LIMITATIONS.md`) are created as their

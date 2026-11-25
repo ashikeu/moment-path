@@ -163,5 +163,75 @@ signer DN `C=US, O=Android, CN=Android Debug`.
 
 ## Phase 2 — Google Authentication and User Foundation
 
-**Status: not started.** Blocked on I-19 (OAuth fingerprint mismatch) before device sign-in can
-work.
+**Status: complete except for manual device sign-in** (see below). Completed 2026-11-25.
+
+### Backend delivered
+
+| Item | Detail |
+|---|---|
+| Google verification | `GoogleIdTokenVerifier` using Google's own `GoogleJsonWebSignature.ValidateAsync`, with the audience supplied explicitly — without it the library accepts a token minted for any Google client |
+| Identity | Account found or created by the `sub` claim; profile fields read from the verified token, never from the request body |
+| Duplicate prevention | The unique index on `(Provider, Subject)`, with the store translating the constraint violation into the existing account |
+| Sessions | 15-minute HS256 access token carrying only user id, session id and `jti`; 30-day refresh token stored as a SHA-256 hash only |
+| Rotation | Every refresh issues a new session and retires the old one; a replayed token revokes **every** session for that user |
+| Endpoints | `POST /auth/google`, `POST /auth/refresh`, `POST /auth/signout` (always 204), `GET /users/me` |
+| Hardening | Dedicated 20-per-5-minute limiter on `/auth/*`; 30-second clock skew instead of the 5-minute default; `MapInboundClaims = false`; options validated with `ValidateOnStart` |
+| Secrets | Signing key is 48 bytes of randomness in `dotnet user-secrets`, never in the repository; the app refuses to start without it |
+
+### Flutter delivered
+
+| Item | Detail |
+|---|---|
+| Google Sign-In | `google_sign_in` 7.2.0 via Credential Manager, web client ID passed as `serverClientId` |
+| Failure translation | Cancellation shows nothing; a configuration error says so explicitly rather than looking like a user mistake |
+| Token storage | `flutter_secure_storage` 11.2.0, Keystore-backed; tokens deliberately not in the Drift database |
+| Session controller | Restores at launch, renews a stale access token before the first request, and clears an expired refresh token instead of letting it fail |
+| Single-flight renewal | One shared future, so a burst of 401s triggers one refresh. Without it, parallel refreshes would trip the server's replay detection and revoke the account's own sessions |
+| HTTP | `AuthInterceptor` attaches the bearer token and retries once after renewal; a separate unauthenticated client is used for the auth endpoints so a 401 on refresh cannot trigger another refresh |
+| UI | Sign-in screen offering only Google, splash during restore, profile with real account data and confirmed sign-out, router gate |
+| Deadlock avoided | Diagnostics and server-address screens stay reachable **while signed out** — if the API is unreachable, sign-in is exactly what fails |
+
+### Tests executed — actual results
+
+```
+dotnet build MomentPath.slnx → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test MomentPath.slnx  → 34 + 84 + 30 = 148 passed, 0 failed
+flutter analyze              → No issues found!
+flutter test                 → All tests passed! (81)
+```
+
+Phase 1 totals were 103 and 52, so Phase 2 added 45 backend and 29 Flutter tests.
+
+### Three defects found by the tests and fixed
+
+1. The integration suite throttled itself against its own authentication limiter. Fixed by making
+   limits configuration-driven — which also made the limiter testable for the first time, closing
+   a gap recorded in Phase 1.
+2. Two test classes started two hosts in parallel, both migrating the same test database. Fixed
+   with a shared collection fixture.
+3. A single-flight assertion was wrong, not the code: the launch-time renewal already owned the
+   in-flight refresh, so the calls under test correctly joined it.
+
+### Verified over the wire through the ngrok tunnel
+
+| Request | Actual response |
+|---|---|
+| `GET /api/v1/users/me` with no token | `401` `{"error":{"code":"unauthenticated","message":"Authentication is required.","traceId":"0HNQB32PRKPGT:00000001"}}` |
+| `POST /api/v1/auth/google` with a bogus token | `401` `{"error":{"code":"unauthenticated","message":"Authentication failed."}}` — no reason leaked |
+| `POST /api/v1/auth/google` with an empty token | `400` `validation_failed` with per-field details on `idToken` |
+| `POST /api/v1/auth/refresh` with an unknown token | `401 unauthenticated` |
+| `POST /api/v1/auth/signout` with an unknown token | `204` — identical to a valid token, so it is not an oracle |
+
+### Not verified
+
+**Manual sign-in on a device has not been performed** (issue I-21). The live
+`GoogleJsonWebSignature` path cannot be exercised by automated tests, since that would need
+tokens signed by Google's private keys, so it is the one part of this phase resting on a manual
+check that has not happened yet. It also requires the Android OAuth client to be registered with
+the debug SHA-1 (I-18).
+
+---
+
+## Phase 3 — Location Tracking Foundation
+
+**Status: not started.** Awaiting approval.

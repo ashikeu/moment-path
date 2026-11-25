@@ -1,11 +1,17 @@
+using System.Text;
 using System.Threading.RateLimiting;
 using Asp.Versioning;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using MomentPath.Api;
 using MomentPath.Api.Diagnostics;
 using MomentPath.Api.ErrorHandling;
 using MomentPath.Application;
+using MomentPath.Application.Authentication;
 using MomentPath.Application.Diagnostics;
 using MomentPath.Contracts.Common;
 using MomentPath.Infrastructure;
@@ -95,9 +101,75 @@ try
         options.KnownProxies.Clear();
     });
 
+    var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
+        ?? throw new InvalidOperationException(
+            $"Configuration section '{JwtOptions.SectionName}' is missing. The API cannot issue " +
+            "or validate sessions without it.");
+
+    builder.Services
+        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
+        {
+            // Claim names stay exactly as issued. The default inbound mapping rewrites `sub` to a
+            // long WS-Federation URI, which makes the claim we read depend on framework
+            // behaviour rather than on what we put in the token.
+            options.MapInboundClaims = false;
+
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidIssuer = jwtOptions.Issuer,
+                ValidateAudience = true,
+                ValidAudience = jwtOptions.Audience,
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = new SymmetricSecurityKey(
+                    Encoding.UTF8.GetBytes(jwtOptions.SigningKey)),
+                ValidateLifetime = true,
+
+                // The default five minutes is far too generous for a 15-minute token: it would
+                // keep an expired access token working for a third of its lifetime again.
+                ClockSkew = TimeSpan.FromSeconds(30),
+
+                ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+                NameClaimType = JwtRegisteredClaimNames.Sub,
+            };
+
+            options.Events = new JwtBearerEvents
+            {
+                OnAuthenticationFailed = context =>
+                {
+                    // Logged without the token itself. A failed validation is routine (expiry),
+                    // so this is a warning rather than an error.
+                    Log.Warning(
+                        "Access token rejected on {Path}: {Reason}",
+                        context.HttpContext.Request.Path.Value,
+                        context.Exception.GetType().Name);
+
+                    return Task.CompletedTask;
+                },
+            };
+        });
+
+    builder.Services.AddAuthorization();
+
+    var rateLimits = builder.Configuration
+        .GetSection(RateLimitOptions.SectionName)
+        .Get<RateLimitOptions>() ?? new RateLimitOptions();
+
     builder.Services.AddRateLimiter(options =>
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+        options.AddPolicy(RateLimitPolicies.Authentication, context =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = rateLimits.AuthenticationPermitLimit,
+                    Window = rateLimits.AuthenticationWindow,
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                }));
 
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
         {
@@ -106,8 +178,8 @@ try
             return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
                 new FixedWindowRateLimiterOptions
                 {
-                    PermitLimit = 300,
-                    Window = TimeSpan.FromMinutes(1),
+                    PermitLimit = rateLimits.GlobalPermitLimit,
+                    Window = rateLimits.GlobalWindow,
                     QueueLimit = 0,
                     QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                 });
@@ -194,6 +266,9 @@ try
     // Deliberately no HTTPS redirection: the device reaches this API over the ngrok tunnel,
     // which already provides TLS and forwards plain HTTP to localhost. A redirect here would
     // bounce the device to an https://localhost URL that does not exist on the phone.
+    app.UseAuthentication();
+    app.UseAuthorization();
+
     app.UseRateLimiter();
 
     app.MapControllers();

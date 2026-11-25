@@ -44,11 +44,14 @@ inflated.
 
 | Req | Requirement | Architecture | Implementation | Tests | Status |
 |---|---|---|---|---|---|
-| A-01 | Google Sign-In is the only authentication method | — | — | — | Approved, not implemented |
-| A-02 | No password, forgot-password or reset-password flows anywhere | — | — | code review and test absence | Approved, not implemented |
-| A-03 | Backend independently verifies Google ID tokens: signature, issuer, audience, expiry, subject | ARCHITECTURE 2.6 | — | invalid, expired, wrong-audience, wrong-issuer token tests | Approved, not implemented |
-| A-04 | Google `sub` is the identity key, never email | DATABASE 3 | `ExternalIdentity`, unique index on (Provider, Subject), non-unique email index | `ExternalIdentityTests` | **Data model verified**; sign-in flow not implemented |
-| A-05 | Backend issues its own session: short JWT plus hashed opaque refresh token, rotation, reuse detection, revocation | ARCHITECTURE 2.6, DATABASE 3 | `UserSession` (hash-only storage, rotation chain) | `UserSessionTests` (12 tests incl. replay detection) | **Domain verified**; token issuing not implemented |
+| A-01 | Google Sign-In is the only authentication method | AUTHENTICATION 1 | `AuthController`, `SignInScreen`, `AuthController.cs` | `a signed-out user is sent to the sign-in screen` | **Verified** 2026-11-25 |
+| A-02 | No password, forgot-password or reset-password flows anywhere | AUTHENTICATION 1 | no such code exists | `the sign-in screen offers only Google` — asserts absence of every such affordance and of any text input | **Verified** 2026-11-25 |
+| A-03 | Backend independently verifies Google ID tokens: signature, issuer, audience, expiry, subject | AUTHENTICATION 3 | `GoogleIdTokenVerifier` using `GoogleJsonWebSignature.ValidateAsync` with explicit audience | `SignIn_RejectsEveryKindOfBadToken` (7 rejection classes), `SignIn_RejectsATokenGoogleDoesNotVerify` | **Implemented and tested through the abstraction**; the live Google path awaits manual device sign-in (I-21) |
+| A-04 | Google `sub` is the identity key, never email | AUTHENTICATION 4, DATABASE 3 | `ExternalIdentity`, unique index on (Provider, Subject), non-unique email index, `AuthenticationStore.LinkOrGetExistingAsync` | `ReturningSignIn_TreatsADifferentSubjectAsADifferentPerson`, `SignIn_ConcurrentFirstTimeRequestsCreateExactlyOneAccount` | **Verified** 2026-11-25 |
+| A-05 | Backend issues its own session: short JWT plus hashed opaque refresh token, rotation, reuse detection, revocation | AUTHENTICATION 5–6 | `JwtTokenService`, `AuthenticationService`, `UserSession` | `UserSessionTests`, `AuthenticationServiceTests` (rotation, replay, expiry), `AuthenticationEndpointTests` | **Verified** 2026-11-25 |
+| A-07 | Session tokens stored in platform secure storage, never alongside ordinary settings | AUTHENTICATION 10 | `TokenStore` on `flutter_secure_storage` | `auth_tokens_test.dart`, `auth_controller_test.dart` restore cases | **Verified** 2026-11-25 |
+| A-08 | Device must never refresh twice in parallel (server treats reuse as theft) | AUTHENTICATION 6 | `AuthController.forceRefresh` single-flight | `concurrent renewals send the refresh token exactly once` | **Verified** 2026-11-25 |
+| A-09 | Authentication endpoints rate limited separately from the rest | API 4, AUTHENTICATION 8 | `RateLimitOptions`, `RateLimitPolicies.Authentication` | `Authentication_RejectsBeyondItsLimitWithTheStandardEnvelope`, `HealthEndpointsAreExemptFromThrottling` | **Verified** 2026-11-25 |
 | A-06 | Release keystore SHA-1 registered for Google OAuth | DECISION D-18 | signing config wired | release APK inspected with `apksigner` | **Blocked** on I-19 — fingerprint mismatch |
 
 ## Your Path — tracking and journeys

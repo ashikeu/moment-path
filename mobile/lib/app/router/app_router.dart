@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/auth/presentation/sign_in_screen.dart';
+import '../../features/auth/state/auth_controller.dart';
 import '../../features/diagnostics/presentation/diagnostics_screen.dart';
 import '../../features/earth_mate/presentation/earth_mate_screen.dart';
 import '../../features/globe/presentation/globe_screen.dart';
@@ -24,14 +26,66 @@ import 'routes.dart';
 /// route of that area's branch, never as a top-level route. A top-level push would cover the
 /// shell and dispose the branch's state.
 final appRouterProvider = Provider<GoRouter>((ref) {
+  // Bridges auth state into something GoRouter can listen to. The router itself is not rebuilt
+  // when auth changes, because recreating it would throw away every branch's navigation state.
+  final authChanged = ValueNotifier<int>(0);
+
+  ref.listen<AuthState>(authControllerProvider, (previous, next) {
+    if (previous?.status != next.status) {
+      authChanged.value++;
+    }
+  });
+
+  ref.onDispose(authChanged.dispose);
+
   return GoRouter(
     initialLocation: Routes.momentAndPath,
+    refreshListenable: authChanged,
+
+    /// Keeps unauthenticated users out of the product areas, and signed-in users off the
+    /// sign-in screen, without each screen having to check for itself.
+    redirect: (context, state) {
+      final status = ref.read(authControllerProvider).status;
+      final location = state.matchedLocation;
+
+      if (status == AuthStatus.initializing) {
+        return location == Routes.splash ? null : Routes.splash;
+      }
+
+      if (status == AuthStatus.signedOut) {
+        // The developer tools stay reachable while signed out on purpose. If the API is
+        // unreachable, sign-in is exactly what fails, and gating the one screen that can fix
+        // the server address behind a successful sign-in would be a deadlock.
+        const allowedWhileSignedOut = {
+          Routes.signIn,
+          Routes.developerSettings,
+          Routes.diagnostics,
+        };
+
+        return allowedWhileSignedOut.contains(location) ? null : Routes.signIn;
+      }
+
+      // Signed in: the splash and sign-in screens have nothing left to do.
+      if (location == Routes.signIn || location == Routes.splash) {
+        return Routes.momentAndPath;
+      }
+
+      return null;
+    },
 
     // Flutter restores this after process death, so the user returns to where they were rather
     // than to the first tab.
     restorationScopeId: 'moment_path_router',
 
     routes: [
+      GoRoute(
+        path: Routes.splash,
+        builder: (context, state) => const AuthSplashScreen(),
+      ),
+      GoRoute(
+        path: Routes.signIn,
+        builder: (context, state) => const SignInScreen(),
+      ),
       StatefulShellRoute.indexedStack(
         // Required by go_router whenever any branch declares one: the shell owns the scope the
         // branches restore into.

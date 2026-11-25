@@ -7,6 +7,8 @@ import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/data/local/dao/outbox_dao.dart';
 import 'package:moment_path/data/local/providers.dart';
 
+import '../support/auth_test_doubles.dart';
+
 /// Navigation and state-preservation tests.
 ///
 /// The approved specification requires that switching between Your Moment and Your Path does not
@@ -40,6 +42,10 @@ void main() {
           databaseProvider.overrideWithValue(database),
           initialApiBaseUrlOverrideProvider.overrideWithValue(null),
           outboxCountsProvider.overrideWith((ref) => Stream.value(counts)),
+
+          // These tests are about navigation, so the session is fixed as signed in. Without
+          // this the router would correctly redirect every one of them to the sign-in screen.
+          signedInAuthOverride,
         ],
         child: const MomentPathApp(),
       ),
@@ -135,7 +141,9 @@ void main() {
       expect(find.byType(NavigationBar), findsOneWidget);
     }
 
-    expect(find.text('Not signed in'), findsOneWidget);
+    // Signed in via the override, so the profile screen shows the account rather than a
+    // not-signed-in state.
+    expect(find.text('Test User'), findsOneWidget);
   });
 
   testWidgets('settings opens above the shell and hides the navigation bar',

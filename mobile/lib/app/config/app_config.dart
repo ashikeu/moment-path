@@ -31,6 +31,28 @@ class AppConfig {
     defaultValue: true,
   );
 
+  /// The OAuth **web** client ID, passed to Google as `serverClientId`.
+  ///
+  /// Google then issues an ID token whose audience is the backend, which is exactly what the
+  /// backend verifies. An OAuth client ID is public by design — it ships inside every APK — so
+  /// it is configuration, not a secret. The client *secret* is never needed by this
+  /// architecture and must never appear in the app.
+  static const String googleServerClientId = String.fromEnvironment(
+    'MOMENTPATH_GOOGLE_SERVER_CLIENT_ID',
+    defaultValue:
+        '317773376438-6ccc1v16risuv59e2omcuohq5sd0eqmb.apps.googleusercontent.com',
+  );
+
+  /// A human-readable label for this device, shown in session management.
+  ///
+  /// Deliberately not a device fingerprint: it is never used for authorization, and collecting
+  /// a hardware identifier would be exactly the unnecessary personal data the specification
+  /// says to avoid.
+  static const String deviceLabel = String.fromEnvironment(
+    'MOMENTPATH_DEVICE_LABEL',
+    defaultValue: 'Android device',
+  );
+
   /// How long a single API call may take before it is abandoned. Generous, because the request
   /// path is device, mobile network, ngrok tunnel, then localhost.
   static const Duration apiConnectTimeout = Duration(seconds: 15);

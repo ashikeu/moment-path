@@ -66,9 +66,21 @@ appears in the response body.
 
 ## 4. Rate limiting
 
-A global fixed-window limiter: 300 requests per minute, partitioned by client IP, no queue.
-Rejections return `429` with the standard envelope and a `Retry-After` header. Health endpoints
-are exempt, because the diagnostics screen polls them.
+Two fixed-window limiters, both partitioned by client IP with no queue:
+
+| Policy | Limit | Applies to |
+|---|---|---|
+| global | 300 / minute | every endpoint |
+| `authentication` | 20 / 5 minutes | `/api/v1/auth/*` |
+
+Rejections return `429` with the standard envelope, code `rate_limited`, and a `Retry-After`
+header. Health endpoints are exempt, because the diagnostics screen polls them: throttling them
+would break the one tool for diagnosing a connectivity problem exactly when it is needed.
+
+Both limits come from the `RateLimits` configuration section rather than being constants. The
+right value depends on deployment and on how many users share an egress IP, and the integration
+suite needs to drive the limiter deliberately. Hard-coded limits would have meant either a
+flaky suite or an untested limiter.
 
 Client IP is resolved from forwarded headers, so the limiter partitions by real device rather
 than by the tunnel.
@@ -91,6 +103,12 @@ development accommodations that must be revisited before any real deployment.
 | GET | `/health/live` | none | Liveness. Runs no checks, so it answers while SQL Server is down |
 | GET | `/health/db` | none | Readiness, including SQL Server connectivity |
 | GET | `/openapi/v1.json` | none, Development only | Generated OpenAPI document, one per API version |
+| POST | `/api/v1/auth/google` | none | Exchange a Google ID token for a session; creates the account on first use |
+| POST | `/api/v1/auth/refresh` | none | Rotate the refresh token |
+| POST | `/api/v1/auth/signout` | none | Revoke a session; always 204 |
+| GET | `/api/v1/users/me` | bearer | The profile of the signed-in owner |
+
+See `AUTHENTICATION.md` for the session model, rotation and replay handling.
 
 Health payloads carry structured per-check results so the in-app diagnostics screen can show
 which dependency failed. They deliberately **discard** the health checks' own descriptions and

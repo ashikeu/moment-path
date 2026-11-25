@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using MomentPath.Application.Authentication;
+using MomentPath.Infrastructure.Authentication;
 using MomentPath.Infrastructure.Persistence;
 
 namespace MomentPath.Infrastructure;
@@ -49,6 +52,38 @@ public static class InfrastructureServiceCollectionExtensions
             .AddDbContextCheck<MomentPathDbContext>(
                 name: "sqlserver",
                 tags: ["db", "ready"]);
+
+        services.AddAuthenticationInfrastructure();
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers Google token verification, session token issuing, and the authentication store.
+    /// </summary>
+    /// <remarks>
+    /// Both options objects are validated with <c>ValidateOnStart</c>. A missing or too-short JWT
+    /// signing key, or a missing Google client ID, therefore fails at start-up rather than on the
+    /// first sign-in attempt, where it would look like a client bug.
+    /// </remarks>
+    private static IServiceCollection AddAuthenticationInfrastructure(
+        this IServiceCollection services)
+    {
+        services.AddOptions<GoogleAuthOptions>()
+            .BindConfiguration(GoogleAuthOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddOptions<JwtOptions>()
+            .BindConfiguration(JwtOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.TryAddSingleton(TimeProvider.System);
+
+        services.AddSingleton<IGoogleIdTokenVerifier, GoogleIdTokenVerifier>();
+        services.AddSingleton<ITokenService, JwtTokenService>();
+        services.AddScoped<IAuthenticationStore, AuthenticationStore>();
 
         return services;
     }

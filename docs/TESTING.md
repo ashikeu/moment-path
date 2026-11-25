@@ -9,11 +9,12 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 103 tests. Requires the local SQL Server instance to be running.
+# Backend: 148 tests. Requires the local SQL Server instance to be running.
+# Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 52 tests. No external dependencies.
+# Flutter: 81 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -24,7 +25,7 @@ flutter test
 | Project | Scope |
 |---|---|
 | `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection |
-| `MomentPath.Application.UnitTests` | The log redaction policy |
+| `MomentPath.Application.UnitTests` | The log redaction policy, and the full session lifecycle: sign-in, rotation, replay, expiry, sign-out |
 | `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, plus the exception handler |
 
 Integration tests run against the **real SQL Server instance**, with nothing stubbed. If the
@@ -39,6 +40,9 @@ that passes while the database is down tests nothing.
 | `test/core/network/api_failure_test.dart` | Mapping of the server error envelope, transport failures, and responses that did not come from the API |
 | `test/core/network/api_environment_test.dart` | Base URL normalisation and validation |
 | `test/app/navigation_state_test.dart` | Navigation, state preservation across product areas, settings layering, sync banner |
+| `test/app/auth_gate_test.dart` | The auth gate, the sign-in screen offering only Google, diagnostics reachable before sign-in, profile and sign-out confirmation |
+| `test/features/auth/auth_controller_test.dart` | Session restore, sign-in outcomes, single-flight renewal, refusal handling |
+| `test/features/auth/auth_tokens_test.dart` | Token expiry margins and serialisation |
 
 ## 4. Tests that exist because a specific requirement demanded them
 
@@ -58,6 +62,17 @@ These are the ones worth protecting; deleting them would silently remove a guara
 | Queued work must survive process death | `recoverStaleInFlight returns entries abandoned by a killed process to pending` |
 | Switching Moment/Path must not lose context | `keeps the Moment/Path selection after visiting another product area` |
 | The error envelope must be uniform | `UnmatchedRoute_ReturnsTheStandardErrorEnvelope`, `ErrorEnvelope_IsJsonEvenForFrameworkLevelFailures` |
+| Google Sign-In must be the only method | `the sign-in screen offers only Google` asserts that no password, email, sign-up or forgot-password text exists, and that there is no text input at all |
+| Email must never be the identity key | `ReturningSignIn_TreatsADifferentSubjectAsADifferentPerson`: same email, different subject, two accounts |
+| Concurrent first sign-ins must not duplicate an account | `SignIn_ConcurrentFirstTimeRequestsCreateExactlyOneAccount`: five parallel requests, one account |
+| A replayed refresh token must kill the whole family | `Refresh_ReplayingARotatedTokenInvalidatesTheWholeFamily` asserts the legitimate newer token dies too |
+| The device must never refresh twice in parallel | `concurrent renewals send the refresh token exactly once`. Without it a burst of 401s would revoke the account its own sessions |
+| Sign-out must not be an oracle | `SignOut_AnswersIdenticallyForAnUnknownToken`: 204 either way |
+| A rejected token must leak no reason | `SignIn_RejectsATokenGoogleDoesNotVerify` asserts the response mentions neither signature nor stub |
+| The ID token must never be echoed back | `SignIn_NeverEchoesTheIdTokenBack` |
+| An unsigned or foreign-signed JWT must be refused | `CurrentUser_RejectsATokenSignedWithTheWrongKey` |
+| Rate limiting must actually reject, in the standard envelope | `Authentication_RejectsBeyondItsLimitWithTheStandardEnvelope` |
+| Health checks must stay usable under throttling | `HealthEndpointsAreExemptFromThrottling` |
 
 The navigation test is also a rehearsal for the Phase 10 feed-restoration requirement: it
 exercises the same `StatefulShellRoute` branch-preservation mechanism that the Moments feed will
@@ -68,11 +83,13 @@ depend on, before any feature relies on it.
 ```
 dotnet build MomentPath.slnx   → Build succeeded. 0 Warning(s), 0 Error(s)
 dotnet test MomentPath.slnx    → Passed: 34  (Domain.UnitTests)
-                                 Passed: 59  (Application.UnitTests)
-                                 Passed: 10  (Api.IntegrationTests)
-                                 Failed: 0, Total: 103
+                                 Passed: 84  (Application.UnitTests)
+                                 Passed: 30  (Api.IntegrationTests)
+                                 Failed: 0, Total: 148
 flutter analyze                → No issues found!
-flutter test                   → All tests passed! (52)
+flutter test                   → All tests passed! (81)
+
+Phase 1 figures, for comparison: 103 backend, 52 Flutter.
 ```
 
 Two defects were found by these tests rather than by inspection, and fixed:
@@ -83,12 +100,28 @@ Two defects were found by these tests rather than by inspection, and fixed:
 2. `UseExceptionHandler()` requires an explicitly configured fallback. Without it the host threw
    during start-up, which the integration tests surfaced immediately.
 
+### Defects the Phase 2 tests found
+
+1. The integration suite throttled itself. The authentication limiter is tight by design and
+   the suite exceeded it. Fixed by making limits configuration-driven, which also made the
+   limiter testable for the first time.
+2. Two test classes started two hosts in parallel, both migrating the same test database.
+   Fixed with a shared collection fixture, so the schema is migrated once per run.
+3. One single-flight assertion was wrong, not the code: the launch-time renewal already owned
+   the in-flight refresh, so the three calls under test correctly joined it. The test now
+   starts from a usable access token.
+
 ## 6. Known gaps
 
 - No widget test yet for the diagnostics screen, because it needs a faked HTTP layer; the
   failure-mapping logic beneath it is covered.
-- No test asserting rate-limit rejection shape; the limiter is configured but a test would need
-  301 requests to trigger it. Worth adding when limits become per-endpoint.
+- **The live Google token verification path is not covered.** Exercising
+  `GoogleJsonWebSignature.ValidateAsync` would require tokens signed by Google private keys.
+  The integration suite substitutes only the verifier; everything else is production code.
+  This path is covered by manual sign-in on a device, and is not recorded as verified until
+  that has actually been done.
+- No end-to-end test of the `AuthInterceptor` retry-once behaviour. The single-flight renewal
+  it depends on is covered directly.
 - Coverage is not measured yet. `coverlet.collector` is present on the backend test projects.
 
 ## 7. Operational note
