@@ -78,17 +78,90 @@ not a problem now.
 
 ## Phase 1 — Foundation
 
-**Status: approved, not yet started.** No Phase 1 code has been written.
+**Status: complete except for one item blocked on a user decision** (release signing, see
+below). Completed 2026-11-25.
 
-Approved scope: backend solution wiring on .NET 10; EF Core and SQL Server connectivity with
-`Integrated Security`; the first migration (Users, ExternalIdentities, Sessions) honouring
-A-01 to A-05; Serilog structured logging with token, secret and GPS redaction; global
-exception handling with a consistent error envelope and stable error codes; API versioning;
-health endpoints; rate-limiting skeleton; Flutter foundation (Riverpod, go_router shell,
-Drift with the shared outbox, Dio with interceptors, design tokens, shared UX state
-widgets); `--dart-define` configuration with the runtime ngrok override; an in-app
-diagnostics view; a real release keystore and signing configuration; and test projects
-wired with genuinely executed tests.
+### Backend delivered
 
-Acceptance: the release APK on a physical device reaches `/health/db` through ngrok against
-local SQL Server, with evidence captured.
+| Item | Detail |
+|---|---|
+| Target framework | `net10.0` across all 8 projects |
+| Packages | Pinned to exact versions, no floating ranges: EF Core 10.0.15, Serilog.AspNetCore 11.0.0, Asp.Versioning 10.2.1 / OpenApi 10.2.3, Mvc.Testing 10.0.15 |
+| Domain | `User`, `ExternalIdentity`, `UserSession` with enforced invariants; `DomainException` |
+| Persistence | `MomentPathDbContext`, three entity configurations, initial migration applied to SQL Server |
+| Logging | Serilog to console and rolling file, with `SensitiveDataRedactor` masking coordinates, tokens, secrets and personal data; request logging never enriches headers; health polling logged at Debug so it does not bury real entries |
+| Errors | `ApiError` envelope with stable `ErrorCodes`, `GlobalExceptionHandler`, explicit fallback handler, `UseStatusCodePages`, validation mapped into the same shape |
+| API | URL-segment versioning with no implicit default, `/api/v1/ping`, `/health/live`, `/health/db`, versioned OpenAPI document |
+| Hardening | Global rate limiter (300/min per IP, health exempt), forwarded-headers handling for the tunnel, HTTPS redirection deliberately off |
+| Build | `dotnet build` — **0 warnings, 0 errors**, including four analyzer warnings found and fixed rather than suppressed |
+
+### Flutter delivered
+
+| Item | Detail |
+|---|---|
+| Packages | flutter_riverpod 3.5, go_router 18.1, dio 5.11, drift 2.35 + drift_flutter 0.3 |
+| Structure | `app/`, `core/`, `design_system/`, `data/`, `features/` as per `ARCHITECTURE.md` |
+| Design system | Spacing, radii, motion, size and colour tokens; light and dark themes from one seed; text scaling clamped to 0.8–1.6 |
+| Shared UX states | Loading, empty, error with trace id, offline, permission-denied, and an inline sync banner — all seven states the specification requires, implemented once |
+| Navigation | `StatefulShellRoute.indexedStack` with five branches, each with its own navigator and restoration scope; settings layered above the shell |
+| Local store | Drift schema v1: `app_settings` and the shared `outbox_entries` queue with backoff, single-claim, terminal retention and crash recovery |
+| Networking | Dio with base-URL, failure-mapping and diagnostics interceptors; `ApiFailure` model that distinguishes "the API refused this" from "something that is not the API answered" |
+| Configuration | `--dart-define` base URL plus a runtime override screen, so a new ngrok URL needs no rebuild (D-06) |
+| Diagnostics | In-app screen showing configuration, API and database health, server clock skew, outbox depth and the last 50 API calls |
+| Analyze | **No issues found** |
+
+### Tests executed — actual results
+
+```
+dotnet test MomentPath.slnx  → Domain.UnitTests        34 passed
+                               Application.UnitTests   59 passed
+                               Api.IntegrationTests    10 passed
+                               Failed: 0, Total: 103
+flutter test                 → All tests passed! (52)
+flutter analyze              → No issues found!
+```
+
+Integration tests run against the real SQL Server instance; nothing is stubbed.
+
+### Two defects found by the tests and fixed
+
+1. `StatefulShellRoute` lacked its own `restorationScopeId` while its branches declared theirs.
+   go_router asserts on that combination, so the whole app failed to build. The first navigation
+   test caught it.
+2. `UseExceptionHandler()` requires an explicitly configured fallback; without one the host
+   threw during start-up. The integration tests surfaced it immediately.
+
+### End-to-end verification — the acceptance criterion
+
+The full path was exercised with real requests on 2026-11-25:
+
+| Hop | Result |
+|---|---|
+| localhost → API → SQL Server | `/health/db` → `{"status":"healthy", … "checks":[{"name":"sqlserver","status":"healthy","durationMs":19.2}]}` |
+| ngrok tunnel → API → SQL Server | same healthy payload through `https://bd71-103-55-145-189.ngrok-free.app`, 21 ms total |
+| Tunnel → `/api/v1/ping` | `{"service":"moment-path-api","apiVersion":"1.0", …}` |
+| Error envelope over the wire | `/api/v1/nope` → `{"error":{"code":"not_found", … "traceId":"0HNQB2CS2UOS3:00000001"}}` |
+| Release APK | Built with the tunnel URL baked in: `app-release.apk`, 56.9 MB, `applicationId com.softechlimited.moment_path_app`, minSdk 24, targetSdk 36, ABIs arm64-v8a / armeabi-v7a / x86_64 |
+
+**Not yet confirmed:** the final hop of installing that APK on the physical device and seeing
+the diagnostics screen report healthy. The APK is built and the tunnel was verified with real
+HTTP requests, but a device install is a manual step and is **not** recorded as verified until
+it has actually been done.
+
+### Blocked within Phase 1
+
+Release signing is wired (`android/key.properties` driven, git-ignored, with a documented
+template and a debug-key fallback so the project still builds), but **no keystore was created**.
+The fingerprint supplied for the Google OAuth registration does not match any keystore on this
+machine — see issue I-19. Creating a new keystore before that is resolved would invalidate the
+registration that already exists.
+
+The release APK is therefore still debug-signed, confirmed by inspecting the artifact:
+signer DN `C=US, O=Android, CN=Android Debug`.
+
+---
+
+## Phase 2 — Google Authentication and User Foundation
+
+**Status: not started.** Blocked on I-19 (OAuth fingerprint mismatch) before device sign-in can
+work.

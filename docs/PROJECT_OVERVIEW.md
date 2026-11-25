@@ -108,7 +108,14 @@ D:\bikash project\
 | `REQUIREMENTS_TRACEABILITY.md` | requirement → architecture → implementation → test → status |
 | `PROJECT_PROGRESS.md` | phase-by-phase actual progress with evidence |
 
-Feature-specific documents (`DATABASE.md`, `API.md`, `LOCATION_TRACKING.md`,
-`OFFLINE_SYNC.md`, `PRIVACY_AND_SECURITY.md`, `TESTING.md`, `DEPLOYMENT.md`, `COSTS.md`,
-`LIMITATIONS.md`) are created as their phases begin, so that no document contains
-speculative content presented as fact.
+Written during Phase 1, because there is now real implementation to describe:
+
+| Document | Purpose |
+|---|---|
+| `API.md` | versioning, response and error contract, rate limiting, tunnel and TLS handling |
+| `DATABASE.md` | SQL Server conventions, current schema, migrations, on-device SQLite schema |
+| `TESTING.md` | how to run the suites, what each test protects, actual observed results |
+
+The remaining feature documents (`LOCATION_TRACKING.md`, `OFFLINE_SYNC.md`,
+`PRIVACY_AND_SECURITY.md`, `DEPLOYMENT.md`, `COSTS.md`, `LIMITATIONS.md`) are created as their
+phases begin, so that no document contains speculative content presented as fact.

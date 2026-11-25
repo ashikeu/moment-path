@@ -1,23 +1,236 @@
-var builder = WebApplication.CreateBuilder(args);
+using System.Threading.RateLimiting;
+using Asp.Versioning;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using MomentPath.Api.Diagnostics;
+using MomentPath.Api.ErrorHandling;
+using MomentPath.Application;
+using MomentPath.Application.Diagnostics;
+using MomentPath.Contracts.Common;
+using MomentPath.Infrastructure;
+using Serilog;
+using Serilog.Events;
 
-// Add services to the container.
+// A bootstrap logger so that failures during startup itself are not silent. Replaced below by
+// the fully configured logger once configuration and services are available.
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Information()
+    .WriteTo.Console()
+    .CreateBootstrapLogger();
 
-builder.Services.AddControllers();
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
-
-var app = builder.Build();
-
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
+try
 {
-    app.MapOpenApi();
+    var builder = WebApplication.CreateBuilder(args);
+
+    builder.Host.UseSerilog((context, services, configuration) => configuration
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services)
+        .Enrich.FromLogContext());
+
+    builder.Services.AddApplication();
+    builder.Services.AddInfrastructure(builder.Configuration);
+
+    builder.Services.AddControllers();
+
+    // Model validation failures are returned in the same envelope as every other error.
+    builder.Services.Configure<ApiBehaviorOptions>(options =>
+    {
+        options.InvalidModelStateResponseFactory = ApiErrorResults.InvalidModelState;
+    });
+
+    builder.Services
+        .AddApiVersioning(options =>
+        {
+            options.DefaultApiVersion = new ApiVersion(1, 0);
+            options.AssumeDefaultVersionWhenUnspecified = false;
+            options.ReportApiVersions = true;
+            options.ApiVersionReader = new UrlSegmentApiVersionReader();
+        })
+        .AddMvc()
+        .AddApiExplorer(options =>
+        {
+            options.GroupNameFormat = "'v'VVV";
+            options.SubstituteApiVersionInUrl = true;
+        })
+        // Registers the OpenAPI services that understand API versions, rather than the
+        // version-unaware Services.AddOpenApi().
+        .AddOpenApi();
+
+    builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+    // A last-resort fallback for the case where GlobalExceptionHandler itself cannot complete.
+    // The middleware requires one to be configured, and configuring it explicitly keeps the
+    // error envelope consistent instead of falling back to RFC 7807 ProblemDetails, which would
+    // give clients a second error shape to parse.
+    builder.Services.AddExceptionHandler(options =>
+    {
+        options.ExceptionHandler = async httpContext =>
+        {
+            if (httpContext.Response.HasStarted)
+            {
+                return;
+            }
+
+            httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            httpContext.Response.ContentType = "application/json; charset=utf-8";
+
+            await httpContext.Response.WriteAsJsonAsync(
+                ApiErrorResults.ForStatusCode(
+                    StatusCodes.Status500InternalServerError,
+                    httpContext.TraceIdentifier));
+        };
+    });
+
+    // ngrok terminates TLS and forwards over plain HTTP to localhost, so without this the app
+    // believes every request arrived unencrypted and generates http:// links.
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+
+        // The tunnel endpoint is not a known address, so the default allow-list would reject it.
+        // Acceptable because the listener is bound to localhost and is only reachable through
+        // the tunnel we started ourselves. This must be revisited before any real deployment.
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+        options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        {
+            var partitionKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+            return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+                new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 300,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                });
+        });
+
+        options.OnRejected = async (context, cancellationToken) =>
+        {
+            var traceId = context.HttpContext.TraceIdentifier;
+
+            if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            {
+                context.HttpContext.Response.Headers.RetryAfter =
+                    ((int)retryAfter.TotalSeconds).ToString();
+            }
+
+            await context.HttpContext.Response.WriteAsJsonAsync(
+                ApiErrorResults.ForStatusCode(StatusCodes.Status429TooManyRequests, traceId),
+                cancellationToken);
+        };
+    });
+
+    var app = builder.Build();
+
+    app.UseForwardedHeaders();
+
+    app.UseSerilogRequestLogging(options =>
+    {
+        options.MessageTemplate =
+            "{RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0} ms";
+
+        // Log level is lowered for health polling so that the diagnostics screen refreshing
+        // every few seconds does not bury real entries.
+        options.GetLevel = (httpContext, _, exception) =>
+        {
+            if (exception is not null || httpContext.Response.StatusCode >= 500)
+            {
+                return LogEventLevel.Error;
+            }
+
+            if (httpContext.Request.Path.StartsWithSegments("/health"))
+            {
+                return LogEventLevel.Debug;
+            }
+
+            return httpContext.Response.StatusCode >= 400
+                ? LogEventLevel.Warning
+                : LogEventLevel.Information;
+        };
+
+        options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
+        {
+            // Query strings are redacted rather than dropped, so a log line still shows which
+            // request was made. Headers are never enriched at all: that is where bearer tokens
+            // live. See SensitiveDataRedactor for the policy.
+            diagnosticContext.Set(
+                "QueryString",
+                SensitiveDataRedactor.RedactQueryString(httpContext.Request.QueryString.Value));
+
+            diagnosticContext.Set("TraceId", httpContext.TraceIdentifier);
+        };
+    });
+
+    app.UseExceptionHandler();
+
+    // Gives the envelope to responses that never reach a controller: unmatched routes, wrong
+    // methods, and framework-level 401 or 403 results.
+    app.UseStatusCodePages(async statusCodeContext =>
+    {
+        var httpContext = statusCodeContext.HttpContext;
+
+        httpContext.Response.ContentType = "application/json; charset=utf-8";
+
+        await httpContext.Response.WriteAsJsonAsync(
+            ApiErrorResults.ForStatusCode(
+                httpContext.Response.StatusCode,
+                httpContext.TraceIdentifier));
+    });
+
+    if (app.Environment.IsDevelopment())
+    {
+        app.MapOpenApi().WithDocumentPerVersion();
+    }
+
+    // Deliberately no HTTPS redirection: the device reaches this API over the ngrok tunnel,
+    // which already provides TLS and forwards plain HTTP to localhost. A redirect here would
+    // bounce the device to an https://localhost URL that does not exist on the phone.
+    app.UseRateLimiter();
+
+    app.MapControllers();
+
+    // Liveness: is the process up. Never touches the database, so it stays usable as a tunnel
+    // check even while SQL Server is down.
+    app.MapHealthChecks("/health/live", new()
+    {
+        Predicate = _ => false,
+        ResponseWriter = HealthResponseWriter.WriteAsync,
+    }).DisableRateLimiting();
+
+    // Readiness: can the API actually reach SQL Server.
+    app.MapHealthChecks("/health/db", new()
+    {
+        Predicate = check => check.Tags.Contains("db"),
+        ResponseWriter = HealthResponseWriter.WriteAsync,
+    }).DisableRateLimiting();
+
+    Log.Information(
+        "Moment Path API starting in {Environment}",
+        app.Environment.EnvironmentName);
+
+    app.Run();
+}
+catch (Exception exception) when (exception is not HostAbortedException)
+{
+    Log.Fatal(exception, "Moment Path API terminated unexpectedly during startup.");
+    throw;
+}
+finally
+{
+    Log.CloseAndFlush();
 }
 
-app.UseHttpsRedirection();
-
-app.UseAuthorization();
-
-app.MapControllers();
-
-app.Run();
+/// <summary>
+/// Exposed so that the integration test project can construct the real application host with
+/// <c>WebApplicationFactory</c>. A top-level-statement program has no public type otherwise.
+/// </summary>
+public partial class Program;

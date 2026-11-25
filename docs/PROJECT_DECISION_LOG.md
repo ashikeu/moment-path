@@ -165,3 +165,69 @@ behind each. A-01, A-02 and A-03 are binding on the first database migration.
 | A-04 | Hybrid data access: EF Core for writes/ordinary reads, hand-written SQL for spatial/clustering/feed queries | `USER-APPROVED` 2026-11-25 |
 | A-05 | Session model: short-lived JWT access token + opaque refresh token stored hashed, with rotation, reuse detection and per-device revocation | `USER-APPROVED` 2026-11-25 |
 | A-06 | Roadmap adjustments: shared offline/sync infrastructure built in Phase 1; Media (P6) merged with Your Moment (P5); server-side entitlement enforcement in P5; Moment Map (P7) folded into Globe (P8) | `USER-APPROVED` 2026-11-25 |
+
+---
+
+## Phase 1 implementation decisions
+
+Routine, low-risk and reversible engineering choices made under section 30.3 of the
+specification. Recorded for traceability rather than because they need approval. Anything with
+material privacy, security, cost or architectural consequence was raised separately above.
+
+### D-10 — `DateTimeOffset` and `datetimeoffset` for all timestamps
+- **Status:** `TEMPORARY-FREE ENGINEERING DECISION` (reversible, but costly later)
+- A journey and memory product cannot treat local time and UTC as interchangeable, and the
+  specification requires capture time to stay distinguishable from server-received time.
+  Offsets are preserved rather than discarded at the boundary.
+
+### D-11 — Version 7 GUIDs as primary keys, generated in the domain
+- **Status:** engineering decision
+- Version 7 GUIDs are time-ordered, so clustered index inserts stay sequential instead of
+  fragmenting pages. Generating them in the domain means an entity is valid before it reaches
+  the database, which matters for the offline-first paths added later.
+
+### D-12 — Exact package versions, no floating ranges
+- **Status:** engineering decision
+- The first attempt at adding packages resolved to the 11.x line, which requires `net11.0` and
+  failed against `net10.0`. Floating ranges would reintroduce that failure silently on another
+  machine or in CI, so every backend package reference is an exact version.
+
+### D-13 — No IP addresses stored or logged
+- **Status:** engineering decision, privacy-motivated
+- `UserSessions` records an optional device label and no IP address. The specification requires
+  minimising personal data, and a label is sufficient for the session management a later phase
+  may add. Client IP is used transiently for rate-limit partitioning and is never persisted.
+
+### D-14 — No exception detail in API responses, in any environment
+- **Status:** engineering decision, security-motivated
+- Development is published through a public ngrok tunnel, so "development only" disclosure would
+  in practice be internet-facing. Correlation is by trace identifier instead: returned to the
+  client, shown on the diagnostics screen, and written to the server log with the exception.
+
+### D-15 — HTTPS redirection disabled; forwarded-headers allow-list cleared
+- **Status:** `TEMPORARY` — development accommodation, must be revisited before deployment
+- ngrok terminates TLS and forwards plain HTTP to localhost. A redirect would bounce the device
+  to an `https://localhost` URL that does not exist on the phone. Clearing the known-proxy list
+  is required because the tunnel endpoint is not a known address. Both are safe only because the
+  listener is bound to localhost behind a tunnel we start ourselves.
+
+### D-16 — Device settings stored in Drift rather than a preferences package
+- **Status:** engineering decision
+- The local database is already the local source of truth, so a key-value table avoids an extra
+  dependency. Authentication tokens are explicitly **not** settings and will use platform secure
+  storage in Phase 2.
+
+### D-17 — One shared outbox, built in Phase 1
+- **Status:** implements approved position A-06
+- Location batches, Moment creations and media uploads all queue in `outbox_entries`. Retry,
+  backoff, idempotency, single-claim and terminal-failure retention are therefore implemented
+  and tested once rather than per feature.
+
+### D-18 — Release signing wired, keystore deliberately not created
+- **Status:** `BLOCKED` on I-19
+- `android/key.properties` drives the release signing config, is git-ignored, and has a
+  committed template. When absent, the release build falls back to the debug key so the project
+  still builds on a fresh checkout.
+- **No keystore was generated.** The fingerprint registered for Google OAuth does not match any
+  keystore present on this machine, and creating a new one would invalidate that registration.
+  This needs a user decision before Phase 2 — see I-19.

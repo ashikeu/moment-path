@@ -1,0 +1,25 @@
+# Release signing template.
+#
+# Copy this file to android/key.properties and fill in the values. key.properties and *.jks are
+# git-ignored: the keystore and its passwords must never be committed.
+#
+# Create the keystore once, and keep a backup somewhere safe. If it is lost, the app on the Play
+# Store can never be updated again, and the registered Google OAuth fingerprint becomes useless.
+#
+#   keytool -genkeypair -v \
+#     -keystore moment-path-release.jks \
+#     -storetype JKS \
+#     -keyalg RSA -keysize 4096 -validity 10000 \
+#     -alias moment-path
+#
+# Then read the fingerprint that must be registered on the Android OAuth client in Google Cloud,
+# alongside the package name com.softechlimited.moment_path_app:
+#
+#   keytool -list -v -keystore moment-path-release.jks -alias moment-path
+#
+# storeFile is resolved relative to the android/ directory.
+
+storeFile=moment-path-release.jks
+storePassword=
+keyAlias=moment-path
+keyPassword=

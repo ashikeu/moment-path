@@ -28,13 +28,17 @@ inflated.
 | F-01 | Flutter project exists, analyses and tests clean | ARCHITECTURE 3 | `mobile/` | `flutter analyze`, `flutter test` | **Verified** 2026-11-25 |
 | F-02 | Backend solution exists and builds clean | ARCHITECTURE 2.1 | `backend/` | `dotnet build` | **Verified** 2026-11-25 |
 | F-03 | Durable documentation and decision records | this document set | `docs/` | n/a | **Implemented** 2026-11-25 |
-| F-04 | SQL Server connectivity from the API | ARCHITECTURE 2.5 | — | integration test on `/health/db` | Approved, not implemented |
-| F-05 | Structured logging with token, secret and GPS redaction | ARCHITECTURE 4 | — | unit test on the redaction policy | Approved, not implemented |
-| F-06 | Consistent error envelope and stable error codes | — | — | API integration tests | Approved, not implemented |
-| F-07 | API versioning | — | — | API integration tests | Approved, not implemented |
-| F-08 | Shared offline outbox and synchronisation infrastructure | ARCHITECTURE 3.3 | — | Drift unit tests, enqueue/retry/terminal-failure | Approved, not implemented |
-| F-09 | Release-APK configuration and runtime base-URL override | ARCHITECTURE 4, D-06 | — | manual device check | Pending Approval |
-| F-10 | In-app diagnostics view | ARCHITECTURE 4 | — | widget test | Proposed |
+| F-04 | SQL Server connectivity from the API | DATABASE 1 | `InfrastructureServiceCollectionExtensions`, `MomentPathDbContext` | `Readiness_ReachesSqlServer` (real instance) | **Verified** 2026-11-25 |
+| F-05 | Structured logging with token, secret and GPS redaction | API 3, DECISION D-13/D-14 | `SensitiveDataRedactor`, Serilog config | `SensitiveDataRedactorTests` (59 cases) | **Verified** 2026-11-25 |
+| F-06 | Consistent error envelope and stable error codes | API 3 | `ApiError`, `ErrorCodes`, `GlobalExceptionHandler`, `ApiErrorResults` | `UnmatchedRoute_ReturnsTheStandardErrorEnvelope`, `GlobalExceptionHandlerTests` | **Verified** 2026-11-25 |
+| F-07 | API versioning | API 1 | `Program.cs`, `PingController` | `Ping_ReturnsTheVersionedContract`, `Ping_RejectsAnUnknownApiVersion` | **Verified** 2026-11-25 |
+| F-08 | Shared offline outbox and synchronisation infrastructure | ARCHITECTURE 3.3, DATABASE 5 | `OutboxEntries`, `OutboxDao` | `outbox_dao_test.dart` (17 tests) | **Verified** 2026-11-25 |
+| F-09 | Release-APK configuration and runtime base-URL override | ARCHITECTURE 4, D-06 | `AppConfig`, `ApiEnvironment`, `DeveloperSettingsScreen` | `api_environment_test.dart`, `developer settings reports the address actually in use` | **Implemented and tested**; device confirmation outstanding |
+| F-10 | In-app diagnostics view | ARCHITECTURE 4 | `DiagnosticsScreen` | none yet — needs a faked HTTP layer | **Implemented**, not tested |
+| F-11 | Rate limiting | API 4 | `Program.cs` global limiter | none — would need 301 requests | **Implemented**, not tested |
+| F-12 | Design system and all seven UX states | ARCHITECTURE 3.1 | `tokens.dart`, `app_theme.dart`, `state_views.dart` | sync banner cases in `navigation_state_test.dart` | **Partially tested** |
+| F-13 | Navigation with per-area state preservation | ARCHITECTURE 3.2 | `app_router.dart`, `AppShell` | `navigation_state_test.dart` (12 tests) | **Verified** 2026-11-25 |
+| F-14 | Release signing configuration | DECISION D-18 | `android/build.gradle.kts`, `key.properties.example` | release APK build | **Blocked** on I-19 — wired, no keystore |
 
 ## Authentication and identity
 
@@ -43,9 +47,9 @@ inflated.
 | A-01 | Google Sign-In is the only authentication method | — | — | — | Approved, not implemented |
 | A-02 | No password, forgot-password or reset-password flows anywhere | — | — | code review and test absence | Approved, not implemented |
 | A-03 | Backend independently verifies Google ID tokens: signature, issuer, audience, expiry, subject | ARCHITECTURE 2.6 | — | invalid, expired, wrong-audience, wrong-issuer token tests | Approved, not implemented |
-| A-04 | Google `sub` is the identity key, never email | ARCHITECTURE 2.6 | — | duplicate-account prevention test | Approved, not implemented |
-| A-05 | Backend issues its own session: short JWT plus hashed opaque refresh token, rotation, reuse detection, revocation | ARCHITECTURE 2.6 | — | session expiry, logout, revocation tests | Pending Approval (A-05) |
-| A-06 | Release keystore SHA-1 registered for Google OAuth | ARCHITECTURE 4 | — | manual release-APK sign-in | Blocked on I-03, R-02, R-03 |
+| A-04 | Google `sub` is the identity key, never email | DATABASE 3 | `ExternalIdentity`, unique index on (Provider, Subject), non-unique email index | `ExternalIdentityTests` | **Data model verified**; sign-in flow not implemented |
+| A-05 | Backend issues its own session: short JWT plus hashed opaque refresh token, rotation, reuse detection, revocation | ARCHITECTURE 2.6, DATABASE 3 | `UserSession` (hash-only storage, rotation chain) | `UserSessionTests` (12 tests incl. replay detection) | **Domain verified**; token issuing not implemented |
+| A-06 | Release keystore SHA-1 registered for Google OAuth | DECISION D-18 | signing config wired | release APK inspected with `apksigner` | **Blocked** on I-19 — fingerprint mismatch |
 
 ## Your Path — tracking and journeys
 
