@@ -1,0 +1,115 @@
+# Moment Path — Requirements Traceability
+
+Last updated 2026-11-25 (Phase 0).
+
+**Status vocabulary:** Proposed · Pending Approval · Approved · Implemented ·
+Partially Implemented · Tested · Verified · Deferred · Blocked · Rejected.
+
+At the end of Phase 0 **nothing is implemented**. Every requirement below is Approved at
+the specification level with no implementation, and that is stated honestly rather than
+inflated.
+
+---
+
+## Legend for the columns
+
+- **Req** — requirement identifier used across the documentation set.
+- **Architecture** — where the design lives once written.
+- **Implementation** — code location once written.
+- **Tests** — the test that proves it, once executed.
+- **Status** — the single most accurate label from the vocabulary above.
+
+---
+
+## Foundation
+
+| Req | Requirement | Architecture | Implementation | Tests | Status |
+|---|---|---|---|---|---|
+| F-01 | Flutter project exists, analyses and tests clean | ARCHITECTURE 3 | `mobile/` | `flutter analyze`, `flutter test` | **Verified** 2026-11-25 |
+| F-02 | Backend solution exists and builds clean | ARCHITECTURE 2.1 | `backend/` | `dotnet build` | **Verified** 2026-11-25 |
+| F-03 | Durable documentation and decision records | this document set | `docs/` | n/a | **Implemented** 2026-11-25 |
+| F-04 | SQL Server connectivity from the API | ARCHITECTURE 2.5 | — | integration test on `/health/db` | Approved, not implemented |
+| F-05 | Structured logging with token, secret and GPS redaction | ARCHITECTURE 4 | — | unit test on the redaction policy | Approved, not implemented |
+| F-06 | Consistent error envelope and stable error codes | — | — | API integration tests | Approved, not implemented |
+| F-07 | API versioning | — | — | API integration tests | Approved, not implemented |
+| F-08 | Shared offline outbox and synchronisation infrastructure | ARCHITECTURE 3.3 | — | Drift unit tests, enqueue/retry/terminal-failure | Approved, not implemented |
+| F-09 | Release-APK configuration and runtime base-URL override | ARCHITECTURE 4, D-06 | — | manual device check | Pending Approval |
+| F-10 | In-app diagnostics view | ARCHITECTURE 4 | — | widget test | Proposed |
+
+## Authentication and identity
+
+| Req | Requirement | Architecture | Implementation | Tests | Status |
+|---|---|---|---|---|---|
+| A-01 | Google Sign-In is the only authentication method | — | — | — | Approved, not implemented |
+| A-02 | No password, forgot-password or reset-password flows anywhere | — | — | code review and test absence | Approved, not implemented |
+| A-03 | Backend independently verifies Google ID tokens: signature, issuer, audience, expiry, subject | ARCHITECTURE 2.6 | — | invalid, expired, wrong-audience, wrong-issuer token tests | Approved, not implemented |
+| A-04 | Google `sub` is the identity key, never email | ARCHITECTURE 2.6 | — | duplicate-account prevention test | Approved, not implemented |
+| A-05 | Backend issues its own session: short JWT plus hashed opaque refresh token, rotation, reuse detection, revocation | ARCHITECTURE 2.6 | — | session expiry, logout, revocation tests | Pending Approval (A-05) |
+| A-06 | Release keystore SHA-1 registered for Google OAuth | ARCHITECTURE 4 | — | manual release-APK sign-in | Blocked on I-03, R-02, R-03 |
+
+## Your Path — tracking and journeys
+
+| Req | Requirement | Architecture | Implementation | Tests | Status |
+|---|---|---|---|---|---|
+| P-01 | Tracking only after explicit activation, never silently | — | — | tracking-state tests | Approved, not implemented |
+| P-02 | Onboarding explains permissions, battery and privacy; home location confirmed by the user | — | — | widget tests | Approved, not implemented |
+| P-03 | Best-effort background tracking with adaptive, battery-conscious sampling | — | — | device testing, documented limitations | Approved, blocked on I-06 |
+| P-04 | Explicit start, pause, resume, stop, plus status surfaces | — | — | state-machine tests | Approved, not implemented |
+| P-05 | Offline recording with queue, retry, de-duplication and recovery | ARCHITECTURE 3.3 | — | offline and recovery tests | Approved, not implemented |
+| P-06 | Location validation pipeline: accuracy, drift, duplicates, impossible speed, out-of-order, invalid coordinates | ARCHITECTURE 2.4 | — | pipeline unit tests with fixtures | Pending Approval (A-03) |
+| P-07 | Raw GPS data preserved and recoverable despite simplification | ARCHITECTURE 2.4 | — | data-integrity tests | Pending Approval (A-03) |
+| P-08 | Gaps modelled explicitly and never bridged into continuous routes | ARCHITECTURE 2.4 | — | segmentation tests | Approved, not implemented |
+| P-09 | Journey visualisation: multiple lines, Single Line mode, colours, date and time filters, details | — | — | widget and map tests | Approved, not implemented |
+| P-10 | Journey statistics mathematically valid, never estimated-as-measured | — | — | statistics unit tests | Approved, not implemented |
+| P-11 | Recovery across reboot, process death, permission revocation, GPS loss | — | — | interruption tests | Approved, not implemented |
+
+## Your Moment — capture and lifecycle
+
+| Req | Requirement | Architecture | Implementation | Tests | Status |
+|---|---|---|---|---|---|
+| M-01 | In-app camera only; no gallery or file import | — | — | code review, absence of pickers | Approved, not implemented |
+| M-02 | 2 free photos per location, maximum 5, extra by rewarded ads, **enforced server-side** | — | — | limit-bypass tests | Approved, blocked on I-07 |
+| M-03 | Video maximum 15 seconds, 3 rewarded ads for the entitlement, enforced server-side | — | — | entitlement tests | Approved, not implemented |
+| M-04 | Text Moments with location and timestamp | — | — | unit and widget tests | Approved, blocked on I-08 |
+| M-05 | Authoritative metadata stored server-side, not only in EXIF; capture time distinct from server-received time | — | — | metadata tests | Approved, not implemented |
+| M-06 | EXIF and sensitive metadata stripped before public distribution | — | — | media pipeline tests | Approved, not implemented |
+| M-07 | Full Moment lifecycle including deletion propagated across storage, feeds, maps, caches and CDN | — | — | lifecycle and cleanup tests | Approved, not implemented |
+| M-08 | Offline capture with upload queue, resumption and honest status reporting | ARCHITECTURE 3.3 | — | upload interruption tests | Approved, not implemented |
+
+## Privacy and security
+
+| Req | Requirement | Architecture | Implementation | Tests | Status |
+|---|---|---|---|---|---|
+| S-01 | Three privacy levels: Public/Globe, Only Earth Mate, Only Me | ARCHITECTURE 2.2 | — | authorization tests per level | Approved, not implemented |
+| S-02 | Public location approximated to about one kilometre and **stable** across reads | ARCHITECTURE 2.3 | — | repeated-read stability test | Pending Approval (A-02) |
+| S-03 | Exact GPS never exposed through any public surface, including media, thumbnails, notifications, logs, caches and analytics | ARCHITECTURE 2.2 | — | serialization leak tests across every public endpoint | Pending Approval (A-01) |
+| S-04 | Privacy enforced server-side, never by frontend filtering | ARCHITECTURE 2.2 | — | direct-endpoint authorization tests | Approved, not implemented |
+| S-05 | Private media protected by authorized retrieval | — | — | unauthorized media retrieval tests | Approved, not implemented |
+| S-06 | Sensitive locations such as home and workplace protected beyond a plain radius rule | — | — | privacy design review | Approved, blocked on I-09 |
+| S-07 | Secrets, tokens and coordinates never logged | ARCHITECTURE 4 | — | log redaction tests | Approved, not implemented |
+| S-08 | Input validation, SQL injection protection, rate limiting, abuse prevention | — | — | security test suite | Approved, not implemented |
+
+## Globe, Earth Mate, Feed, Monetisation
+
+| Req | Requirement | Architecture | Implementation | Tests | Status |
+|---|---|---|---|---|---|
+| G-01 | Globe shows public Moments only, with clustering and filters | — | — | spatial query and privacy tests | Approved, not implemented |
+| G-02 | Favourite (never "Bookmark"), Comment, Report, Block, Hide, all server-enforced | — | — | interaction integrity tests | Approved, not implemented |
+| G-03 | Interaction integrity: duplicate prevention, accurate counts, rate limiting | — | — | concurrency and duplicate tests | Approved, not implemented |
+| E-01 | Earth Mate request lifecycle: request, accept, reject, cancel, remove, block | — | — | state transition tests | Approved, not implemented |
+| E-02 | Only authorized relationships reach Only Earth Mate content, enforced on every surface | — | — | authorization tests | Approved, not implemented |
+| FD-01 | Unified mixed feed with no map, filters All / Earth Mate / Globe / My Moments | — | — | feed tests | Approved, not implemented |
+| FD-02 | Cursor pagination, infinite scroll, duplicate prevention, full UX states | — | — | pagination tests | Approved, not implemented |
+| FD-03 | **Feed position, filter and pagination survive Image Viewer and Video Player navigation** | ARCHITECTURE 3.2 | — | explicit state restoration test | Approved, not implemented |
+| R-01 | Rewarded ads verified server-side; client callbacks never trusted | — | — | verification bypass tests | Approved, blocked on I-12 |
+| R-02 | Entitlement integrity: idempotent grants, duplicate reward prevention, audit | — | — | idempotency tests | Approved, not implemented |
+
+## Operations
+
+| Req | Requirement | Architecture | Implementation | Tests | Status |
+|---|---|---|---|---|---|
+| O-01 | Media stored outside SQL Server behind an `IMediaStore` abstraction | ARCHITECTURE 1 | — | storage adapter tests | Approved, blocked on I-11 |
+| O-02 | Map provider licensed for production use | — | — | licensing review | Approved, blocked on I-10 |
+| O-03 | Migration strategy that never silently alters a deployed schema | — | — | migration tests | Approved, not implemented |
+| O-04 | Crash reporting, health checks, monitoring, privacy-conscious diagnostics | — | — | health endpoint tests | Approved, not implemented |
+| O-05 | Deployment, backup, restore and recovery plan | — | — | restore rehearsal | Deferred to Phase 14 |

@@ -1,0 +1,61 @@
+# ---------- OS / editors ----------
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# ---------- Secrets (never commit) ----------
+*.keystore
+*.jks
+key.properties
+google-services.json
+GoogleService-Info.plist
+appsettings.Development.local.json
+appsettings.Secrets.json
+.env
+.env.*
+secrets/
+
+# ---------- .NET ----------
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+.vs/
+TestResults/
+*.trx
+*.coverage
+*.nupkg
+
+# ---------- Flutter / Dart ----------
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/build/
+mobile/.pub-cache/
+mobile/.pub/
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+mobile/ios/Flutter/Flutter.framework
+mobile/ios/Flutter/Flutter.podspec
+mobile/ios/Flutter/ephemeral/
+mobile/ios/Flutter/Generated.xcconfig
+mobile/ios/Flutter/flutter_export_environment.sh
+*.g.dart
+*.freezed.dart
+*.mocks.dart
+
+# ---------- Android ----------
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/app/release/
+mobile/android/captures/
+*.apk
+*.aab
+
+# ---------- Build / tooling output ----------
+artifacts/
+coverage/
+*.log

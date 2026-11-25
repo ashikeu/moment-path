@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MomentPath.Domain\MomentPath.Domain.csproj" />
+    <ProjectReference Include="..\MomentPath.Application\MomentPath.Application.csproj" />
+    <ProjectReference Include="..\MomentPath.Infrastructure\MomentPath.Infrastructure.csproj" />
+    <ProjectReference Include="..\MomentPath.Contracts\MomentPath.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>
