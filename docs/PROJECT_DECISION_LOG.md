@@ -228,6 +228,21 @@ material privacy, security, cost or architectural consequence was raised separat
 - `android/key.properties` drives the release signing config, is git-ignored, and has a
   committed template. When absent, the release build falls back to the debug key so the project
   still builds on a fresh checkout.
-- **No keystore was generated.** The fingerprint registered for Google OAuth does not match any
-  keystore present on this machine, and creating a new one would invalidate that registration.
-  This needs a user decision before Phase 2 — see I-19.
+- **No keystore was generated.** The fingerprint registered for Google OAuth
+  (`58:C9:2F:40:BB:02:B9:3D:BA:72:EF:F3:F2:6A:C6:F5:53:28:BC:A1`) matches no keystore on this
+  machine, and creating a new one would have invalidated that registration.
+
+### D-19 — Register the debug keystore fingerprint for development sign-in
+- **Date:** 2026-11-25
+- **Status:** `USER-APPROVED`
+- **Decision:** add an Android OAuth client for package `com.softechlimited.moment_path_app`
+  with SHA-1 `53:4A:BC:03:AC:FA:CE:F9:89:EB:60:82:67:73:8B:8A:E8:46:A7:B1`, the debug keystore
+  that actually signs current builds. The pre-existing `58:C9:2F:40:…` registration is left in
+  place; it is harmless, and may correspond to a keystore elsewhere or to Play App Signing.
+- **Context:** Google Cloud allows several Android OAuth clients for the same package, one per
+  fingerprint, so development and release keys coexist without conflict.
+- **Security note:** the debug keystore is shared by every Android developer tool on this machine
+  and is not secret. Registering it is normal for development but means anyone with a debug-signed
+  build of the same package name could obtain tokens for this OAuth client. Acceptable while the
+  app is pre-release; the debug client should be removed before public release.
+- **Consequence:** a real release keystore is still required before publishing — tracked as I-20.
