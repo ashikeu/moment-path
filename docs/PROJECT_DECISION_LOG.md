@@ -665,40 +665,43 @@ these are the decisions most worth re-examining later.
   those words, because a missing journey the user knows they recorded is exactly the moment trust
   in the recording is lost.
 
-### D-49 - "One location" is a place *and* a visit, and the allowance resets on a revisit
-- **Date:** 2026-12-02
-- **Status:** `USER-APPROVED` - resolves I-07, which had been open since Phase 0
-- **The user's rule, verbatim:** "upto max limit user allowed for same location with timstamp but
-  same time same date at the same location user not allowed to take photos/video - user will be
-  allowed as a revisitor. you can add a small radius to detect same location"
+### D-49 - "One location" is a 100 m anchor, and the free allowance is spent once per place
+- **Date:** 2026-12-02 (corrected the same day - see *What was recorded wrongly first* below)
+- **Status:** `USER-APPROVED` - resolves I-07, open since Phase 0
+- **The user's rule, across two messages:**
+  1. "upto max limit user allowed for same location with timstamp but same time same date at the
+     same location user not allowed to take photos/video - user will be allowed as a revisitor. you
+     can add a small radius to detect same location"
+  2. "after crossing free limit every upload photo/video should add ads as mentioned before **even
+     user revisit same place** - first free limit then ads."
 - **Decision, stated precisely enough to implement:**
-  - **Same location** is within **100 m** of an existing location anchor. The first capture at a
-    place creates the anchor; later captures within the radius join it. Candidates are found by
-    reading the nine surrounding grid cells and then applying the radius test, so there is no
-    boundary cliff and no spatial index is needed (the hybrid option).
-  - **A visit** is the same location on the **same calendar date, in the user's local time**.
-  - **Within one visit:** 2 free photos, to a maximum of 5, the extra 3 through rewarded ads. The
-    same applies to video under its own entitlement.
-  - **On a later date at the same location** the user is a *revisitor* and a fresh allowance
-    applies.
-  - **Two captures at the same location with the same timestamp are a duplicate** and are refused.
-    This follows from the rule rather than being an addition to it: the allowance is counted
-    against distinct capture times.
-- **Why this is the right shape, and it is the user's reasoning not ours:** a limit counted per
-  location *forever* punishes the person most attached to one place - two photos of their regular
-  park, ever. Per visit, the limit does what a limit is for (stopping a burst of forty shots of one
-  view) without telling someone they have run out of a place they love. This was the open question
-  raised against I-07, and the user resolved it in the generous direction.
-- **The one thing we chose, and it is cheap to change:** the user wrote "same time same date", and
-  a *visit* has been read as **the same local calendar date**. The alternative was a rolling window
-  - a new visit once the user has been outside the radius for some hours. The calendar date was
-  chosen because it is explainable in one line on screen ("2 free photos here today"), needs no
-  timeout to tune, and matches the user's own words. **Known edge:** captures at 23:55 and 00:05
-  count as two visits. That falls in the user's favour, which is the right direction for a rounding
-  error in a limit.
-- **Local time, not UTC**, for the same reason the journey history filters are local (Phase 4):
-  "today" means the user's today, and a day boundary computed in UTC would reset the allowance in
-  the middle of an evening in Dhaka.
+  - **Same location** is within **100 m** of a location anchor. The first capture at a place creates
+    the anchor; later captures inside the radius join it. Candidates are found by reading the nine
+    surrounding grid cells and then applying the radius test, so there is no boundary cliff and no
+    spatial index is needed.
+  - **Per location, for as long as the account exists:** the first **2** photo or video uploads are
+    free; uploads **3, 4 and 5** each require a rewarded ad; a **6th is refused**. The maximum of 5
+    is a hard ceiling, not an ad-gated one.
+  - **Revisiting resets nothing.** A revisitor may keep adding - which is what "will be allowed as
+    a revisitor" grants - but every upload past the free two costs an ad, however many times and
+    over however many days they return.
+  - **Two uploads at the same location with the same timestamp are a duplicate** and are refused.
+    That is what "same time same date at the same location user not allowed" rules out.
+- **What was recorded wrongly first, and why it matters that it was caught before any code:** this
+  entry originally read the allowance as resetting **per visit**, with a visit defined as the same
+  place on the same local calendar date. The user's second message settles it the other way - the
+  free tier is spent once per place and never refills. The error came from over-reading "user will
+  be allowed as a revisitor" as *granted a fresh allowance*, when it means *not blocked from adding
+  more*. The assistant had flagged the per-visit reading as its own choice rather than the user's,
+  which is why one sentence from the user was enough to correct it and why no schema had been built
+  on it.
+- **The rule is now simpler than the thing it replaced.** There is no visit, no session window and
+  no day boundary: a location has an allowance and a count, and that is all. The midnight edge case
+  the per-visit reading needed to document does not exist.
+- **What the free tier means commercially, stated plainly:** a user who photographs the same place
+  across a year still sees an ad for every shot after the second. That is the user's deliberate
+  choice - "first free limit then ads" - and it is a stronger monetisation position than the
+  per-visit reading would have been.
 - **What this does not pretend to be.** A determined user with a spoofed GPS can obtain extra free
   photos whatever the rule is, because the coordinates come from the device. `IsMocked` is already
   recorded on every raw fix and can be refused, but this rule is judged on fairness to honest users,
@@ -757,12 +760,108 @@ these are the decisions most worth re-examining later.
   time. Without an explicit prohibition, "plain text" quietly becomes a phishing surface without
   anybody having decided to allow links.
 
-### Narrow questions left open by D-49 and D-51, to settle inside Phase 5
-- **Does the video entitlement reset per visit, like photos?** D-49 applies the visit model to
-  video because the user's rule named video, but the 3-rewarded-ad entitlement (M-03) may be
-  intended as an account-level unlock rather than a per-visit one. Not invented here.
-- **May a text Moment be recorded with no location?** M-04 reads "text Moments with location and
-  timestamp", which implies always. A memory written somewhere with no fix is a real case, and the
-  answer changes a column's nullability and the capture flow.
-- **Does a text Moment count against the photo allowance?** It is not a photo, so it should not -
-  but unstated, the enforcement code will guess once and nobody will revisit it.
+### The three narrow questions raised against D-49 and D-51, all now answered
+Raised on 2026-12-02 and answered by the user the same day, before any of Phase 5 was built:
+
+- **Does the video entitlement reset on a revisit?** **No.** Answered within the corrected D-49:
+  the free tier is spent once per place, and every upload past it costs an ad however often the
+  user returns. There is no visit model left for it to reset against.
+- **May a text Moment be recorded with no location?** **No** - a text Moment carries a location
+  like any other. See D-52.
+- **Does a text Moment cost an ad?** **No.** Ads gate media, which is what costs storage and
+  bandwidth. See D-52, including the one phrase in the user's wording that was read rather than
+  confirmed.
+
+### D-52 - A Moment may be edited only while the user is still at its place
+- **Date:** 2026-12-02
+- **Status:** `USER-APPROVED` - resolves I-29 and I-30
+- **The user's rule, verbatim:** "text will have location too, user can edit text change
+  photo/video and reupload with ads if user staying in same location after crossing the same
+  location radius user can remove photo/video/text but user can not edit text or reupload for that
+  moment. and there should add any ads in text moment."
+- **Decision:**
+  - **A text Moment carries a location**, like every other Moment. I-29 is answered: location is
+    required, not optional.
+  - **While the user is inside the Moment's 100 m radius:** they may edit the text, replace the
+    photo or video, and reupload. A replaced photo or video **costs a rewarded ad**, under the same
+    allowance as a new upload (D-49).
+  - **Once the user has left the radius:** the Moment is frozen. They may **delete** its photo,
+    video or text, and nothing else. No text edit, no reupload.
+  - **A text Moment carries no ads.** Ads gate media, which is what costs storage and bandwidth;
+    typing does not.
+- **Why this rule is better than it first looks, and it is the user's design not ours.** It makes
+  editability a function of *being there*, which is the product's whole identity - real place, real
+  time - expressed as a permission rather than as a slogan. A Moment can be fixed while it is still
+  being made, and becomes a record the moment the user walks away. It also removes a whole class of
+  abuse without a policy: nobody can rewrite last year's Moment into something else, because they
+  are no longer standing where it happened.
+- **Why deletion stays available forever:** deleting is not rewriting. Keeping deletion unrestricted
+  is what M-07 requires and what any defensible privacy position requires; freezing *edits* protects
+  the record, while freezing *deletion* would trap a user with content they regret.
+- **One wording in the rule was read rather than confirmed.** "and there should add any ads in text
+  moment" has been implemented as **no ads on text Moments**, which is the reading consistent with
+  everything else the user has said: ads pay for media. If ads on text were intended, it is a
+  one-line change in the entitlement check - and it is flagged to the user rather than buried here.
+- **What still has to be decided when this is built:** how "still at the place" is evaluated. The
+  check needs a current fix, which may be stale, absent or inaccurate. The honest default is that
+  **editing is refused when the app cannot establish where the user is now** - an edit permitted on
+  a missing fix would be an edit permitted anywhere.
+
+### D-53 - Media is stored on the local filesystem, under one configured root
+- **Date:** 2026-12-02
+- **Status:** `USER-APPROVED` - resolves I-11 for development
+- **The user's rule, verbatim:** "backend should save image/video in C:\Moment_Files this path, you
+  can add subfolders if needed or you can rename root folder too if needed."
+- **Decision:** media is written to the filesystem behind `IMediaStore`, with the root read from
+  configuration and defaulting to `C:\Moment_Files`. Layout:
+
+  ```
+  C:\Moment_Files\{yyyy}\{MM}\{momentId}\{assetId}.{ext}
+  ```
+
+- **Why nothing in that path comes from the client.** Every component is server-generated: the date
+  is the server's **receipt** date, the identifiers are GUIDs. Two reasons, and both are the kind of
+  thing that is cheap now and expensive later:
+  - A device-supplied capture time cannot be trusted to be sane - the raw tier already allows 24
+    hours of clock skew - and a device that reports 1970 or 3000 would otherwise create a directory
+    to match.
+  - A path assembled from client strings is a path-traversal bug. There is no client string in it,
+    so there is nothing to escape.
+- **Why date-sharded, and one folder per Moment:** the date keeps any single directory small enough
+  to list and enumerate, which a flat folder of a hundred thousand files is not. A folder per Moment
+  makes deletion a single recursive delete, which is exactly what M-07 (deletion propagated across
+  storage) needs - and the alternative, hunting for a Moment's assets among its neighbours, is how
+  orphaned media accumulates.
+- **No user identifier in the path**, so a path that leaks does not say whose it is, and filenames
+  are GUIDs rather than anything guessable. **Media is never served from a static path** - it is
+  served through the API, which authorises the request first.
+- **This satisfies the approved rule that media is stored outside SQL Server.** The database holds
+  the metadata and the relative path; the bytes are on disk.
+- **This is a development decision, and the abstraction is the point.** `IMediaStore` is what makes
+  object storage and a CDN (still I-11 for release) a new implementation rather than a rewrite, in
+  the same way `MapTileSource` holds the tile question in one place (D-43).
+
+### D-54 - Free OSM-based map tiles, and the release source is not OSM's own servers
+- **Date:** 2026-12-02
+- **Status:** `USER-APPROVED` for the free direction. **The release source is still to be chosen**
+- **The user's rule, verbatim:** "Use OSM free map tile provider"
+- **Decision:** no paid tile provider. The app stays on free, OpenStreetMap-based tiles, configured
+  in one place (`MapTileSource`, D-43). Development continues against
+  `tile.openstreetmap.org`.
+- **The constraint that does not go away because a decision was made, and it was checked rather than
+  recalled:** the OSM Foundation's Tile Usage Policy does not permit an application to rely on
+  `tile.openstreetmap.org` as its production backend. It also **prohibits bulk downloading and any
+  prefetch feature**, and requires a genuine app-identifying User-Agent rather than a library
+  default - which the app already sends.
+- **So "free" and "released" can both be true, but not via OSM's own servers.** Two routes, both
+  free and both OSM-based:
+  - **OpenFreeMap** - a public instance with no API key, no registration and no stated request
+    limit. Its tiles are **vector**, so adopting it means adding a vector renderer to the Flutter
+    app rather than changing a URL, and its commercial terms must be read before release.
+  - **Self-hosting** - OpenFreeMap or a Protomaps extract. Free software, but a server to run.
+- **Recorded consequence, because it would otherwise be discovered by doing it:** this project is
+  offline-first, so caching map tiles for offline viewing is an obvious next feature. **The policy
+  forbids it** on OSM's servers, and the vector policy forbids it too. Tracked as I-31 so nobody
+  adds a tile cache believing it harmless.
+- **What stays on screen:** the history map continues to state that its tiles are a development
+  source not fit for release, because that is still true until the release source is chosen.

@@ -585,21 +585,47 @@ as working, and nothing may describe the map as verified.**
 
 **Both blockers were resolved by the user on 2026-12-02**, before any of the phase was built:
 
-- **I-07** is closed by D-49. "One location" is a place *and* a visit: within 100 m of an anchor, on
-  the same local calendar date. The allowance resets on a later date, because the user returns as a
-  revisitor. This settled the larger question hiding inside I-07 - whether the limit was per place
-  *forever* or per visit - in the generous direction, so the person most attached to one place is no
-  longer the one most penalised by the limit.
+- **I-07** is closed by D-49. "One location" is within **100 m** of an anchor. The first 2 uploads
+  there are free, uploads 3-5 each cost a rewarded ad, and a 6th is refused. **Revisiting resets
+  nothing** - a revisitor may keep adding, always behind an ad.
+  **This entry was corrected the same day.** It first recorded the allowance as resetting *per
+  visit*, from over-reading "user will be allowed as a revisitor" as granting a fresh allowance
+  when it means *not blocked from adding more*. The assistant had flagged that reading as its own
+  choice rather than the user's, so one sentence from the user settled it and no schema had been
+  built on it. The corrected rule is the simpler of the two: a location has an allowance and a
+  count, with no visit, session window or day boundary to define.
 - **I-08** is closed by D-51. 2,000 grapheme clusters, plain text, newlines kept, no auto-linking,
   normalised on input.
 - **M-01 is sharpened by D-50:** capture → preview → upload or retake, one photo per upload, no
   batch endpoint. A retake is discarded before anything is written, so it costs nothing from the
   allowance.
 
-Three narrow questions surfaced while recording those answers and are tracked rather than guessed:
-**I-28** (does the video entitlement reset per visit?), **I-29** (may a text Moment have no
-location?) and **I-30** (does a text Moment count against the photo allowance?).
+Three narrow questions surfaced while recording those answers, and the user answered all three the
+same day - closing **I-28**, **I-29** and **I-30**. The answer to I-29 brought a rule nobody had
+asked for, and it is the strongest thing in this set:
 
-**I-11 remains open** - the object storage and CDN provider. It is handled the way the map tile
-provider was in Phase 4 (D-43): abstract it behind `IMediaStore`, develop against local disk, and
-keep the decision to one place so settling it is a configuration change rather than a rewrite.
+- **D-52: a Moment may be edited only while the user is still inside its 100 m radius.** Walk away
+  and it is frozen to deletion-only - no text edit, no reupload. It makes editability a function of
+  *being there*, which is the product's identity expressed as a permission rather than a slogan,
+  and it removes a class of abuse without needing a policy: nobody can rewrite last year's Moment,
+  because they are no longer standing where it happened. Deletion stays available forever, because
+  deleting is not rewriting.
+
+**Storage and tiles were both settled too, and neither is fully closed:**
+
+- **D-53 resolves I-11 for development:** media goes to the local filesystem under a configured
+  root, defaulting to `C:\Moment_Files`, laid out `{yyyy}\{MM}\{momentId}\{assetId}.{ext}`.
+  Every path component is server-generated - the date is the server's *receipt* date, the
+  identifiers are GUIDs - so there is no client string in the path to escape, and a device
+  reporting 1970 cannot create a directory to match. A folder per Moment makes M-07's deletion a
+  single recursive delete. An object store and CDN remain open for release, which is what
+  `IMediaStore` exists for.
+- **D-54 narrows I-10 without closing it.** The user ruled out paying: free, OSM-based tiles only.
+  That settles the budget question, and leaves the licensing one, because the OSM Foundation's
+  Tile Usage Policy does not permit an app to rely on `tile.openstreetmap.org` in production -
+  checked against the policy rather than recalled. Two free OSM-based routes remain: **OpenFreeMap**
+  (no API key, no stated request limit, but **vector** tiles, so it needs a vector renderer in
+  Flutter, and its commercial terms need reading) or **self-hosting**. The policy also forbids
+  bulk downloading and prefetch, which matters here because this project is offline-first and a
+  tile cache is an obvious next feature - tracked as **I-31** so nobody adds one believing it
+  harmless.
