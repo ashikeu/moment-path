@@ -2,9 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/network/api_failure.dart';
 import '../../../design_system/tokens.dart';
 import '../domain/journey_route.dart';
 import 'map_tiles.dart';
+
+/// Whether a failure means "no internet" rather than "something went wrong".
+///
+/// Branching on [ApiFailureKind] rather than on a connectivity package: the journey data and the
+/// map tiles travel over the same network, so a journey read that failed for want of a network
+/// path is the same answer a connectivity check would have given, without a dependency or a second
+/// source of truth to disagree with.
+bool isOfflineFailure(Object? error) =>
+    error is ApiFailure &&
+    (error.kind == ApiFailureKind.network || error.kind == ApiFailureKind.timeout);
 
 /// How a set of journeys is drawn.
 enum JourneyLineMode {
@@ -76,12 +87,21 @@ class JourneyMap extends StatefulWidget {
     this.mode = JourneyLineMode.perJourney,
     this.showGapMarkers = true,
     this.interactive = true,
+    this.isOffline = false,
   });
 
   final List<JourneyLine> lines;
   final JourneyLineMode mode;
   final bool showGapMarkers;
   final bool interactive;
+
+  /// When true, no map is drawn at all and the reason is stated instead.
+  ///
+  /// Tiles come from the network and **nothing is cached** (D-54, I-31), so with no connection
+  /// there is no map to draw - only a grid of grey holes with a route floating on it. That would
+  /// read as a broken screen rather than as an absent one, which is why this is an explicit state
+  /// and not something left to the tile loader to fail at.
+  final bool isOffline;
 
   @override
   State<JourneyMap> createState() => _JourneyMapState();
@@ -295,6 +315,10 @@ class _JourneyMapState extends State<JourneyMap> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isOffline) {
+      return const _MapUnavailableOffline();
+    }
+
     final positions = _allPositions;
     final source = MapTileSource.current;
 
@@ -327,6 +351,54 @@ class _JourneyMapState extends State<JourneyMap> {
 }
 
 enum _GapMarkerKind { interrupted, resumed, lonePoint }
+
+/// Shown in place of the map when there is no connection.
+///
+/// It says the map needs the internet and that the journey itself is safe, because those are two
+/// different facts and a user who sees a missing map will assume the worse one. Nothing recorded
+/// depends on a tile ever loading.
+class _MapUnavailableOffline extends StatelessWidget {
+  const _MapUnavailableOffline();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return ColoredBox(
+      color: theme.colorScheme.surfaceContainerHighest,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(Spacing.lg),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.wifi_off_outlined,
+                size: Sizes.emptyStateIcon,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: Spacing.md),
+              Text(
+                'The map needs an internet connection',
+                style: theme.textTheme.titleSmall,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: Spacing.sm),
+              Text(
+                'Map tiles are not stored on this device, so there is nothing to draw while you '
+                'are offline. Your recorded journeys are safe and are not affected.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The tile provider's credit, shown on every map.
 ///

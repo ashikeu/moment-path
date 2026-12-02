@@ -171,19 +171,40 @@ they recorded is exactly where trust in the recording is lost.
 
 ## 6. Map tiles
 
-One configured source, `MapTileSource`, and the default is **development-only** (D-43).
-OpenStreetMap's public tile servers run on donated capacity and their usage policy does not permit
-an app to depend on them; `flutter_map` prints that warning on every map it builds. The
-development deployment is one device against one developer's machine, which is within what the
-policy tolerates, and the history screen states that the tiles are not fit for release.
+One configured source, `MapTileSource`. The provider is **free OpenStreetMap raster tiles**, by the
+user's decision (D-54): no paid provider, now or at release.
 
-Choosing a production provider is **I-10, still open**. Settling it is a value in one class and an
-attribution string, not a change to any screen. A provider needing a key reads it from the same
-`--dart-define` mechanism as the API base URL (D-06).
+The URL is the single-host `https://tile.openstreetmap.org/{z}/{x}/{y}.png`. The `{s}.` subdomain
+form was specified and implemented first, and `flutter_map` rejected it: *"Avoid using subdomains
+with the OpenStreetMap public tile server. Support may become slow or be removed in future."* The
+same tiles come from the same provider either way, so the single host costs nothing; the specified
+form is kept in the code and pinned by a test so the change is one line to reverse.
 
-Two obligations are met in the map widget rather than per screen, so neither can be forgotten on
-one of them: the ODbL attribution is rendered on every map, and the User-Agent carries the
-application id and **nothing identifying the person using the app**.
+**There is no tile cache, and that is wanted rather than tolerated.** The policy forbids bulk
+downloading and prefetch, and the user does not want offline maps. `panBuffer: 1` loads tiles
+adjacent to the viewport, which is rendering rather than prefetching, and must stay that way.
+
+**Offline, no map is drawn at all.** Not a map that fails - with no cache a tile loader left to fail
+produces a grid of grey holes with a route floating on it, which reads as a broken screen rather
+than an absent one. `JourneyMap(isOffline: true)` builds no `FlutterMap`, and the panel in its place
+says two things deliberately: the map needs a connection, **and** the recorded journeys are safe.
+A user looking at a missing map will assume the worse of those unless told.
+
+Offline is detected by branching on `ApiFailureKind.network` or `timeout` from the journey read that
+has already happened - the data and the tiles share a network, so no connectivity package is needed
+and there is no second source of truth to disagree with. A `server` failure is deliberately not
+treated as offline, because a 500 is not a connectivity problem and saying so sends the user looking
+in the wrong place.
+
+**Still open (I-10):** the OSM Foundation's policy does not permit an app to rely on
+`tile.openstreetmap.org` in production, however free it is. "For now" is the user's own framing and
+the right one. The free, OSM-based release routes are **OpenFreeMap** (no key, no stated request
+limit, but vector tiles, so it needs a vector renderer) or **self-hosting**. The source stays marked
+`isProductionReady: false` and the history screen keeps saying so.
+
+Two obligations are met in the map widget rather than per screen, so neither can be forgotten on one
+of them: the ODbL attribution is rendered on every map, and the User-Agent carries the application
+id and **nothing identifying the person using the app**.
 
 ---
 

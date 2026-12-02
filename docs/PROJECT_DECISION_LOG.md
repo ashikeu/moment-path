@@ -687,6 +687,30 @@ these are the decisions most worth re-examining later.
     over however many days they return.
   - **Two uploads at the same location with the same timestamp are a duplicate** and are refused.
     That is what "same time same date at the same location user not allowed" rules out.
+- **What a revisit produces, clarified by the user:** "i meant revisitor as another new moment for
+  same location if user revisit same place." So a revisit does **not** add media to the existing
+  Moment - it creates **a new Moment at the same location**. The location is the long-lived thing
+  that holds the allowance; a Moment is one occasion at it. Several Moments can therefore share one
+  location anchor, and together they draw on that one anchor's budget of 5.
+- **What this makes the model, end to end:**
+
+  ```
+  LocationAnchor (100 m)  ── budget: 2 free media, then 3 ad-gated, hard stop at 5
+      ├── Moment (first visit)    photo / video / text + timestamp
+      ├── Moment (second visit)   ...
+      └── Moment (third visit)    ...
+  ```
+
+  Text Moments sit outside the budget entirely and cost nothing (D-52), so a user whose five media
+  slots at a place are spent can still record text there for as long as they keep returning.
+- **One thing still to pin down when this is built, and it is flagged rather than chosen:** whether
+  the ceiling of 5 counts **stored media** at the location or **upload events** including
+  replacements. D-52 lets a user replace a photo while still at the place, for an ad. If a
+  replacement consumes a slot, three replacements of one photo exhaust the place for good, which
+  reads as a trap. The gentler reading - the **ceiling counts what is stored, the free tier counts
+  uploads** - is the assumed default, so a replacement always costs an ad but never burns a slot.
+  Stated here because it is exactly the kind of assumption that D-49's first version shows is worth
+  surfacing before a schema depends on it.
 - **What was recorded wrongly first, and why it matters that it was caught before any code:** this
   entry originally read the allowance as resetting **per visit**, with a visit defined as the same
   place on the same local calendar date. The user's second message settles it the other way - the
@@ -798,10 +822,10 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
 - **Why deletion stays available forever:** deleting is not rewriting. Keeping deletion unrestricted
   is what M-07 requires and what any defensible privacy position requires; freezing *edits* protects
   the record, while freezing *deletion* would trap a user with content they regret.
-- **One wording in the rule was read rather than confirmed.** "and there should add any ads in text
-  moment" has been implemented as **no ads on text Moments**, which is the reading consistent with
-  everything else the user has said: ads pay for media. If ads on text were intended, it is a
-  one-line change in the entitlement check - and it is flagged to the user rather than buried here.
+- **The ads-on-text wording is now confirmed, not assumed.** "and there should add any ads in text
+  moment" was read as *no* ads, flagged to the user as a reading rather than a fact, and the user
+  confirmed it: "i meant should not add ads for text moment. text moment is free." Text Moments are
+  free and unlimited by the media allowance.
 - **What still has to be decided when this is built:** how "still at the place" is evaluated. The
   check needs a current fix, which may be stale, absent or inaccurate. The honest default is that
   **editing is refused when the app cannot establish where the user is now** - an edit permitted on
@@ -841,27 +865,47 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   object storage and a CDN (still I-11 for release) a new implementation rather than a rewrite, in
   the same way `MapTileSource` holds the tile question in one place (D-43).
 
-### D-54 - Free OSM-based map tiles, and the release source is not OSM's own servers
+### D-54 - Free OpenStreetMap raster tiles, no cache, and no map at all when offline
 - **Date:** 2026-12-02
-- **Status:** `USER-APPROVED` for the free direction. **The release source is still to be chosen**
-- **The user's rule, verbatim:** "Use OSM free map tile provider"
-- **Decision:** no paid tile provider. The app stays on free, OpenStreetMap-based tiles, configured
-  in one place (`MapTileSource`, D-43). Development continues against
-  `tile.openstreetmap.org`.
-- **The constraint that does not go away because a decision was made, and it was checked rather than
-  recalled:** the OSM Foundation's Tile Usage Policy does not permit an application to rely on
-  `tile.openstreetmap.org` as its production backend. It also **prohibits bulk downloading and any
-  prefetch feature**, and requires a genuine app-identifying User-Agent rather than a library
-  default - which the app already sends.
-- **So "free" and "released" can both be true, but not via OSM's own servers.** Two routes, both
-  free and both OSM-based:
-  - **OpenFreeMap** - a public instance with no API key, no registration and no stated request
-    limit. Its tiles are **vector**, so adopting it means adding a vector renderer to the Flutter
-    app rather than changing a URL, and its commercial terms must be read before release.
-  - **Self-hosting** - OpenFreeMap or a Protomaps extract. Free software, but a server to run.
-- **Recorded consequence, because it would otherwise be discovered by doing it:** this project is
-  offline-first, so caching map tiles for offline viewing is an obvious next feature. **The policy
-  forbids it** on OSM's servers, and the vector policy forbids it too. Tracked as I-31 so nobody
-  adds a tile cache believing it harmless.
-- **What stays on screen:** the history map continues to state that its tiles are a development
-  source not fit for release, because that is still true until the release source is chosen.
+- **Status:** `USER-APPROVED` and **implemented**. The release source is still to be chosen (I-10)
+- **The user's rule, verbatim:** "use https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png this type
+  of url for now with visual contribution and do not need cache map, if user use this app during
+  offline then do not load map just inform user that he/she has no internet"
+- **Decision:**
+  - **Provider:** OpenStreetMap's public raster tiles. No paid provider, now or at release.
+  - **URL:** `https://tile.openstreetmap.org/{z}/{x}/{y}.png` - the single-host form, **not** the
+    `{s}.` form that was specified. See below.
+  - **Attribution:** visible on every map, rendered by `JourneyMap` itself so it cannot be left off
+    one screen.
+  - **No cache.** Nothing is stored on the device, which the tile policy requires anyway.
+  - **Offline:** no tiles are requested and **no map is drawn**. The map area is replaced by a panel
+    saying the map needs a connection and that recorded journeys are unaffected.
+- **Why the URL is the single-host form, against what was literally specified.** The subdomain form
+  was implemented first, and `flutter_map` rejected it on sight, in its own words: *"Avoid using
+  subdomains with the OpenStreetMap public tile server. Support may become slow or be removed in
+  future"* (openstreetmap/operations issue 737). The subdomains are a pre-HTTP/2 sharding trick that
+  buys nothing today. Dropping `{s}` serves **the same tiles from the same provider under the same
+  licence**, so nothing the user asked for is lost - only a URL form that is being retired. The
+  specified form is kept in the code as `openStreetMapRasterSubdomains`, with a test pinning it, so
+  reversing this is one line. **This deviation is reported to the user rather than left in a file.**
+- **Why "no map when offline" is better than a map that fails.** With no cache there is nothing to
+  draw offline, and a tile loader left to fail produces a grid of grey holes with a route floating
+  on it. That reads as a broken screen, not an absent one. The offline state is therefore explicit:
+  `JourneyMap(isOffline: true)` draws no `FlutterMap` at all, asserted by a test.
+- **How offline is detected, without a new dependency.** By branching on `ApiFailureKind.network`
+  or `timeout` from the journey read that already happened. The journey data and the tiles travel
+  over the same network, so a read that failed for want of a network path is the same answer a
+  connectivity package would give - with no second source of truth to disagree with it. A `server`
+  failure is deliberately **not** treated as offline, because telling a user to check their network
+  when the server returned a 500 sends them looking in the wrong place. Both are tested.
+- **The panel says two things, because they are two different facts:** the map needs the internet,
+  **and** the recorded journeys are safe and unaffected. A user who sees a missing map will assume
+  the worse of the two unless told otherwise.
+- **What is still open (I-10).** The OSM Foundation's Tile Usage Policy does not permit an app to
+  rely on `tile.openstreetmap.org` in production, however free it is - verified against the policy,
+  not recalled. "For now" is exactly the right framing and is the user's own. The free, OSM-based
+  release routes remain **OpenFreeMap** (no key, no stated request limit, but vector tiles, so it
+  needs a vector renderer, and its commercial terms need reading) or **self-hosting**. The source
+  stays marked `isProductionReady: false` and the history screen keeps saying so.
+- **No cache also closes I-31 for now**, in the user's favour: the feature the policy forbids is one
+  the user has said they do not want.

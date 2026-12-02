@@ -47,6 +47,9 @@ class JourneyHistoryScreen extends ConsumerWidget {
                       ref.read(journeyFilterProvider.notifier).clear(),
                 ),
               AsyncData(:final value) => _HistoryBody(journeys: value),
+              AsyncError(:final error) when isOfflineFailure(error) => OfflineView(
+                  onRetry: () => ref.invalidate(journeyHistoryProvider),
+                ),
               AsyncError(:final error) => ErrorView(
                   title: 'History could not be loaded',
                   body: '$error',
@@ -227,6 +230,8 @@ class _HistoryBody extends ConsumerWidget {
                       ),
                   ],
                 ),
+              AsyncError(:final error) when isOfflineFailure(error) =>
+                const JourneyMap(lines: [], isOffline: true),
               AsyncError(:final error) => ErrorView(
                   title: 'The map could not be drawn',
                   body: '$error',

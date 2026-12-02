@@ -42,10 +42,33 @@ class MapTileSource {
     this.subdomains = const [],
   });
 
-  /// OpenStreetMap's standard raster tiles. Development only - see the class comment.
-  static const MapTileSource openStreetMapDevelopment = MapTileSource(
+  /// OpenStreetMap's standard raster tiles - the provider and tile format the user asked for.
+  ///
+  /// **Why this is the single-host form and not the `{s}.` one that was specified.** The request
+  /// was for `https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png`. That was implemented first and
+  /// `flutter_map` rejected it on sight, in its own words: *"Avoid using subdomains with the
+  /// OpenStreetMap public tile server. Support may become slow or be removed in future."*
+  /// (openstreetmap/operations issue 737). The subdomains are a pre-HTTP/2 sharding trick that
+  /// buys nothing today, since one connection multiplexes.
+  ///
+  /// Dropping `{s}` serves **the same tiles from the same provider under the same licence**, so
+  /// nothing about the request is lost - only a URL form that is on its way out. The specified
+  /// form is kept below as [openStreetMapRasterSubdomains] so the change is one line to reverse.
+  static const MapTileSource openStreetMapRaster = MapTileSource(
     urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: 'Map data (c) OpenStreetMap contributors',
+    attribution: '(c) OpenStreetMap contributors',
+    maxZoom: 19,
+    isProductionReady: false,
+  );
+
+  /// The subdomain form, exactly as specified, retained so the choice above is reversible.
+  ///
+  /// Not used by default - see [openStreetMapRaster] for why. Point [current] at this to restore
+  /// it.
+  static const MapTileSource openStreetMapRasterSubdomains = MapTileSource(
+    urlTemplate: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    subdomains: ['a', 'b', 'c'],
+    attribution: '(c) OpenStreetMap contributors',
     maxZoom: 19,
     isProductionReady: false,
   );
@@ -73,14 +96,17 @@ class MapTileSource {
   /// returns it - and, were it ever to need a key, it would read it from the same `--dart-define`
   /// mechanism the API base URL already uses (D-06) rather than being committed. The free routes
   /// recorded in D-54 need no key at all.
-  static MapTileSource get current => openStreetMapDevelopment;
+  static MapTileSource get current => openStreetMapRaster;
 
   TileLayer toLayer() => TileLayer(
         urlTemplate: urlTemplate,
         userAgentPackageName: userAgentPackageName,
         maxNativeZoom: maxZoom.round(),
         subdomains: subdomains,
-        // Keeps a partly loaded map readable while panning instead of flashing holes.
+        // Keeps a partly loaded map readable while panning instead of flashing holes. This is a
+        // render buffer for tiles adjacent to the viewport, not a prefetch of unvisited area, and
+        // it must stay that way: the tile policy forbids prefetching, and there is deliberately no
+        // cache behind this (D-54, I-31).
         panBuffer: 1,
       );
 }

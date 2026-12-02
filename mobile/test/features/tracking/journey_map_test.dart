@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/features/tracking/domain/journey_route.dart';
+import 'package:moment_path/core/network/api_failure.dart';
 import 'package:moment_path/features/tracking/presentation/journey_map.dart';
+import 'package:moment_path/features/tracking/presentation/map_tiles.dart';
 
 /// Tests for drawing a journey.
 ///
@@ -293,6 +295,133 @@ void main() {
 
       expect(polylinesOf(tester), isEmpty);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('offline', () {
+    testWidgets('no map is drawn at all when offline', (tester) async {
+      // Tiles come from the network and nothing is cached, so with no connection there is no map
+      // to draw - only a grid of grey holes with a route floating on it, which reads as a broken
+      // screen rather than an absent one.
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              height: 400,
+              child: JourneyMap(lines: [], isOffline: true),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+
+      expect(find.byType(FlutterMap), findsNothing);
+      expect(find.byType(TileLayer), findsNothing);
+    });
+
+    testWidgets('says the map needs the internet and the journeys are safe',
+        (tester) async {
+      // Two different facts, and a user who sees a missing map will assume the worse one.
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              height: 600,
+              child: JourneyMap(lines: [], isOffline: true),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+
+      expect(
+        find.text('The map needs an internet connection'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('not stored on this device'), findsOneWidget);
+      expect(find.textContaining('journeys are safe'), findsOneWidget);
+    });
+
+    testWidgets('a network failure is recognised as offline', (tester) async {
+      expect(
+        isOfflineFailure(const ApiFailure(
+          kind: ApiFailureKind.network,
+          code: 'client_network_unreachable',
+          message: 'no route',
+        )),
+        isTrue,
+      );
+
+      expect(
+        isOfflineFailure(const ApiFailure(
+          kind: ApiFailureKind.timeout,
+          code: 'timeout',
+          message: 'timed out',
+        )),
+        isTrue,
+      );
+    });
+
+    testWidgets('a server failure is not mistaken for being offline',
+        (tester) async {
+      // A 500 is not a connectivity problem, and telling the user to check their network would
+      // send them looking in the wrong place.
+      expect(
+        isOfflineFailure(const ApiFailure(
+          kind: ApiFailureKind.server,
+          code: 'server_error',
+          message: 'boom',
+        )),
+        isFalse,
+      );
+
+      expect(isOfflineFailure(StateError('something else')), isFalse);
+      expect(isOfflineFailure(null), isFalse);
+    });
+  });
+
+  group('tiles', () {
+    testWidgets('the configured source is OpenStreetMap raster, single host',
+        (tester) async {
+      // The provider and format are what was asked for. The single host rather than the `{s}.`
+      // form is deliberate: flutter_map warns that subdomain support "may become slow or be
+      // removed in future", and dropping it serves the same tiles from the same provider.
+      expect(
+        MapTileSource.current.urlTemplate,
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      );
+      expect(MapTileSource.current.subdomains, isEmpty);
+    });
+
+    testWidgets('the specified subdomain form is retained and reversible',
+        (tester) async {
+      expect(
+        MapTileSource.openStreetMapRasterSubdomains.urlTemplate,
+        'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      );
+      expect(
+        MapTileSource.openStreetMapRasterSubdomains.subdomains,
+        ['a', 'b', 'c'],
+      );
+    });
+
+    testWidgets('the tile layer identifies the app, not the user', (tester) async {
+      // The tile policy requires a genuine app-identifying User-Agent rather than a library
+      // default. It must never carry anything about who is using the app.
+      expect(
+        MapTileSource.userAgentPackageName,
+        'com.softechlimited.moment_path_app',
+      );
+    });
+
+    testWidgets('the source is still marked unfit for release', (tester) async {
+      // tile.openstreetmap.org is free but its usage policy does not permit an app to rely on it
+      // in production. Until the release source is chosen this stays false and the screen says so.
+      expect(MapTileSource.current.isProductionReady, isFalse);
     });
   });
 

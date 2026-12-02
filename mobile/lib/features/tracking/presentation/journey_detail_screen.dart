@@ -32,6 +32,9 @@ class JourneyDetailScreen extends ConsumerWidget {
       ),
       body: switch (route) {
         AsyncData(:final value) => _JourneyDetail(route: value),
+        AsyncError(:final error) when isOfflineFailure(error) => OfflineView(
+            onRetry: () => ref.invalidate(journeyRouteProvider(clientJourneyId)),
+          ),
         AsyncError(:final error) => ErrorView(
             title: 'This journey could not be loaded',
             body: '$error',
