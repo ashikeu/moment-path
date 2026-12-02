@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-11-25.
+Last updated 2026-11-27.
 
 ---
 
@@ -232,6 +232,189 @@ the debug SHA-1 (I-18).
 
 ---
 
-## Phase 3 — Location Tracking Foundation
+## Phase 3 - Location Tracking Foundation
+
+**Status: complete except for the device spike** (see below). Completed 2026-11-26.
+
+Full design rationale is in `LOCATION_TRACKING.md`; this section records what was built and what
+was actually run.
+
+### Backend delivered
+
+| Item | Detail |
+|---|---|
+| Domain | `Journey` with an idempotent state machine, `RawLocationPoint` (append-only, exact), `TrackingGap` (open or closed, reason only ever narrowed), `Geo` haversine |
+| Persistence | Three tables, three configurations, migration `20261126160402_TrackingSchema` applied to SQL Server |
+| Idempotency | Unique indexes on `(UserId, ClientJourneyId)`, `(UserId, ClientPointId)`, `(UserId, ClientGapId)`. Duplicates are resolved by the database, not by a prior read that two sync runs would race |
+| Application | `JourneyService`: start, append, pause, resume, complete, list, get - every one idempotent, every read scoped by user so ownership is enforced by the query |
+| API | Seven endpoints under `/api/v1/journeys`, addressed by the **device-generated** journey identifier so recording can start with no network |
+| Partial acceptance | A batch can succeed while refusing individual points; each refusal is returned by device identifier rather than failing the batch or being dropped |
+| Wire format | Enums serialise as camelCase names, and contract enums are declared separately from the domain enums with exhaustive mapping (D-37) |
+| Build | `dotnet build` - **0 warnings, 0 errors** |
+
+### Flutter delivered
+
+| Item | Detail |
+|---|---|
+| Packages | `geolocator` 14.1.2, `flutter_foreground_task` 11.0.3 (D-29), plus `sqlite3` as a dev dependency for the migration test |
+| Quality pipeline | `LocationFilter` - pure, no clock or plugin: invalid coordinates, mock locations, out-of-order timestamps, per-profile accuracy ceilings, and a teleport rule that subtracts the two accuracy radii so jitter is not called impossible |
+| Profiles | Three user-selectable profiles, persisted, with the active one stored on each journey so a sparse route can be explained by its settings |
+| Local store | Drift schema 2: `journeys`, `location_fixes`, `tracking_gaps`, explicit indexes, cascade enabled with a pragma, and timestamps stored as ISO-8601 text (D-36) |
+| Recorder | `TrackingRecorder` - all the rules, no timers. Time arrives through `tick()` (D-32) |
+| Gaps | Six reasons, at most one open per journey, closed by the next fix, reason only ever narrowed |
+| Sync | The first real producer for the Phase 1 outbox, plus `OutboxWorker`: strict order, halt on a retryable failure, step over a terminal one (D-34) |
+| Isolation | `LocationSource` interface, so the unresolved isolate question is confined to one implementation (D-33) |
+| Foreground service | `location` service type, restart on boot and on app update, wake lock, survives task removal, auto-restart after a system kill, low-importance notification (D-40) |
+| Background readiness | Battery-optimisation exemption and notification permission requested, with a fallback to the settings screen; every condition reported in a checklist on Your Path (D-41) |
+| UI | Your Path: five permission states, live stats, open-gap notice with its reason in plain words, confirmed stop, journey list, profile picker |
+| Honesty surfaces | Whether the background service is actually running, whether a gap is open now, how much is still only on the device, and how much the server refused |
+| Analyze | **No issues found** |
+
+### Tests executed - actual results
+
+```
+dotnet build MomentPath.slnx -> Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test MomentPath.slnx  -> Domain.UnitTests        104 passed
+                                Application.UnitTests   107 passed
+                                Api.IntegrationTests     49 passed
+                                Failed: 0, Total: 260
+flutter analyze              -> No issues found!
+flutter test                 -> All tests passed! (208)
+```
+
+Phase 2 totals were 148 and 81, so Phase 3 added **112 backend and 127 Flutter tests**.
+Integration tests run against the real SQL Server instance, including the real unique indexes
+that make synchronisation idempotent.
+
+### Four things the tests caught
+
+1. **Drift's default timestamp storage was silently lossy.** The first run of the data-access
+   tests failed on timestamp equality, which turned out to be drift storing
+   `millisecondsSinceEpoch ~/ 1000` and returning a *local* value: sub-second precision gone, UTC
+   flag gone. Fixed by switching to text storage with a migration for the Phase 1 outbox columns
+   (D-36). Without a test comparing an exact timestamp this would have shipped invisibly.
+2. **"Did that insert anything" cannot be read from an ignored insert.** The duplicate-fix guard
+   relied on `InsertMode.insertOrIgnore` returning zero, and SQLite does not clear its
+   last-inserted-row id when a conflicting insert is ignored. The duplicate test failed, and the
+   check became an explicit read inside the same transaction.
+3. **The generated OpenAPI document contradicted the traffic.** Enums were made to serialise
+   as names with a global JSON converter, and a real request to `/openapi/v1.json` showed the
+   document still describing every one of them as an integer - a published contract that
+   disagreed with what the API actually sends. The wire value is now declared on each enum
+   member, which fixes both at once, and two tests pin the document and a real response to the
+   same values. This one was found by probing the running API over a socket rather than by a
+   test, which is exactly why that probe is part of finishing a phase.
+4. **A periodic timer on the default screen meant the app never settled.** Every app-level widget
+   test began timing out once Your Path became real. The fix was not a test accommodation: the
+   heartbeat now exists only while a journey is open, which is also the correct behaviour, since
+   a timer firing on an idle screen burns battery for nothing. A second, related finding is that
+   a `geolocator` call inside the widget-test harness does not resolve while the test pumps
+   frames, so the permission check is injected and faked - which is why `path_panel_test.dart`
+   can exist at all.
+
+### Release APK verified by inspecting the artifact
+
+| Check | Actual result |
+|---|---|
+| `flutter build apk --release` | **succeeded** in 402.4s - `app-release.apk`, 59.8 MB |
+| `aapt2 dump badging` | `package: name='com.softechlimited.moment_path_app'`, minSdk 24, targetSdk 36, ABIs arm64-v8a / armeabi-v7a / x86_64 |
+| Location permissions in the artifact | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, **`ACCESS_BACKGROUND_LOCATION`**, `FOREGROUND_SERVICE`, **`FOREGROUND_SERVICE_LOCATION`**, `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `POST_NOTIFICATIONS` |
+| Foreground service in the artifact | `com.pravera.flutter_foreground_task.service.ForegroundService` with `foregroundServiceType` declared |
+| Restart receivers in the artifact | `RebootReceiver` registered for `BOOT_COMPLETED`, `QUICKBOOT_POWERON` and `MY_PACKAGE_REPLACED`, plus `RestartReceiver` — so the reboot path exists in the shipped manifest, not only in the source |
+| `apksigner verify --print-certs` | signer DN `C=US, O=Android, CN=Android Debug` - still debug-signed, as recorded in I-20 and R-03 |
+
+### Verified over a real socket
+
+The integration suite runs the real host in process, so the endpoints were also exercised over
+an actual HTTP connection on `localhost:5199`:
+
+| Request | Actual response |
+|---|---|
+| `GET /api/v1/journeys` with no token | `401` `{"error":{"code":"unauthenticated","message":"Authentication is required.","traceId":"0HNQBRQ8R65TQ:00000001"}}` |
+| `POST /api/v1/journeys` with no token | `401 unauthenticated` - the gate is the attribute, not the payload |
+| `GET /openapi/v1.json` | all seven journey paths present; enum schemas list `recording / paused / completed`, `unknown / userPaused / ...`, matching what the API sends |
+
+The ngrok hop is unchanged from Phase 1 and was not re-run: nothing in this phase touches
+tunnelling, and an authenticated journey call needs a device sign-in, which is the outstanding
+spike.
+
+Size grew from 56.9 MB to 59.8 MB, which is the two new plugins and their native dependencies.
+Per-ABI splits or an app bundle remain a Phase 14 release concern.
+
+### Requirement change accepted mid-phase: recording must survive a restart
+
+The user set the requirement directly after reviewing the phase: tracking must not be killed by a
+device restart or by any state of the app, with location being switched off as the one acceptable
+interruption. That reverses D-31, which had deliberately turned reboot-resume off.
+
+**D-31's reasoning was wrong, and in an instructive way.** It treated resuming after a power
+cycle as recording without consent. But a user who started a journey and never stopped it has
+asked for it to continue; treating a reboot as withdrawal of that request was the assistant's
+inference, not the user's instruction. Avoiding R-13 — whether Android permits a `location`
+service to start from `BOOT_COMPLETED` — was convenient rather than correct, because it meant the
+product silently did less than the platform allows.
+
+What changed (D-40, D-41):
+
+| Change | Effect |
+|---|---|
+| `autoRunOnBoot: true`, `autoRunOnMyPackageReplaced: true` | the service restarts after a reboot and after an app update |
+| Guard in `TrackingTaskHandler.onStart` | a service that starts with no open journey stops immediately, so a restart can never record a journey the user stopped |
+| Battery-optimisation exemption | requested, with a fallback to the settings screen when the dialog is refused |
+| Notification permission | requested before a journey starts |
+| Readiness checklist on Your Path | every condition that decides survival, each with the action that fixes it |
+
+**Two things did not change, and both matter.** Pressing Stop still means stopped — the package's
+reboot receiver refuses to restart a service that was stopped through `stopService`, and the
+database guard agrees with it. And the time a device was off is still recorded as an
+`appRestarted` gap, with the notification reading "Recording resumed": a journey may resume, but
+it never acquires a position it did not have.
+
+**What cannot be promised, and is said on screen rather than buried here:** a force stop from
+Android settings (after which the system withholds `BOOT_COMPLETED` until the app is launched
+manually, R-15), manufacturer autostart managers which expose no interface to ask (I-26), and the
+device being switched off. The readiness card states all three even when every item on it is
+green, because a row of ticks with no caveat would be exactly the overclaim the product rules
+forbid.
+
+### Not verified - and this is the gate on Phase 3
+
+Everything above the `LocationSource` interface is covered by tests that need no device, and so
+is the reboot guard and the readiness reporting. What is left needs a phone, and it is now one
+session rather than four separate questions:
+
+- **I-24, the device run.** Grant all-the-time location and the battery exemption, start a
+  journey, then background the app, swipe it away, and reboot. Four things to observe: fixes keep
+  arriving in the background, recording survives task removal, the service restarts after the
+  reboot with the off-time shown as a gap, and the two isolates writing one SQLite file behave
+  (R-14). Whatever happens per device is what gets written down.
+- **R-12 is answered but not executed.** The user states that `geolocator` registers inside the
+  service isolate; the device run confirms it in passing. The `LocationSource` interface still
+  confines the question to one implementation if it ever proves otherwise.
+- **I-25, battery cost per profile.** Not measured. The profile descriptions shown to users are
+  reasoned, not measured, and must be corrected to match a measurement rather than the other way
+  round.
+
+Phase 2's manual device sign-in (I-21) and the Android OAuth client registration (I-18) are also
+still outstanding, and the tracking spike needs a signed-in session on the device, so the two
+device sessions are naturally done together.
+
+**Until the spike has happened, nothing in this project may describe background recording as
+working.**
+
+### Deferred out of Phase 3, deliberately
+
+- **I-16, the home-radius default**, moves to Phase 8 (D-39, needs user confirmation). Phase 3
+  records journeys and shares nothing, so a radius now would be an untested setting guarding
+  nothing, with a default chosen before the sensitive-location design work (I-09) that should
+  inform it.
+- **The derived geometry tier** (`TrackPoints`, `JourneySegments` from A-03) belongs to Phase 4,
+  which renders a route. The raw tier and the gap records are what Phase 4 will build from.
+- **No `geography` column or spatial index.** A-04 describes one; it belongs to the phase that
+  runs a spatial query. An index nothing queries is speculative work.
+
+---
+
+## Phase 4 - Journey Visualisation and History
 
 **Status: not started.** Awaiting approval.

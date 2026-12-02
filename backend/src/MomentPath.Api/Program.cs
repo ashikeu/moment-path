@@ -37,6 +37,14 @@ try
     builder.Services.AddApplication();
     builder.Services.AddInfrastructure(builder.Configuration);
 
+    // Enums travel as names rather than numbers, but that is declared on each contract enum
+    // with [JsonConverter] and [JsonStringEnumMemberName] instead of being configured here.
+    //
+    // A global converter was tried first and was wrong in a way worth recording: it changed what
+    // the API sends without changing the generated OpenAPI document, which went on describing
+    // every enum as an integer. A published contract that disagrees with the traffic is worse
+    // than either format on its own. Declaring the wire value on the member fixes both at once,
+    // because the schema is derived from the type's own serialisation metadata.
     builder.Services.AddControllers();
 
     // Model validation failures are returned in the same envelope as every other error.

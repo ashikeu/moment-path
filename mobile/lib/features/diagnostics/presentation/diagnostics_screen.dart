@@ -8,13 +8,15 @@ import '../../../data/local/providers.dart';
 import '../../../data/remote/diagnostics_api.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
+import '../../tracking/presentation/tracking_formats.dart';
+import '../../tracking/state/tracking_controller.dart';
 
 /// In-app diagnostics.
 ///
 /// A release APK has no debugger, no console and no hot reload. Without this screen, working out
 /// why a phone cannot reach the API through the tunnel means guessing. It answers four
-/// questions: which address am I calling, is the API alive, can the API reach SQL Server, and
-/// what happened on the last few calls.
+/// questions: which address am I calling, is the API alive, can the API reach SQL Server, what
+/// is recording doing, and what happened on the last few calls.
 class DiagnosticsScreen extends ConsumerWidget {
   const DiagnosticsScreen({super.key});
 
@@ -25,6 +27,7 @@ class DiagnosticsScreen extends ConsumerWidget {
     final ping = ref.watch(pingProvider);
     final outbox = ref.watch(outboxCountsProvider);
     final calls = ref.watch(apiCallLogProvider);
+    final tracking = ref.watch(trackingControllerProvider);
 
     // Failures are not rethrown here: they are already rendered by the sections below, and an
     // unhandled error would only tear down the pull-to-refresh gesture.
@@ -137,7 +140,62 @@ class DiagnosticsScreen extends ConsumerWidget {
               ),
             ),
             _Section(
+              title: 'Journey recording',
+              child: Column(
+                children: [
+                  _Row(label: 'Recorder', value: tracking.snapshot.status.name),
+                  _Row(
+                    label: 'Background service',
+                    value: tracking.backgroundServiceRunning ? 'running' : 'not running',
+
+                    // Not a failure on its own: recording still works while the app is open.
+                    // It is reported because it decides whether recording survives the app
+                    // going into the background, which the user is entitled to know.
+                    good: tracking.backgroundServiceRunning,
+                  ),
+                  _Row(
+                    label: 'Location permission',
+                    value: tracking.permission?.authorization.name ?? 'checking',
+                    good: tracking.permission?.canRecordInBackground,
+                  ),
+                  if (tracking.snapshot.isRecordingJourney) ...[
+                    _Row(
+                      label: 'Journey',
+                      value: tracking.snapshot.clientJourneyId ?? '-',
+                    ),
+                    _Row(
+                      label: 'Points used / stored',
+                      value: '${tracking.snapshot.acceptedPointCount} / '
+                          '${tracking.snapshot.pointCount}',
+                    ),
+                    _Row(
+                      label: 'Distance (approximate)',
+                      value: TrackingFormats.distance(tracking.snapshot.distanceMeters),
+                    ),
+                    _Row(
+                      label: 'Gaps',
+                      value: '${tracking.snapshot.gapCount}',
+                    ),
+                    _Row(
+                      label: 'Not yet queued',
+                      value: '${tracking.snapshot.pendingUploadCount}',
+                    ),
+                    _Row(
+                      label: 'Refused by server',
+                      value: '${tracking.snapshot.serverRejectedCount}',
+                      good: tracking.snapshot.serverRejectedCount == 0,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            _Section(
               title: 'Sync queue',
+              trailing: TextButton(
+                onPressed: () =>
+                    ref.read(trackingControllerProvider.notifier).syncNow(),
+                child: const Text('Sync now'),
+              ),
               child: outbox.when(
                 loading: () => const Padding(
                   padding: EdgeInsets.symmetric(vertical: Spacing.md),

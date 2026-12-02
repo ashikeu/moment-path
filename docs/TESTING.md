@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-11-25 (Phase 1).
+Last updated 2026-11-27 (Phase 3).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,12 +9,12 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 148 tests. Requires the local SQL Server instance to be running.
+# Backend: 260 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 81 tests. No external dependencies.
+# Flutter: 208 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -24,9 +24,9 @@ flutter test
 
 | Project | Scope |
 |---|---|
-| `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection |
-| `MomentPath.Application.UnitTests` | The log redaction policy, and the full session lifecycle: sign-in, rotation, replay, expiry, sign-out |
-| `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, plus the exception handler |
+| `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection; the journey state machine, raw-point validation, gap rules and the distance arithmetic |
+| `MomentPath.Application.UnitTests` | The log redaction policy, the full session lifecycle (sign-in, rotation, replay, expiry, sign-out), and journey ingestion: idempotency, partial batch acceptance, ownership scoping |
+| `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, the exception handler, and the journey endpoints end to end against real SQL Server including the idempotency indexes |
 
 Integration tests run against the **real SQL Server instance**, with nothing stubbed. If the
 database is unreachable the readiness test fails, which is the correct outcome: a health test
@@ -43,6 +43,15 @@ that passes while the database is down tests nothing.
 | `test/app/auth_gate_test.dart` | The auth gate, the sign-in screen offering only Google, diagnostics reachable before sign-in, profile and sign-out confirmation |
 | `test/features/auth/auth_controller_test.dart` | Session restore, sign-in outcomes, single-flight renewal, refusal handling |
 | `test/features/auth/auth_tokens_test.dart` | Token expiry margins and serialisation |
+| `test/data/local/schema_migration_test.dart` | The schema 1 to 2 upgrade, against a real schema-1 database file: the tracking tables are added, an existing setting survives, a queued outbox entry survives with its instant intact, and timestamps keep their precision and offset |
+| `test/features/tracking/location_filter_test.dart` | The quality pipeline: check order, per-profile accuracy ceilings, the teleport rule and its uncertainty allowance, mock locations, out-of-order fixes |
+| `test/features/tracking/tracking_dao_test.dart` | The on-device store: counters, distance accumulation, duplicate fixes, excluded fixes kept intact, one open gap at a time, queue flags, cascade delete |
+| `test/features/tracking/tracking_recorder_test.dart` | The recorder: start, pause, resume, stop, batching thresholds, gap detection by elapsed time, stream faults and retry, restart recovery, snapshot emission |
+| `test/features/tracking/tracking_sync_handlers_test.dart` | Which failures are worth retrying and which are not, plus recording what the server refused |
+| `test/features/tracking/tracking_formats_test.dart` | Distance and duration formatting, including never rendering negative time |
+| `test/features/tracking/path_panel_test.dart` | Your Path in each permission state, and what it says in each |
+| `test/services/sync/outbox_worker_test.dart` | Delivery: strict ordering with a halt on retryable failure, stepping over terminal entries, the attempt limit, crash recovery, single-flight runs |
+| `test/features/tracking/background_survival_test.dart` | Surviving a restart: the guard that stops a service started with no open journey, a journey resuming into itself with the lost time as a gap, a stopped journey never resuming, and the readiness checklist in each state including that it states its own limits |
 
 ## 4. Tests that exist because a specific requirement demanded them
 
@@ -57,7 +66,20 @@ These are the ones worth protecting; deleting them would silently remove a guara
 | Refresh tokens must be stored hashed | `Issue_RejectsHashOfWrongLength` — rejects anything that is not a 32-byte digest, so a raw or truncated token cannot be stored in that column |
 | Email must never become the identity key | `Create_RejectsMissingSubject`, plus the non-unique email index in `DATABASE.md` |
 | Pending data must never be silently discarded | `markFailed gives up after the attempt limit, and keeps the data` — asserts the row is retained as terminal, not deleted |
-| A retry must not duplicate server state | `enqueue is idempotent on the idempotency key` |
+| A retry must not duplicate server state | `enqueue is idempotent on the idempotency key`, plus `Append_StoresPointsAndReportsARetryAsDuplicates`, which re-sends a real batch through the real unique index |
+| Tracking history must never be fabricated | `RegisterStoredPoint_DoesNotLetALatePointStretchTheRunningDistance` and `adopts an open journey and records the time that was missed` — a restart records a gap rather than resuming as though nothing happened |
+| A gap must be a record, not an inference | `Gaps_AreStoredAsRowsAndClosedOnTheSecondReport` — the gap is stored open, closed by a second report, and remains one gap rather than two |
+| A stop must not be rewritten by a retry | `Complete_KeepsTheFirstEndTimeOnARetry`, and the same assertion over the wire in `Lifecycle_PauseResumeAndCompleteAreIdempotent` |
+| One account must never reach another's journeys | `OneAccountCannotSeeOrTouchAnotherAccountsJourney` — read, append, pause and list all refuse, with 404 rather than 403, and the owner still has the journey afterwards |
+| Journey responses must carry no coordinates | `ExactCoordinatesAreNeverEchoedByTheJourneyContracts` — serialises the list and detail payloads and asserts the stored latitude and longitude appear in neither |
+| Queued data must survive a schema upgrade | `a queued schema-1 outbox entry survives with its timestamps intact` |
+| Recorded fixes must not be stranded by the queue | `Append_AcceptsPointsThatArriveAfterTheJourneyWasStopped` — the late-arrival window exists because the worker steps over terminal entries, and both halves are tested |
+| Best-effort tracking must not be shown as continuous | `warns that foreground-only permission will produce gaps` and `reports a device with no location support as unavailable` |
+| The published contract must match the traffic | `OpenApiDocument_DescribesEnumsWithTheValuesActuallySent` with `Enums_TravelAsNamesNotNumbers` - one pins the generated schema, the other pins a real response, and the pair exists because the two disagreed once |
+| A reboot must never resume a journey the user stopped | `a service started with no open journey stops instead of recording` and `a journey the user stopped is never resumed` - the guard that makes `autoRunOnBoot: true` safe |
+| A resumed journey must not be presented as continuous | `a journey open across a restart resumes, with the lost time kept as a gap` - asserts the gap spans the whole outage and closes at the first new fix |
+| Background reliability must not be overclaimed | `states the limits even when everything is in place` - asserts the force-stop, autostart-manager and device-off caveats are on screen even with every checklist item green |
+| The heartbeat must not outlive the journey | `a service that refuses to start is reported, not hidden` - disposes the tree while recording, so a leaked periodic timer fails the test |
 | Two sync runs must not send the same entry | `claim refuses a second claim` |
 | Queued work must survive process death | `recoverStaleInFlight returns entries abandoned by a killed process to pending` |
 | Switching Moment/Path must not lose context | `keeps the Moment/Path selection after visiting another product area` |

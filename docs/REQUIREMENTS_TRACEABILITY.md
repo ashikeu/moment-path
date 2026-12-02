@@ -1,13 +1,13 @@
 # Moment Path — Requirements Traceability
 
-Last updated 2026-11-25 (Phase 0).
+Last updated 2026-11-27 (Phase 3).
 
 **Status vocabulary:** Proposed · Pending Approval · Approved · Implemented ·
 Partially Implemented · Tested · Verified · Deferred · Blocked · Rejected.
 
-At the end of Phase 0 **nothing is implemented**. Every requirement below is Approved at
-the specification level with no implementation, and that is stated honestly rather than
-inflated.
+Phases 0 to 3 are complete. A row says **Verified** only when a command was actually run and
+its output seen; a row that is built but untested, or built but unproven on a device, says so
+instead of borrowing the stronger word.
 
 ---
 
@@ -58,17 +58,17 @@ inflated.
 
 | Req | Requirement | Architecture | Implementation | Tests | Status |
 |---|---|---|---|---|---|
-| P-01 | Tracking only after explicit activation, never silently | — | — | tracking-state tests | Approved, not implemented |
-| P-02 | Onboarding explains permissions, battery and privacy; home location confirmed by the user | — | — | widget tests | Approved, not implemented |
-| P-03 | Best-effort background tracking with adaptive, battery-conscious sampling | — | — | device testing, documented limitations | Approved, blocked on I-06 |
-| P-04 | Explicit start, pause, resume, stop, plus status surfaces | — | — | state-machine tests | Approved, not implemented |
-| P-05 | Offline recording with queue, retry, de-duplication and recovery | ARCHITECTURE 3.3 | — | offline and recovery tests | Approved, not implemented |
-| P-06 | Location validation pipeline: accuracy, drift, duplicates, impossible speed, out-of-order, invalid coordinates | ARCHITECTURE 2.4 | — | pipeline unit tests with fixtures | Pending Approval (A-03) |
-| P-07 | Raw GPS data preserved and recoverable despite simplification | ARCHITECTURE 2.4 | — | data-integrity tests | Pending Approval (A-03) |
-| P-08 | Gaps modelled explicitly and never bridged into continuous routes | ARCHITECTURE 2.4 | — | segmentation tests | Approved, not implemented |
-| P-09 | Journey visualisation: multiple lines, Single Line mode, colours, date and time filters, details | — | — | widget and map tests | Approved, not implemented |
-| P-10 | Journey statistics mathematically valid, never estimated-as-measured | — | — | statistics unit tests | Approved, not implemented |
-| P-11 | Recovery across reboot, process death, permission revocation, GPS loss | — | — | interruption tests | Approved, not implemented |
+| P-01 | Tracking only after explicit activation, never silently | LOCATION_TRACKING 1 | `TrackingRecorder.start` is reachable only from the Start button; `autoRunOnBoot` is false | `opens not recording, with nothing recorded`, `ignores fixes when no journey is open` | **Verified** 2026-11-26 |
+| P-02 | Onboarding explains permissions, battery and privacy; home location confirmed by the user | LOCATION_TRACKING 9 | `PathPanel` permission states and the profile picker's battery wording | `path_panel_test.dart` (8 tests, one per state) | **Partially implemented.** The permission and battery halves are built and tested; home-location confirmation moves to Phase 8 with I-16 and I-09 |
+| P-03 | Best-effort background tracking with adaptive, battery-conscious sampling | LOCATION_TRACKING 2, 4, 8 | `GeolocatorLocationSource`, `TrackingProfile`, `ForegroundTrackingServiceHost`, `BackgroundReadiness` | `location_filter_test.dart` profile cases; `background_survival_test.dart` readiness group | **Implemented to the limit of what the platform allows** (D-40, D-41), with the remaining limits stated on screen. **Not verified on a device** (I-24). Battery cost unmeasured (I-25) |
+| P-04 | Explicit start, pause, resume, stop, plus status surfaces | LOCATION_TRACKING 6 | `TrackingRecorder`, `TrackingController`, `JourneysController` | `tracking_recorder_test.dart` lifecycle groups; `Lifecycle_PauseResumeAndCompleteAreIdempotent` | **Verified** 2026-11-26 |
+| P-05 | Offline recording with queue, retry, de-duplication and recovery | ARCHITECTURE 3.3, LOCATION_TRACKING 7 | `OutboxWorker`, `trackingOutboxHandlers`, `TrackingPayloads` | `outbox_worker_test.dart` (13 tests), `tracking_sync_handlers_test.dart` (12 tests) | **Verified** 2026-11-26 |
+| P-06 | Location validation pipeline: accuracy, drift, duplicates, impossible speed, out-of-order, invalid coordinates | ARCHITECTURE 2.4, LOCATION_TRACKING 4 | `LocationFilter`, `RawLocationPoint.Create` | `location_filter_test.dart` (13 tests), `RawLocationPointTests` | **Verified** 2026-11-26 |
+| P-07 | Raw GPS data preserved and recoverable despite simplification | ARCHITECTURE 2.4, LOCATION_TRACKING 3 | `RawLocationPoints` and `location_fixes`, both append-only; `ExclusionReason` beside each fix | `Create_KeepsAnExcludedFixRatherThanDiscardingIt`, `an excluded fix is stored with its original values but shapes nothing`, `an excluded fix is still synchronised` | **Verified** 2026-11-26 |
+| P-08 | Gaps modelled explicitly and never bridged into continuous routes | ARCHITECTURE 2.4, LOCATION_TRACKING 5 | `TrackingGap`, `tracking_gaps`, six reasons | `TrackingGapTests`, `Gaps_AreStoredAsRowsAndClosedOnTheSecondReport`, the `interruptions` group | **Verified for recording** 2026-11-26. Not bridging is a rendering property and is re-asserted in Phase 4 |
+| P-09 | Journey visualisation: multiple lines, Single Line mode, colours, date and time filters, details | — | plain journey list only | `shows no journeys until one has been recorded` | Approved, **Phase 4** |
+| P-10 | Journey statistics mathematically valid, never estimated-as-measured | LOCATION_TRACKING 3, 9 | `Geo` on both tiers; distance labelled approximate in the UI and in the contract | `GeoTests` (9 cases, against reference values), `tracking_formats_test.dart` | **Implemented and tested.** Distance is deliberately an approximation that says so; the authoritative figure is Phase 4's |
+| P-11 | Recovery across reboot, process death, permission revocation, GPS loss | LOCATION_TRACKING 5, 6, 8 | `TrackingRecorder.adoptOpenJourney`, `reportUnavailable`, `tick`, `TrackingTaskHandler.shouldStopImmediately` | `restart recovery` group (6 tests), `interruptions` group (6 tests), `background_survival_test.dart` restart group (4 tests) | **Implemented and tested in logic; the device behaviour is I-24.** Recording resumes after a reboot by requirement (D-40), guarded so a stopped journey never resumes, and the outage is always recorded as a gap |
 
 ## Your Moment — capture and lifecycle
 

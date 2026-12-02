@@ -1,6 +1,6 @@
 # Moment Path — Database
 
-Last updated 2026-11-25 (Phase 1).
+Last updated 2026-11-26 (Phase 3).
 
 ## 1. Server and connection
 
@@ -30,11 +30,12 @@ Last updated 2026-11-25 (Phase 1).
 | Deletion | Lifecycle state, not immediate row removal, for accounts | Lets the approved account-lifecycle work process deletion properly instead of destroying referenced data mid-request. |
 | Integrity | Enforced by constraints and unique indexes, not only application code | Required by the specification; application-only checks lose to concurrency. |
 
-## 3. Schema as of Phase 1
+## 3. Schema as of Phase 3
 
-Only identity and session tables exist. Location, Moment, media, privacy, relationship and
-entitlement tables are added by their own approved phases, so the schema grows with verified
-requirements rather than being guessed in advance.
+Identity and session tables (Phase 1) plus the journey, raw location and tracking-gap tables
+(Phase 3). Moment, media, privacy, relationship and entitlement tables are added by their own
+approved phases, so the schema grows with verified requirements rather than being guessed in
+advance.
 
 ### Users
 
@@ -92,6 +93,104 @@ Two deliberate choices:
 has already been rotated is evidence of theft, and the domain refuses it rather than quietly
 issuing another session.
 
+### Journeys
+
+| Column | Type | Notes |
+|---|---|---|
+| Id | uniqueidentifier | PK |
+| UserId | uniqueidentifier | FK to Users, cascade delete |
+| ClientJourneyId | nvarchar(64) | **the device-generated handle**, and what the API is addressed by |
+| ProfileName | nvarchar(32) | which tracking profile was active |
+| StartedAt | datetimeoffset | device clock, when the user pressed start |
+| EndedAt | datetimeoffset | nullable; null while the journey is open |
+| State | int | Recording = 1, Paused = 2, Completed = 3 |
+| PointCount, AcceptedPointCount, GapCount | int | |
+| DistanceMeters | float | running **approximation**, see below |
+| LastAcceptedAt | datetimeoffset | nullable |
+| LastAcceptedLatitude, LastAcceptedLongitude | float | nullable; the distance accumulator |
+| CreatedAt, UpdatedAt | datetimeoffset | server clock |
+
+Indexes: **UX_Journeys_UserId_ClientJourneyId (unique)**,
+IX_Journeys_UserId_StartedAt (StartedAt descending).
+
+The unique index is what makes the whole synchronisation path idempotent: the device may retry a
+start it never received a response to, and two sync runs can be in flight at once.
+Check-then-insert would create two journeys for one walk.
+
+DistanceMeters counts only fixes that arrive in time order after the previous one. Points that
+sync late, out of order, do not contribute. The authoritative route length is computed from the
+raw points when the derived geometry tier is built, which is one of the reasons the raw tier is
+append-only.
+
+### RawLocationPoints
+
+The append-only bottom tier of the approved three-tier location model (A-03). Nothing in the
+application updates or deletes a row here.
+
+| Column | Type | Notes |
+|---|---|---|
+| Id | uniqueidentifier | PK |
+| JourneyId | uniqueidentifier | FK to Journeys, cascade delete |
+| UserId | uniqueidentifier | plain indexed column, **no FK** - see below |
+| ClientPointId | nvarchar(64) | the device identifier that makes sync idempotent |
+| RecordedAt | datetimeoffset | the **device's** timestamp, never overwritten with server time |
+| Latitude, Longitude | float | see below |
+| AccuracyMeters | float | required |
+| AltitudeMeters, SpeedMetersPerSecond, HeadingDegrees | float | nullable; absent when the platform reported none |
+| IsMocked | bit | the platform flagged a mock provider |
+| ExclusionReason | int | nullable; null means usable for route geometry |
+| ReceivedAt | datetimeoffset | server clock, for diagnosing sync delay |
+
+Indexes: **UX_RawLocationPoints_UserId_ClientPointId (unique)**,
+IX_RawLocationPoints_JourneyId_RecordedAt, IX_RawLocationPoints_UserId.
+
+Three choices worth stating plainly:
+
+- **Coordinates are float, not decimal(9,6).** A-04 calls for decimal coordinate columns and
+  that still holds for the derived and public tiers, where coordinates are filtered and
+  compared. It is deliberately not applied here: decimal(9,6) would silently round every fix on
+  the way in. The rounding is below GPS accuracy and therefore invisible, which is exactly what
+  makes it the wrong default for the one table declared immutable.
+- **UserId carries no foreign key.** A second cascade path to Users - one through Journeys and
+  one direct - is something SQL Server refuses outright. The column is denormalised because the
+  idempotency index is per user and every read is owner-scoped, so the owner has to be on the
+  row rather than reachable only through a join. Deleting a user still removes these rows,
+  through the journey.
+- **An excluded fix is stored, not discarded**, with its original coordinates and timestamp.
+  ExclusionReason records the judgement the device's quality pipeline reached without acting on
+  it, which is what lets a route that looks wrong be explained afterwards.
+
+### TrackingGaps
+
+| Column | Type | Notes |
+|---|---|---|
+| Id | uniqueidentifier | PK |
+| JourneyId | uniqueidentifier | FK to Journeys, cascade delete |
+| UserId | uniqueidentifier | plain indexed column, no FK, same reason as above |
+| ClientGapId | nvarchar(64) | device identifier |
+| StartedAt | datetimeoffset | required |
+| EndedAt | datetimeoffset | nullable; null while the gap is still open |
+| Reason | int | Unknown = 0 ... NoFixAvailable = 6 |
+| ReceivedAt | datetimeoffset | server clock |
+
+Indexes: **UX_TrackingGaps_UserId_ClientGapId (unique)**,
+IX_TrackingGaps_JourneyId_StartedAt, IX_TrackingGaps_UserId.
+
+A gap is a **row, not an inference**, because the approved rules require gaps to be shown as gaps
+and never bridged - and absent rows cannot be told apart from rows that have not synchronised
+yet. A renderer joining the points either side of a missing hour would draw a line the user
+never walked.
+
+The unique index exists because a gap is normally reported twice: once when it opens and again
+when it closes. The second report has to update the first rather than create a second gap over
+the same minutes.
+
+### Not in this schema yet
+
+No geography column and no spatial index. A-04 describes a persisted computed geography column
+for spatial work, and it belongs to the phase that actually runs a spatial query - route
+rendering in Phase 4 and Globe in Phase 8. An index nothing queries is speculative work.
+
 ## 4. Migrations
 
 - Migrations live in `MomentPath.Infrastructure/Persistence/Migrations`; the API project is the
@@ -103,24 +202,70 @@ dotnet ef database update   --project src/MomentPath.Infrastructure --startup-pr
 dotnet ef migrations script --project src/MomentPath.Infrastructure --startup-project src/MomentPath.Api
 ```
 
-- Applied so far: `20261125155647_InitialIdentitySchema`.
+- Applied so far: `20261125155647_InitialIdentitySchema`, `20261126160402_TrackingSchema`.
 - The schema is **never** altered by hand, and `EnsureCreated` is not used anywhere: it produces
   a database with no migration history, which cannot then be migrated.
 - Review the generated script before applying a migration to anything that holds real data.
 
 ## 5. On-device database (SQLite via Drift)
 
-Separate from SQL Server and never a replacement for it. Schema version 1:
+Separate from SQL Server and never a replacement for it. **Schema version 2.**
 
-- **`app_settings`** — key/value device settings. Currently holds the API base URL override.
-  Non-sensitive values only; authentication tokens will go to platform secure storage.
-- **`outbox_entries`** — the single shared queue for everything owed to the server: location
-  batches, Moment creations, media uploads. Columns: unique `idempotency_key`, `operation_type`,
-  `payload`, `attempt_count`, `status` (pending / inFlight / terminal), `created_at`,
-  `next_attempt_at`, `last_error_code`.
+- **`app_settings`** - key/value device settings. Holds the API base URL override and the
+  selected tracking profile. Non-sensitive values only; authentication tokens live in platform
+  secure storage.
+- **`outbox_entries`** - the single shared queue for everything owed to the server: location
+  batches, journey lifecycle operations, and later Moment creations and media uploads. Columns:
+  unique `idempotency_key`, `operation_type`, `payload`, `attempt_count`, `status`
+  (pending / inFlight / terminal), `created_at`, `next_attempt_at`, `last_error_code`.
+- **`journeys`** - `client_journey_id` as the primary key, with the same counters as the server
+  keeps. There is deliberately **no server id column**: a journey that has not synchronised yet
+  is not a lesser journey, and a nullable server id would invite code that treats it as one.
+- **`location_fixes`** - raw fixes exactly as sampled, keyed by `client_point_id`. Carries
+  `exclusion_reason` (the device's own judgement), `is_queued` (handed to the outbox, which
+  means queued for delivery and not delivered) and `server_rejection_reason` (the server
+  accepted the batch but would not store this fix).
+- **`tracking_gaps`** - `client_gap_id` as the primary key. `is_queued` is reset to false when a
+  gap closes, so the close is sent as well as the open.
 
-Two rules this table exists to enforce: a retry can never duplicate server state, because the
+Indexes are created explicitly, on both the fresh-install and the upgrade path so they provably
+match: `idx_location_fixes_journey_recorded`, `idx_location_fixes_queued`,
+`idx_tracking_gaps_journey_started`.
+
+`PRAGMA foreign_keys = ON` is set in `beforeOpen`. Without it SQLite ignores the cascade declared
+on the fix and gap tables, and deleting a journey would leave its points behind as unreachable
+rows still occupying the device.
+
+Two rules the outbox exists to enforce: a retry can never duplicate server state, because the
 idempotency key is generated once and reused; and queued data is never silently dropped, because
 a permanent failure moves to `terminal` and is retained for reporting rather than deleted. Only
 `last_error_code` is persisted, never an error message, so nothing sensitive from a server
 response is written to disk.
+
+### Timestamps are stored as ISO-8601 text
+
+`storeDateTimeAsText: true`, which is a data-integrity choice rather than a stylistic one.
+Drift's default stores a datetime as `millisecondsSinceEpoch ~/ 1000` and returns a **local**
+value:
+
+- Sub-second precision is discarded. Fixes seven seconds apart on the accuracy-first profile are
+  the finest data this app collects, and truncation is a silent loss in the one table declared
+  append-only and exact.
+- The UTC flag is lost on read. This is an app about travelling between places; a device whose
+  time zone changes mid-journey would read back its own earlier fixes reinterpreted against a
+  different offset.
+
+### The schema 1 to 2 upgrade
+
+Schema 1 wrote the two outbox timestamp columns as integers and schema 2 reads text, so the
+upgrade rewrites them with `strftime` over `unixepoch` for any row whose `typeof` is still
+`integer`, with an explicit `Z` suffix so the text is read back as UTC rather than reinterpreted
+against the device's current offset.
+
+In practice no device can hold such a row - nothing in Phase 1 or Phase 2 ever enqueued
+anything, and Phase 3 is the first producer. That is an argument, not a guarantee, and the
+approved rules forbid discarding queued data, so the conversion is written and tested rather
+than assumed away. `test/data/local/schema_migration_test.dart` builds a real schema-1 database
+file with a queued entry and a stored setting, opens it with the current code, and asserts that
+both survive with the instant intact. Opening the database is what runs the migration, which is
+why the schema-1 state has to be constructed underneath drift rather than through it.

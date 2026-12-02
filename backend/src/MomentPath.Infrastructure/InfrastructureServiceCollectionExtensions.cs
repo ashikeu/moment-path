@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using MomentPath.Application.Authentication;
+using MomentPath.Application.Tracking;
 using MomentPath.Infrastructure.Authentication;
 using MomentPath.Infrastructure.Persistence;
 
@@ -54,6 +55,8 @@ public static class InfrastructureServiceCollectionExtensions
                 tags: ["db", "ready"]);
 
         services.AddAuthenticationInfrastructure();
+
+        services.AddScoped<ITrackingStore, TrackingStore>();
 
         return services;
     }

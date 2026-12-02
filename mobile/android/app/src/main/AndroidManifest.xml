@@ -1,4 +1,31 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      Location permissions.
+
+      ACCESS_BACKGROUND_LOCATION is required, not optional: the Android documentation states that
+      a location foreground service cannot be created while the app is in the background without
+      it. On Android 11 and higher the system dialog does not even offer "Allow all the time", so
+      the user has to be sent to app settings for it. See docs/LOCATION_TRACKING.md.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
+    <!--
+      Foreground service. FOREGROUND_SERVICE_LOCATION is required in addition to
+      FOREGROUND_SERVICE for a service declaring foregroundServiceType="location".
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
+    <!-- Needed to resume recording after a restart, and to keep sampling while the device dozes. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- The tracking notification is the user-visible proof that recording is on. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:label="moment_path"
         android:name="${applicationName}"
@@ -30,6 +57,19 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+    
+        <!--
+          The foreground service that keeps journey recording alive.
+
+          The class name is fixed by flutter_foreground_task and must not be changed.
+          android:stopWithTask is deliberately left at its default of false, so that recording
+          survives the app being swiped away. Whether it actually does on a given device is a
+          question for the Phase 3 device spike, not an assumption.
+        -->
+        <service
+            android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+            android:foregroundServiceType="location"
+            android:exported="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

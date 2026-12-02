@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
 import '../../shell/presentation/app_shell.dart';
+import '../../tracking/presentation/path_panel.dart';
 
 enum MomentPathView { moment, path }
 
@@ -69,12 +70,7 @@ class MomentPathScreen extends ConsumerWidget {
         ),
       ),
       body: switch (selected) {
-        MomentPathView.path => const EmptyView(
-            icon: Icons.route_outlined,
-            title: 'Your Path is not recording yet',
-            body: 'Journey tracking arrives in Phase 3, and the map and journey history in '
-                'Phase 4. Nothing is recorded until you explicitly turn tracking on.',
-          ),
+        MomentPathView.path => const PathPanel(),
         MomentPathView.moment => const EmptyView(
             icon: Icons.camera_alt_outlined,
             title: 'No Moments captured yet',

@@ -8,6 +8,7 @@ import 'package:moment_path/data/local/dao/outbox_dao.dart';
 import 'package:moment_path/data/local/providers.dart';
 
 import '../support/auth_test_doubles.dart';
+import '../support/tracking_test_doubles.dart';
 
 /// Navigation and state-preservation tests.
 ///
@@ -46,6 +47,11 @@ void main() {
           // These tests are about navigation, so the session is fixed as signed in. Without
           // this the router would correctly redirect every one of them to the sign-in screen.
           signedInAuthOverride,
+
+          // Your Path is the default screen, so every app-level test mounts it. The tracking
+          // layer is replaced here because a platform-channel call does not resolve while a
+          // widget test is pumping frames; it has its own tests.
+          ...trackingTestOverrides(),
         ],
         child: const MomentPathApp(),
       ),
@@ -59,8 +65,10 @@ void main() {
 
     expect(find.text('Your Moment & Path'), findsOneWidget);
 
-    // Your Path is the default half of the combined experience.
-    expect(find.text('Your Path is not recording yet'), findsOneWidget);
+    // Your Path is the default half of the combined experience, and it opens not recording:
+    // nothing is ever recorded until the user explicitly starts a journey.
+    expect(find.text('Not recording'), findsOneWidget);
+    expect(find.text('Start recording'), findsOneWidget);
   });
 
   testWidgets('shows all five product areas', (tester) async {

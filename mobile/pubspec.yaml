@@ -41,6 +41,8 @@ dependencies:
   drift_flutter: ^0.3.1
   google_sign_in: ^7.2.0
   flutter_secure_storage: ^11.2.0
+  geolocator: ^14.1.2
+  flutter_foreground_task: ^11.0.3
 
 dev_dependencies:
   flutter_test:
@@ -54,6 +56,12 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   drift_dev: ^2.35.3
   build_runner: ^2.17.1
+
+  # Used only by the schema-migration test, which builds a real schema-1 database file and
+  # opens it with the current code. A migration that has never been executed is a migration
+  # that does not work, and that cannot be checked through the drift API alone, because opening
+  # the database is what runs the migration.
+  sqlite3: ^3.5.2
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

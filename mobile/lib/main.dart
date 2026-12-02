@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/app.dart';
@@ -9,6 +10,10 @@ import 'data/local/providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Opens the port the recording service isolate uses to talk back to the app. It has to exist
+  // before the service can be started, and it is harmless when no service ever runs.
+  FlutterForegroundTask.initCommunicationPort();
 
   // The database is opened before the first frame so that device settings, in particular the
   // API base URL override, are available synchronously. Otherwise the app would briefly run

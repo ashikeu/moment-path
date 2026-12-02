@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-11-25 (Phase 0).
+Last updated 2026-11-26 (Phase 3).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -102,6 +102,15 @@ two unrelated journeys into one misleading line.
 Idempotency: every point carries a client-generated identifier, with a unique index on
 `(UserId, ClientPointId)`, so retries and partial synchronisation cannot create duplicates.
 
+**Built in Phase 3:** the raw tier and the gap records, on both the server and the device, with
+the quality pipeline's judgement stored beside each fix rather than applied to it. The derived
+tiers belong to Phase 4, which is what renders a route. See `LOCATION_TRACKING.md` section 3.
+
+**One deviation, documented:** the raw tier stores coordinates as `float` rather than
+`decimal(9,6)`. Decimal rounds to roughly 0.11 m, which is invisible against GPS accuracy - and
+that is exactly what makes it wrong for the one table this section declares exact and
+append-only. The decimal choice still stands for the derived and public tiers. See D-35.
+
 ### 2.5 Data access — `PROPOSED` (A-04)
 
 EF Core for writes and ordinary reads; hand-written SQL for spatial, bounding-box,
@@ -109,6 +118,11 @@ clustering and feed queries where generated SQL and tuned SQL diverge sharply. S
 support via a persisted computed `geography` column with a spatial index, while plain
 `decimal(9,6)` latitude and longitude columns are retained for simple filters and for
 debugging.
+
+**Not built yet, deliberately.** Phase 3 added no `geography` column and no spatial index,
+because nothing queries spatially yet. They belong to the phase that runs the first such query:
+route rendering in Phase 4 and Globe in Phase 8. An index nothing queries is speculative work,
+and so is a tuning decision taken before a query exists to tune.
 
 ### 2.6 Session model — `PROPOSED` (A-05)
 
@@ -164,6 +178,13 @@ pending location batches, Moment creations and media uploads, each with attempt 
 backoff, an idempotency key and a terminal-failure state surfaced in the UI. Nothing is
 reported as synchronised until the server has acknowledged it, and pending data is never
 silently discarded.
+
+**Phase 3 added the worker that drains it**, and with it two rules that only became visible once
+there was something real in the queue: a run sends in strict order and halts at the first failure
+it will retry, because operations on one journey are causally ordered; and it steps over an entry
+it has given up on, because otherwise one dead entry freezes the queue forever. The second rule
+is why the server accepts points for a bounded window after a journey was stopped. See D-34 and
+`LOCATION_TRACKING.md` section 7.
 
 ---
 

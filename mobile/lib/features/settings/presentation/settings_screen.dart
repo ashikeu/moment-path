@@ -23,19 +23,29 @@ class SettingsScreen extends StatelessWidget {
             subtitle: Text('Arrives with Moment capture in Phase 5'),
             enabled: false,
           ),
+          ListTile(
+            leading: const Icon(Icons.my_location_outlined),
+            title: const Text('Journey recording'),
+            subtitle: const Text(
+              'Recording detail and permissions are on Your Path, where recording is started',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => GoRouter.of(context).go(Routes.momentAndPath),
+          ),
           const ListTile(
-            leading: Icon(Icons.my_location_outlined),
-            title: Text('Location tracking and home area'),
-            subtitle: Text('Arrives with tracking in Phase 3'),
+            leading: Icon(Icons.home_outlined),
+            title: Text('Home area protection'),
+            subtitle: Text('Arrives with the sensitive-location work in Phase 8'),
             enabled: false,
           ),
           const Divider(),
           _SectionHeader('Account'),
-          const ListTile(
-            leading: Icon(Icons.login_outlined),
-            title: Text('Sign in with Google'),
-            subtitle: Text('Arrives in Phase 2'),
-            enabled: false,
+          ListTile(
+            leading: const Icon(Icons.account_circle_outlined),
+            title: const Text('Account'),
+            subtitle: const Text('Signed in with Google, on your profile'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => GoRouter.of(context).go(Routes.profile),
           ),
           if (AppConfig.developerToolsEnabled) ...[
             const Divider(),

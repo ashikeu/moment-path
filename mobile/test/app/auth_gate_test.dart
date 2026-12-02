@@ -9,6 +9,7 @@ import 'package:moment_path/data/local/providers.dart';
 import 'package:moment_path/features/auth/state/auth_controller.dart';
 
 import '../support/auth_test_doubles.dart';
+import '../support/tracking_test_doubles.dart';
 
 /// Tests the authentication gate in the router.
 void main() {
@@ -35,6 +36,11 @@ void main() {
             ),
           ),
           authControllerProvider.overrideWith(auth),
+
+          // Your Path is the default screen, so every app-level test mounts it. The tracking
+          // layer is replaced here because a platform-channel call does not resolve while a
+          // widget test is pumping frames; it has its own tests.
+          ...trackingTestOverrides(),
         ],
         child: const MomentPathApp(),
       ),

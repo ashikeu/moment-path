@@ -1,6 +1,6 @@
 # Moment Path — Project Overview
 
-**Status of this document:** living. Last updated 2026-11-25 (Phase 0).
+**Status of this document:** living. Last updated 2026-11-26 (Phase 3).
 
 ## 1. What Moment Path is
 
@@ -116,7 +116,10 @@ Written during Phase 1, because there is now real implementation to describe:
 | `DATABASE.md` | SQL Server conventions, current schema, migrations, on-device SQLite schema |
 | `TESTING.md` | how to run the suites, what each test protects, actual observed results |
 | `AUTHENTICATION.md` | the Google sign-in flow, session model, rotation and replay handling, secrets and Android OAuth configuration |
+| `LOCATION_TRACKING.md` | written in Phase 3: the quality pipeline, the three profiles, how gaps are recorded, batching and queue ordering, the two isolates, and what is still unverified |
 
-The remaining feature documents (`LOCATION_TRACKING.md`, `OFFLINE_SYNC.md`,
-`PRIVACY_AND_SECURITY.md`, `DEPLOYMENT.md`, `COSTS.md`, `LIMITATIONS.md`) are created as their
-phases begin, so that no document contains speculative content presented as fact.
+The remaining feature documents (`OFFLINE_SYNC.md`, `PRIVACY_AND_SECURITY.md`, `DEPLOYMENT.md`,
+`COSTS.md`, `LIMITATIONS.md`) are created as their phases begin, so that no document contains
+speculative content presented as fact. Synchronisation is covered inside
+`LOCATION_TRACKING.md` for now, because the outbox has exactly one producer; it gets its own
+document when Moment capture becomes the second.

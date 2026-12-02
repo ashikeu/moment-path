@@ -22,6 +22,177 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("MomentPath.Domain.Tracking.Journey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("AcceptedPointCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ClientJourneyId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<double>("DistanceMeters")
+                        .HasColumnType("float");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("GapCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("LastAcceptedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<double?>("LastAcceptedLatitude")
+                        .HasColumnType("float");
+
+                    b.Property<double?>("LastAcceptedLongitude")
+                        .HasColumnType("float");
+
+                    b.Property<int>("PointCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProfileName")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("State")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "ClientJourneyId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Journeys_UserId_ClientJourneyId");
+
+                    b.HasIndex("UserId", "StartedAt")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("IX_Journeys_UserId_StartedAt");
+
+                    b.ToTable("Journeys", (string)null);
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Tracking.RawLocationPoint", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<double>("AccuracyMeters")
+                        .HasColumnType("float");
+
+                    b.Property<double?>("AltitudeMeters")
+                        .HasColumnType("float");
+
+                    b.Property<string>("ClientPointId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int?>("ExclusionReason")
+                        .HasColumnType("int");
+
+                    b.Property<double?>("HeadingDegrees")
+                        .HasColumnType("float");
+
+                    b.Property<bool>("IsMocked")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("JourneyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<double>("Latitude")
+                        .HasColumnType("float");
+
+                    b.Property<double>("Longitude")
+                        .HasColumnType("float");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<double?>("SpeedMetersPerSecond")
+                        .HasColumnType("float");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_RawLocationPoints_UserId");
+
+                    b.HasIndex("JourneyId", "RecordedAt")
+                        .HasDatabaseName("IX_RawLocationPoints_JourneyId_RecordedAt");
+
+                    b.HasIndex("UserId", "ClientPointId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_RawLocationPoints_UserId_ClientPointId");
+
+                    b.ToTable("RawLocationPoints", (string)null);
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Tracking.TrackingGap", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ClientGapId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("JourneyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Reason")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("IX_TrackingGaps_UserId");
+
+                    b.HasIndex("JourneyId", "StartedAt")
+                        .HasDatabaseName("IX_TrackingGaps_JourneyId_StartedAt");
+
+                    b.HasIndex("UserId", "ClientGapId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TrackingGaps_UserId_ClientGapId");
+
+                    b.ToTable("TrackingGaps", (string)null);
+                });
+
             modelBuilder.Entity("MomentPath.Domain.Users.ExternalIdentity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -131,6 +302,37 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_UserSessions_UserId_ExpiresAt");
 
                     b.ToTable("UserSessions", (string)null);
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Tracking.Journey", b =>
+                {
+                    b.HasOne("MomentPath.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Tracking.RawLocationPoint", b =>
+                {
+                    b.HasOne("MomentPath.Domain.Tracking.Journey", "Journey")
+                        .WithMany()
+                        .HasForeignKey("JourneyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Journey");
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Tracking.TrackingGap", b =>
+                {
+                    b.HasOne("MomentPath.Domain.Tracking.Journey", "Journey")
+                        .WithMany()
+                        .HasForeignKey("JourneyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Journey");
                 });
 
             modelBuilder.Entity("MomentPath.Domain.Users.ExternalIdentity", b =>

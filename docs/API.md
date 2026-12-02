@@ -1,6 +1,6 @@
 # Moment Path — API Conventions
 
-Last updated 2026-11-25 (Phase 1). Conventions established here apply to every endpoint added
+Last updated 2026-11-26 (Phase 3). Conventions established here apply to every endpoint added
 in later phases.
 
 ## 1. Versioning
@@ -19,6 +19,25 @@ URL-segment versioning: `/api/v{version}/...`, for example `/api/v1/ping`.
 JSON, camelCase (ASP.NET Core default). Each endpoint has a named contract type in
 `MomentPath.Contracts`, never an anonymous object, so the mobile client and the server share one
 definition of the payload.
+
+**Enums travel as camelCase names, never as numbers** (`"recording"`, `"permissionRevoked"`).
+A device reading a name cannot misinterpret it, whereas `2` silently changes meaning the moment
+a value is inserted into an enum — and a phone in the field is the worst place to discover that.
+
+The wire value is declared on the enum member itself, with `[JsonConverter]` on the type and
+`[JsonStringEnumMemberName]` on each member, rather than configured globally on the host. That is
+not a style preference: a global converter was tried first and changed what the API sends
+**without changing the generated OpenAPI document**, which went on describing every enum as an
+integer. A published contract that contradicts the traffic is worse than either format on its
+own. Declaring the value on the member fixes both at once, because the schema is derived from
+the type's own serialisation metadata, and
+`OpenApiDocument_DescribesEnumsWithTheValuesActuallySent` asserts that the document lists
+exactly the values that are sent.
+
+For the same reason, contract enums are **declared in `MomentPath.Contracts`, separately from
+the domain enums they mirror**, and mapped with an exhaustive switch. The names happen to match
+today; the switch is what makes a future divergence a compile error instead of a wrong value on
+a device.
 
 ## 3. Error responses
 
@@ -107,8 +126,67 @@ development accommodations that must be revisited before any real deployment.
 | POST | `/api/v1/auth/refresh` | none | Rotate the refresh token |
 | POST | `/api/v1/auth/signout` | none | Revoke a session; always 204 |
 | GET | `/api/v1/users/me` | bearer | The profile of the signed-in owner |
+| POST | `/api/v1/journeys` | bearer | Start a journey, or adopt the one this device already started. 201 first time, 200 on a repeat |
+| POST | `/api/v1/journeys/{clientJourneyId}/points` | bearer | Store a batch of raw fixes and tracking gaps |
+| POST | `/api/v1/journeys/{clientJourneyId}/pause` | bearer | Pause recording. No-op if already paused |
+| POST | `/api/v1/journeys/{clientJourneyId}/resume` | bearer | Resume recording. No-op if already recording |
+| POST | `/api/v1/journeys/{clientJourneyId}/complete` | bearer | Stop a journey, permanently |
+| GET | `/api/v1/journeys` | bearer | The owner's journeys, newest first. `?limit=` clamped to 1–100 |
+| GET | `/api/v1/journeys/{clientJourneyId}` | bearer | One journey with its tracking gaps |
 
-See `AUTHENTICATION.md` for the session model, rotation and replay handling.
+See `AUTHENTICATION.md` for the session model, rotation and replay handling, and
+`LOCATION_TRACKING.md` for how the device produces what these endpoints receive.
+
+### Journeys are addressed by the device's identifier, not the server's
+
+Every journey route takes the **device-generated** `clientJourneyId`. That is what lets recording
+start with no network at all: the device owns the identifier from the first fix, and the server
+adopts it when the queue drains. There is no endpoint that accepts a user identifier, so no
+parameter exists through which one account could reach another's journeys.
+
+A journey belonging to another account returns **404, not 403**. Reporting the difference would
+make the endpoint a way to discover that a given identifier is in use.
+
+### Every journey operation is idempotent
+
+This is the central constraint, not a refinement. The device records offline and queues the
+result; the queue retries; a retry cannot tell a lost request from a lost response.
+
+| Operation | What a repeat does |
+|---|---|
+| start | Returns the existing journey with `200`, keeping its original start time and profile |
+| append | Reports the points as `pointsDuplicate`. A duplicate is a success, not a warning |
+| pause / resume | Nothing, and returns the journey |
+| complete | Keeps the **first** end time. A retry must not rewrite when the user stopped |
+
+Idempotency is enforced by unique indexes on `(UserId, ClientJourneyId)`,
+`(UserId, ClientPointId)` and `(UserId, ClientGapId)` — by the database, not by a prior read that
+two concurrent sync runs would race. A collision that was not visible when the batch was read is
+returned as `409 conflict`, which the client treats as retryable for batches only.
+
+### Partial acceptance of a batch
+
+An append can succeed while refusing individual points. Each refusal is returned by device
+identifier in `pointsRejected`, so the device can record and surface it rather than retrying
+forever or discarding recorded data silently.
+
+A point is refused when it was recorded before the journey started, or more than 15 minutes
+after it was stopped. **Late points inside that window are accepted**, because the outbox is not
+ordered by success: a batch that failed can legitimately arrive after the stop that succeeded.
+
+Batch limits are part of the contract: 200 points and 50 gaps per request. Exceeding either is
+`400 validation_failed`.
+
+### What journey responses do not contain
+
+No coordinates. A journey summary carries counts, times, a state and an approximate distance —
+nothing a leak could expose. An integration test asserts that the latitude and longitude of a
+stored fix appear nowhere in the journey list or detail payloads, so a future convenience field
+cannot quietly add one.
+
+`distanceMeters` is explicitly approximate: it accumulates from fixes that arrived in time
+order, so a journey still synchronising reports less than its final length. It is labelled
+rather than hidden, because showing a settling number as final would be the dishonest option.
 
 Health payloads carry structured per-check results so the in-app diagnostics screen can show
 which dependency failed. They deliberately **discard** the health checks' own descriptions and
@@ -117,7 +195,9 @@ by a test that scans the response for connection-string fragments.
 
 ## 7. Conventions for later phases
 
-- Cursor-based pagination for feeds and lists, not offset.
+- Cursor-based pagination for feeds and lists, not offset. The journey list is deliberately a
+  clamped `limit` and not a cursor: it is a short, owner-only list in this phase, and the
+  cursor contract belongs with the feed that actually needs it.
 - Idempotency keys on every create that a mobile client may retry; the key is generated on the
   device and stored in the outbox so a retry cannot duplicate server state.
 - Separate response contracts per audience (`Owner…`, `Mate…`, `Public…`), so exact coordinates
