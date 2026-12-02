@@ -995,3 +995,53 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   will assume the worse of them unless told otherwise.
 - **This was already how Phase 3 behaved**; D-56 records it as a rule so a later phase does not
   "improve" the offline experience by caching content into it.
+
+### D-57 - The server counts graphemes the way the Flutter client does, not the way .NET does
+- **Date:** 2026-12-02
+- **Status:** implemented. **Found by a test, and the fix was measured rather than reasoned**
+- **The problem.** D-51 fixed the text limit at 2,000 **grapheme clusters** and required that client
+  and server count identically, because a mismatch means text that the app says fits is rejected on
+  submit. The obvious implementations disagree:
+
+  | | `ক্ষ` (one Bengali conjunct) |
+  |---|---|
+  | .NET `StringInfo.GetTextElementEnumerator` | **2** |
+  | Dart `characters` (used by the app) | **1** |
+
+  `StringInfo` implements the older text-element rules, which break after a virama. Dart implements
+  Unicode 15.1, whose rule **GB9c** keeps an Indic conjunct together.
+- **Why this was not a curiosity.** Bengali text is conjunct-heavy. Left alone, a Bengali user would
+  be shown "1 character" per conjunct by the app and charged 2 by the server, so conjunct-heavy
+  text would be refused at roughly **half** the stated limit. That is exactly the discrimination
+  D-51 fixed the counting unit to prevent - reintroduced one layer down, where nobody would look
+  for it.
+- **Decision: the server follows the client.** The user's count is the one that has to be true, so
+  `MomentText.CountGraphemes` merges clusters joined by a virama on top of `StringInfo`. The linker
+  set is Unicode 15.1's `InCB=Linker` - Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Telugu,
+  Kannada, Malayalam. Tamil is deliberately absent, because its virama is not a linker under that
+  rule.
+- **The join is conditional, and that was the second bug.** A first version merged across a virama
+  unconditionally, which made `ক্ ক` two characters instead of three - one stray virama would have
+  merged two words into a single character. Unicode joins a linker only to a following
+  **consonant**, so the implementation requires the next element to begin with a letter.
+- **Every figure here was measured against the client, not reasoned about.** A throwaway Dart test
+  was run to get the real numbers before the C# was changed, and again to settle the edge cases:
+
+  | Input | Dart | Server |
+  |---|---|---|
+  | `ক্ষ` conjunct | 1 | 1 |
+  | `ক্ষ্ম` chain of two viramas | 1 | 1 |
+  | `ক্` trailing virama | 1 | 1 |
+  | `ক্ ক` virama, space, consonant | 3 | 3 |
+  | `ক্7` virama then digit | 2 | 2 |
+  | Family emoji (ZWJ sequence) | 1 | 1 |
+  | `আমার সোনার বাংলা` | 10 | 10 |
+
+- **What remains a risk, stated rather than hidden.** Two independent Unicode implementations are
+  not guaranteed to agree forever: Dart's will track newer Unicode versions, and .NET's legacy
+  rules will not. The table above is a set of fixtures in `MomentTextTests`, so a divergence fails
+  a test rather than reaching a user - but only for the cases listed. Tracked as **I-32**.
+- **The approximation that is knowingly imperfect.** `InCB=Consonant` is a large Unicode table that
+  .NET does not expose, so "begins with a letter" stands in for it. That separates a consonant from
+  the space, digit and punctuation cases that actually occur and were checked. A script where it
+  diverges would show up in the fixtures.

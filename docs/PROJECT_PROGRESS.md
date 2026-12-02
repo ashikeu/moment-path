@@ -581,7 +581,76 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: not started, and no longer blocked.** Awaiting approval to begin.
+**Status: in progress. The domain tier is built and tested; nothing above it exists yet.**
+
+### Built so far (2026-12-02)
+
+| Piece | What it does |
+|---|---|
+| `MomentLimits` | Every approved limit in one place: 100 m radius, 2 free uploads, ceiling of 5, 15 s video, 2,000 graphemes, 24 h clock skew |
+| `GeoGrid` | A ~111 m grid used **only** to narrow a lookup to nine cells. It never decides membership |
+| `MomentLocation` | The anchor the allowance belongs to, with the two counters and the upload verdict |
+| `MomentText` | Grapheme counting, normalisation, and the plain-text rules |
+
+**61 new domain tests, all passing.** Backend total: 402.
+
+### The grid never decides anything, and that is the point
+
+Grouping *by* grid cell would be cheaper and wrong: at a four-cell corner a user would get a fresh
+free tier in each by stepping a metre, while two captures 10 m apart could land in different cells
+and two 140 m apart could share one diagonally. So the cell narrows the search and **distance
+decides**, which is the hybrid approach D-49 settled on.
+
+That split has an invariant worth stating: the grid step must exceed the same-location radius, or an
+in-radius anchor could sit two cells away and be missed - silently creating a second location a few
+metres from the first and silently handing out a second free tier. A test asserts the step exceeds
+the radius, and two more walk a full ring of points at the radius from both a cell centre and a cell
+corner, asserting every one lands in the nine cells being searched. That is a monetisation hole that
+would never have surfaced as an error.
+
+### Two counters, because the rules differ
+
+| Counter | Rises | Falls |
+|---|---|---|
+| `FreeUploadsUsed` | on each of the first 2 uploads at the location | **never** |
+| `StoredMediaCount` | on every upload | on every delete |
+
+The sequence the user described in words is a test: fill the location, delete one, and the next
+upload is refused without a verified ad and accepted with one. A second test deletes *everything*
+and asserts the free tier is still spent - that is the loophole which would have made the free tier
+renewable, and therefore unlimited.
+
+### A real bug the tests found, in the part that looked safest
+
+**.NET and Dart disagree about how long Bengali text is.** D-51 fixed the limit at 2,000 grapheme
+clusters and required client and server to count identically. They did not:
+
+| | `ক্ষ` - one Bengali conjunct |
+|---|---|
+| .NET `StringInfo` | **2** |
+| Dart `characters` | **1** |
+
+.NET implements the older text-element rules, which break after a virama; Dart implements Unicode
+15.1, whose GB9c rule keeps an Indic conjunct together. Left alone, a Bengali user would have been
+shown "1 character" per conjunct and charged 2, so conjunct-heavy text would be refused at **half**
+the stated limit - the exact discrimination D-51 was written to prevent, reintroduced one layer down
+where nobody would look for it.
+
+The server now follows the client (D-57), because the user's count is the one that must be true. A
+first attempt merged across a virama unconditionally and made `ক্ ক` two characters instead of
+three, so one stray virama merged two words into a single character; Unicode joins a linker only to
+a following consonant, and the fix requires it.
+
+**Every figure was measured against the client rather than reasoned about** - a throwaway Dart test
+was run to get the real numbers before the C# changed, and again to settle the edge cases. Seven
+of those numbers are now fixtures. The residual risk - two Unicode implementations drifting apart -
+is **I-32**, mitigated by those fixtures rather than assumed away.
+
+### Still to build
+
+The application and infrastructure tiers (`IMomentStore`, `MomentService`, `IMediaStore` against
+`C:\Moment_Files`), the EF schema and migration, the API endpoints, and the whole Flutter capture
+flow. **I-28, I-29 and I-30 are closed**, so nothing is blocked.
 
 **Both blockers were resolved by the user on 2026-12-02**, before any of the phase was built:
 
