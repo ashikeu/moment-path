@@ -539,3 +539,128 @@ these are the decisions most worth re-examining later.
   three of them need the user to act. The checklist also states the limits even when every item
   is satisfied, because a row of green ticks with no caveat would be exactly the overclaim the
   approved rules forbid.
+
+### D-42 - The derived geometry tier is computed on read, not stored
+- **Date:** 2026-12-02
+- **Status:** implemented
+- **Decision:** `JourneySegments` and `TrackPoints` from A-03 exist as `JourneyRoute`, built from
+  the raw tier on every read of `GET /api/v1/journeys/{id}/route`. No table, no migration, no
+  cached geometry.
+- **Why:** a segment is a pure function of the accepted fixes and the recorded gaps, and *both of
+  those keep arriving after a journey is stopped*. Offline recording syncs late, a retried batch
+  lands out of order, and a gap is sent twice - once when it opens and again when it closes. A
+  stored segment row would be stale the moment any of that landed, so the real choice was between
+  recomputing a cheap figure and inventing cache invalidation for it.
+- **What this is consistent with:** the same reasoning that kept Phase 3 from adding a `geography`
+  column and a spatial index. A stored derived tier nothing needed yet would have been speculative
+  work, and here it would also have been wrong.
+- **When this changes:** when a read is measured to be too slow, or when a query needs to filter
+  on geometry rather than return it - Globe in Phase 8 is the likely trigger. The shape of the
+  response does not change if the storage does, because the contract is the segments, not the
+  rows.
+
+### D-43 - Map tiles come from one configured source, and the default is development-only
+- **Date:** 2026-12-02
+- **Status:** implemented, and **I-10 remains open**
+- **Decision:** rendering uses `flutter_map` (8.4.0) against raster tiles named in exactly one
+  place, `MapTileSource`. The default is OpenStreetMap's standard tile server, marked
+  `isProductionReady: false`.
+- **Why a provider was not chosen now:** I-10 is a cost and licensing question, and nothing in
+  this phase can answer it. What this phase needed was to draw a real map so the rendering rules
+  could be tested at all.
+- **Why this is safe to defer:** every screen draws through `MapTileSource`, so settling I-10 is a
+  value and an attribution string rather than a change to any screen. A provider needing a key
+  reads it from the same dart-define mechanism as the API base URL (D-06), not from the repo.
+- **Why the public OSM servers are acceptable here and nowhere else:** they run on donated
+  capacity and their usage policy does not permit an app to depend on them. The development
+  deployment is one physical device against one developer's machine, which is within what the
+  policy tolerates. `flutter_map` prints this same warning on every map it builds, which is
+  recorded here as independent confirmation rather than a nuisance to suppress.
+- **Two obligations are met in the widget, not per screen:** the ODbL attribution is rendered by
+  `JourneyMap` on every map, and the User-Agent carries the application id. It carries nothing
+  identifying the person using the app, and nothing that does may be added to it.
+- **The limitation is on screen.** The history map states that its tiles are not fit for release.
+  A build that quietly used donated capacity is how that becomes a production dependency by
+  accident.
+
+### D-44 - Simplification is bounded by a stride before Douglas-Peucker runs
+- **Date:** 2026-12-02
+- **Status:** implemented
+- **Decision:** `RouteSimplifier` strides its input down to at most 6,000 points before running
+  Ramer-Douglas-Peucker.
+- **Why, and this came from a measurement rather than a worry:** Douglas-Peucker is about
+  O(n log n) on the smooth routes walking produces, but its worst case is quadratic, reached when
+  a route alternates either side of its own chord so that nearly every point must be kept. A test
+  built from 20,000 such fixes - roughly a day of accuracy-first sampling in poor conditions -
+  took about **twenty seconds**. That is not an amount of processor time a read endpoint may
+  spend, however unusual the shape that causes it. With the stride in place the same input
+  completes in well under a second, and a test asserts it.
+- **What is given up:** striding can drop a sharp corner that Douglas-Peucker would have kept, so
+  journeys above the bound lose some shape. That is the stated trade for a predictable response
+  time. 6,000 is far more than a phone screen can resolve - a route drawn across 1,000 pixels
+  cannot show more than about 1,000 vertices - so the loss is invisible in practice.
+- **What it cannot affect:** nothing that is a measurement. Distance, duration and speed are
+  computed from the full accepted set before any thinning runs, and the endpoints of every segment
+  always survive.
+
+### D-45 - A line breaks only where a gap was recorded, never on a time threshold
+- **Date:** 2026-12-02
+- **Status:** implemented
+- **Decision:** `JourneyRoute` splits a route between two consecutive fixes if and only if a
+  recorded gap overlaps the interval between them. A long, quiet stretch with no gap row is drawn
+  as one line.
+- **Why not also split on a large time or distance delta:** because that would invent gaps the
+  recorder never observed. The battery-first profile legitimately samples minutes apart, and
+  turning that into a gap would report an interruption that did not happen. An invented gap is as
+  dishonest as a bridged one, and the recorder already opens a real gap whenever silence exceeds
+  the profile's threshold - so a long silence with no gap row means recording genuinely continued.
+- **Why the test is an overlap and not a containment:** a paused journey opens a gap immediately
+  after one fix and closes it immediately before the next, so a gap's interval routinely touches
+  the fixes either side rather than sitting strictly between them. A containment test would miss
+  exactly the commonest gap there is. A still-open gap is treated as extending forever, so
+  anything recorded after it starts a new segment.
+
+### D-46 - The authoritative distance is gap-aware, and is lower than the running total
+- **Date:** 2026-12-02
+- **Status:** implemented
+- **Decision:** `JourneyRouteStatistics.DistanceMeters` is the sum of the per-segment distances
+  and excludes the straight line across every gap. It supersedes `Journey.DistanceMeters` wherever
+  a figure is shown to the user, and the two are allowed to disagree.
+- **Why they disagree, which is the part worth recording:** the running total on the journey row
+  accumulates as batches arrive. At the moment a fix lands, the recorder cannot know that the
+  silence before it was a gap, so it adds the displacement anyway. The route figure is computed
+  later with every gap known, so it is **normally the smaller of the two** - and it is the correct
+  one, because the ground across a gap was never observed being travelled.
+- **How the difference is handled rather than hidden:** the history list shows the running total
+  prefixed with a tilde, and the detail screen shows the authoritative figure with the
+  qualifications that belong to it. A test asserts the inequality rather than asserting the two
+  agree, so the difference is pinned as intended behaviour instead of drifting into a bug.
+- **What is still approximate, and is always said on screen:** a polyline between samples is
+  shorter than the path actually walked. That is a property of sampling, not a defect, and the
+  detail screen states it for every journey rather than only when the error is large.
+
+### D-47 - The history map draws at most twelve journeys, and says so
+- **Date:** 2026-12-02
+- **Status:** implemented
+- **Decision:** the history map draws the twelve most recent journeys in the current window. The
+  list below it is not capped.
+- **Why a cap at all:** each journey is a separate route request. "All time" for a user with a
+  year of recording would otherwise fire hundreds of requests at once and then try to draw the
+  result on a phone.
+- **Why it is stated on screen:** a map that silently drew twelve of forty would be read as all
+  forty. The screen names the number drawn and the number listed, which is the same rule the
+  readiness card follows - a limitation the user can see is not a limitation that misleads them.
+
+### D-48 - Journey history is read from the server, and the device list stays
+- **Date:** 2026-12-02
+- **Status:** implemented
+- **Decision:** the history and detail screens read from the API. The plain list on Your Path
+  continues to read the device's own store.
+- **Why both:** they answer different questions. The server holds the gap-aware geometry and the
+  authoritative statistics, which the device cannot compute for journeys it has finished syncing
+  and pruned. The device holds everything recorded, including what has not been sent yet, and
+  works with no network at all.
+- **The consequence is stated rather than hidden:** a journey still waiting in the outbox has not
+  reached the server, so it is not in the history screen yet. The empty-window state says so in
+  those words, because a missing journey the user knows they recorded is exactly the moment trust
+  in the recording is lost.

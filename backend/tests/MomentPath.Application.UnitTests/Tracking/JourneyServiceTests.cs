@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging.Abstractions;
+﻿using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using MomentPath.Application.Tracking;
 using MomentPath.Domain.Tracking;
@@ -507,19 +507,19 @@ public sealed class JourneyServiceTests
                 CancellationToken.None);
         }
 
-        var all = await service.ListAsync(_userId, null, CancellationToken.None);
+        var all = await service.ListAsync(_userId, null, null, CancellationToken.None);
         Assert.Equal(5, all.Count);
         Assert.Equal("journey-4", all[0].ClientJourneyId);
 
-        var limited = await service.ListAsync(_userId, 2, CancellationToken.None);
+        var limited = await service.ListAsync(_userId, null, 2, CancellationToken.None);
         Assert.Equal(2, limited.Count);
 
         // A nonsensical limit is clamped rather than rejected: a device asking for zero or a
         // million is a client bug, not a reason to fail the user's history screen.
-        var clampedLow = await service.ListAsync(_userId, 0, CancellationToken.None);
+        var clampedLow = await service.ListAsync(_userId, null, 0, CancellationToken.None);
         Assert.Single(clampedLow);
 
-        var clampedHigh = await service.ListAsync(_userId, 10_000, CancellationToken.None);
+        var clampedHigh = await service.ListAsync(_userId, null, 10_000, CancellationToken.None);
         Assert.Equal(5, clampedHigh.Count);
     }
 
@@ -530,6 +530,7 @@ public sealed class JourneyServiceTests
 
         var others = await CreateService().ListAsync(
             Guid.CreateVersion7(),
+            null,
             null,
             CancellationToken.None);
 

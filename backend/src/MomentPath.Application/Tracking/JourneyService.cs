@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using MomentPath.Domain.Common;
 using MomentPath.Domain.Tracking;
 
@@ -151,14 +151,33 @@ public sealed class JourneyService(
             (journey, now) => journey.Complete(endedAt, now),
             cancellationToken);
 
+    /// <summary>
+    /// The owner's journeys, newest first, optionally narrowed to a window.
+    /// </summary>
+    /// <remarks>
+    /// A window whose bounds are the wrong way round returns nothing rather than being quietly
+    /// swapped. Reversing it for the caller would answer a question they did not ask, and an
+    /// empty history is at least an answer they can see is wrong.
+    /// </remarks>
     public async Task<IReadOnlyList<Journey>> ListAsync(
         Guid userId,
+        JourneyListFilter? filter,
         int? limit,
         CancellationToken cancellationToken)
     {
         var effectiveLimit = Math.Clamp(limit ?? DefaultJourneyListLimit, 1, MaxJourneyListLimit);
+        var effectiveFilter = filter ?? JourneyListFilter.Unfiltered;
 
-        return await store.ListJourneysAsync(userId, effectiveLimit, cancellationToken);
+        if (effectiveFilter is { From: { } from, To: { } to } && from > to)
+        {
+            return [];
+        }
+
+        return await store.ListJourneysAsync(
+            userId,
+            effectiveFilter,
+            effectiveLimit,
+            cancellationToken);
     }
 
     public async Task<TrackingResult<JourneyWithGaps>> GetAsync(
@@ -176,6 +195,66 @@ public sealed class JourneyService(
         var gaps = await store.ListGapsAsync(userId, journey.Id, cancellationToken);
 
         return TrackingResult<JourneyWithGaps>.Success(new JourneyWithGaps(journey, gaps));
+    }
+
+    /// <summary>
+    /// One journey as drawable geometry: its segments, its gaps and its authoritative statistics.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The derived tier is built here on every read rather than stored (D-42). Statistics come
+    /// from the full accepted set; simplification, if asked for, is applied afterwards and only to
+    /// the geometry. That order is the whole point - measuring a thinned line would report a
+    /// shorter journey at a coarser tolerance, so a user who zoomed out would watch their walk
+    /// shrink.
+    /// </para>
+    /// <para>
+    /// <paramref name="simplifyToleranceMeters"/> is a request about drawing and nothing else. No
+    /// value of it can change a distance, a duration, a speed or a gap.
+    /// </para>
+    /// </remarks>
+    public async Task<TrackingResult<JourneyWithRoute>> GetRouteAsync(
+        Guid userId,
+        string clientJourneyId,
+        double? simplifyToleranceMeters,
+        CancellationToken cancellationToken)
+    {
+        var journey = await store.FindJourneyAsync(userId, clientJourneyId, cancellationToken);
+
+        if (journey is null)
+        {
+            return TrackingResult<JourneyWithRoute>.Failure(TrackingFailureReason.JourneyNotFound);
+        }
+
+        var points = await store.ListPointsAsync(userId, journey.Id, cancellationToken);
+        var gaps = await store.ListGapsAsync(userId, journey.Id, cancellationToken);
+
+        var route = JourneyRoute.Build(journey, points, gaps);
+
+        if (simplifyToleranceMeters is not { } tolerance ||
+            tolerance < RouteSimplifier.MinimumToleranceMeters)
+        {
+            return TrackingResult<JourneyWithRoute>.Success(new JourneyWithRoute(journey, route));
+        }
+
+        // Rebuilt with thinned geometry while every figure in Statistics is carried across
+        // untouched, because it was computed from the full set a moment ago.
+        var simplified = route.Segments
+            .Select(segment => segment with
+            {
+                Points = RouteSimplifier.Simplify(segment.Points, tolerance),
+            })
+            .ToArray();
+
+        logger.LogDebug(
+            "Simplified journey {ClientJourneyId} from {FullCount} to {SimplifiedCount} points at {Tolerance}m.",
+            clientJourneyId,
+            route.Segments.Sum(segment => segment.Points.Count),
+            simplified.Sum(segment => segment.Points.Count),
+            tolerance);
+
+        return TrackingResult<JourneyWithRoute>.Success(
+            new JourneyWithRoute(journey, route with { Segments = simplified }));
     }
 
     private async Task<TrackingResult<Journey>> MutateAsync(

@@ -417,4 +417,169 @@ working.**
 
 ## Phase 4 - Journey Visualisation and History
 
-**Status: not started.** Awaiting approval.
+**Status: implemented and tested off-device. Not seen on a phone.** Completed 2026-12-02.
+
+Journeys became something to look at. The phase delivers P-09 in full, re-asserts P-08 at the
+rendering layer where it is easiest to break, and produces the authoritative statistics that P-10
+reserved for this phase.
+
+### What was built
+
+| Layer | What |
+|---|---|
+| Domain | `JourneyRoute` - segmentation, gap-aware statistics, bounds. `RouteSimplifier` - Douglas-Peucker with a bounded cost |
+| Application | `JourneyService.GetRouteAsync`, date-filtered `ListAsync`, `JourneyListFilter` |
+| Infrastructure | `ITrackingStore.ListPointsAsync`, overlap-matching journey filter. **No new tables** |
+| API | `GET /journeys/{id}/route`, `?from=`/`?to=` on the list, five new published schemas |
+| Mobile | `JourneyMap` (flutter_map), `JourneyHistoryScreen`, `JourneyDetailScreen`, `JourneyHistoryApi`, `MapTileSource`, date filters, per-journey colours and Single Line mode |
+
+### The one rule the phase is organised around
+
+**A gap is never bridged** - and the rendering half of P-08 is the easier half to break, because
+the mistake looks like an improvement: flatten a journey into one point list, draw one line, get a
+tidier picture. That picture asserts a route nobody recorded.
+
+So the break is decided once, on the server, and expressed in the **shape of the response** rather
+than left to a convention a client must honour. `GET .../route` returns one point list per
+segment. There is no single list a client could join by accident, and the map test asserts exactly
+that: *no polyline contains points from two segments*.
+
+Gaps are drawn as an absence with its ends marked, never as a dotted line across. A line of any
+kind over a gap suggests a path, and there was none.
+
+### Four decisions worth reading
+
+**D-42, the derived tier is computed rather than stored.** A-03 defines `JourneySegments` as a
+tier, and it exists - as a function, not a table. A segment is determined by the accepted fixes and
+the recorded gaps, and *both keep arriving after a journey is stopped*: offline recording syncs
+late, a retried batch lands out of order, and a gap is sent twice, once when it opens and again
+when it closes. A stored segment row would be stale the moment any of that landed. The choice was
+between recomputing something cheap and inventing cache invalidation for it. This is the same
+reasoning that kept Phase 3 from adding a spatial index, and here it also happens to be the
+correct answer rather than merely the smaller one.
+
+**D-45, a line breaks only where a gap was recorded.** Tempting alternative: also split when two
+fixes are far apart in time. Rejected, because the battery-first profile legitimately samples
+minutes apart, and turning that into a break would report an interruption that never happened. An
+invented gap is as dishonest as a bridged one. The recorder already opens a real gap whenever
+silence exceeds the profile's threshold, so a long quiet stretch with no gap row means recording
+genuinely continued. The test is an *overlap*, not a containment, because a paused journey opens
+its gap immediately after one fix and closes it immediately before the next - a containment test
+would miss the commonest gap there is.
+
+**D-46, the authoritative distance is lower than the running total, and both are shown.** The
+figure on the journey row accumulates as batches arrive; when a fix lands the recorder cannot know
+the silence before it was a gap, so it adds the displacement anyway. The route figure is computed
+later with every gap known, so it is normally *smaller* - and correct, because the ground across a
+gap was never observed being travelled. Rather than quietly replacing one with the other, the
+history list shows the running total with a tilde and the detail screen shows the authoritative
+figure with its qualifications. A test asserts the two **differ**, which pins the difference as
+intended behaviour instead of leaving it to surface later as a bug report.
+
+**D-43, the map tile provider is isolated rather than chosen.** I-10 is a cost and licensing
+question this phase cannot answer, and what the phase needed was a real map to test against. So
+the provider is named in exactly one class, defaults to OpenStreetMap's public tiles, and is
+marked `isProductionReady: false` - which the history screen states on screen. Settling I-10 is now
+one value plus an attribution string, not a change to any screen.
+
+### A performance problem found by a test, not by inspection
+
+The domain suite went from 0.5 s to 22 s when the simplifier arrived. One test was responsible: a
+20,000-point route shaped as Douglas-Peucker's worst case - every fix on the opposite side of its
+own chord, so almost none can be discarded and the recursion splits as unevenly as it can. That
+shape took about **twenty seconds**.
+
+The fix was not a smaller fixture. Twenty seconds of processor time is not something a read
+endpoint may spend, however unusual the shape that causes it, and shrinking the test would have
+hidden a real cost in real code. The input is now strided down to at most 6,000 points before the
+recursion runs (D-44); the same case completes in well under a second, and three tests pin the
+bound, the even sampling, and the response time. The suite is back to 4 s.
+
+What striding gives up is stated rather than glossed: it can drop a sharp corner that
+Douglas-Peucker would have kept. 6,000 points is far more than a phone screen can resolve, so the
+loss is invisible in practice - and it cannot touch a measurement, because every figure is computed
+from the full accepted set before any thinning runs.
+
+### A robustness defect the widget tests found
+
+`JourneyRoute.fromJson` cast nested objects with `as Map<String, dynamic>`, which throws on a
+`Map<dynamic, dynamic>` - exactly what a Dart map literal or a value rebuilt from a cache produces.
+Every other read in that file is written to tolerate input it did not expect, which made this the
+single place where a whole journey screen could be lost to a type. Found by a test passing
+`const {}` and fixed with one safe reader used everywhere.
+
+### Honesty surfaces added, and why each exists
+
+| Surface | Why |
+|---|---|
+| Distance always labelled as measured *between recorded positions* | A polyline between samples is shorter than the path walked. That is sampling, not a defect, and it is stated for every journey rather than only when the error is large |
+| "Not enough data" instead of `0.0 m/s` | A zero reads as standing still, which is a different claim from not knowing |
+| Open gaps counted but never measured | An unresolved interruption has no length. Measuring it against the current clock would turn "we do not know" into a number |
+| Fixes set aside reported as *kept, not deleted* | P-07. A sparse route is explained by the fixes that were rejected rather than looking like data that went missing |
+| "The map shows the 12 most recent journeys. All 40 are listed below." | A map that silently drew 12 of 40 would be read as all 40 (D-47) |
+| "Map tiles come from a development source and are not suitable for release." | A build that quietly used donated capacity is how that becomes a production dependency by accident |
+| Empty-window state mentions journeys still waiting to sync | The history screen reads the server (D-48); a journey still in the outbox is not there yet. A missing journey the user knows they recorded is exactly where trust in recording is lost |
+| A thinned route says the figures come from every recorded position | The one thing a user could reasonably misread about a simplified line: that the numbers describe the line they can see |
+
+### A stale document corrected
+
+The traceability matrix still listed P-01's implementation as "`autoRunOnBoot` is false" - true
+when it was written, and reversed by D-40 on 2026-11-27, five days earlier. The row now records
+what actually guarantees P-01 today: the guard in `TrackingTaskHandler.onStart` that stops a
+service starting with no open journey, plus the package refusing to restart a deliberately stopped
+one. Worth noting as a process point: a changed decision is not finished until every document
+asserting the old behaviour has been found.
+
+### Verified
+
+| Check | Actual result |
+|---|---|
+| `dotnet build` | succeeded, 0 warnings, 0 errors |
+| `dotnet test` | **341 passed**, 0 failed (145 domain, 128 application, 68 integration) |
+| `flutter analyze` | no issues |
+| `flutter test` | **293 passed**, 0 failed |
+| Socket probe: `GET .../route` unauthenticated | `401 unauthenticated` |
+| Socket probe: bad tolerance, unauthenticated | `401` - the gate is the attribute, not the payload |
+| Socket probe: `GET /openapi/v1.json` | route path published; `RoutePointResponse` carries `at`/`lat`/`lon`/`acc`; `from`/`to` typed `date-time`; gap reasons are names |
+
+81 new backend tests and 85 new Flutter tests. `flutter_map` printed the OpenStreetMap tile-policy
+warning on every map it built, which is recorded in D-43 as independent confirmation of I-10
+rather than treated as noise to suppress.
+
+### Not verified - and this is the gate on Phase 4
+
+**Nothing in this phase has been seen on a device.** Every rule above is tested without one, which
+is what makes it testable; none of it says what a map looks like in a hand.
+
+- **I-24, the device run**, now carries Phase 4 as well: whether tiles load over the ngrok hop,
+  whether a route of a few thousand points scrolls and zooms acceptably, and whether the history
+  fan-out of twelve route requests is tolerable over the tunnel (I-27).
+- **I-10, the tile provider**, is now **P1 and blocks release** rather than P2. The decision is
+  isolated to one class, but it is still a decision, and it needs a budget.
+- **I-25 (battery per profile)** and **I-26 (OEM autostart guidance)** were targeted at this phase
+  and are **not done**, because both need a phone and the user has deferred the device session.
+  I-26 in particular would mean writing per-manufacturer instructions with no device of that
+  manufacturer to check them against, which is guidance nobody has followed once.
+
+**Until the device session has happened, nothing in this project may describe background recording
+as working, and nothing may describe the map as verified.**
+
+### Deferred out of Phase 4, deliberately
+
+- **I-17, journey replay**, stays deferred, as was recommended before the phase began. The core
+  Path experience is still unverified on a device, and animating a route is worth nothing if the
+  route is wrong. The geometry a replay needs now exists, so it is a presentation feature whenever
+  it is wanted.
+- **No `geography` column or spatial index.** Phase 4 was expected to be the trigger and turned out
+  not to be: rendering *returns* geometry for one journey rather than filtering on it, which the
+  existing `(JourneyId, RecordedAt)` index already serves. Globe, in Phase 8, is the first real
+  spatial query.
+- **No cursor pagination on the journey list.** Still a clamped `limit`, with date filters added.
+  The list is short and owner-only; the cursor contract belongs with the feed that needs it.
+
+---
+
+## Phase 5 - Your Moment: in-app capture
+
+**Status: not started.** Awaiting approval. Blocked on I-07 (what counts as one location for the
+photo limits) and I-08 (text Moment limits), both of which need a definition from the user.

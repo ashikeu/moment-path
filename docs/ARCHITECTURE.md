@@ -103,8 +103,15 @@ Idempotency: every point carries a client-generated identifier, with a unique in
 `(UserId, ClientPointId)`, so retries and partial synchronisation cannot create duplicates.
 
 **Built in Phase 3:** the raw tier and the gap records, on both the server and the device, with
-the quality pipeline's judgement stored beside each fix rather than applied to it. The derived
-tiers belong to Phase 4, which is what renders a route. See `LOCATION_TRACKING.md` section 3.
+the quality pipeline's judgement stored beside each fix rather than applied to it. See
+`LOCATION_TRACKING.md` section 3.
+
+**Built in Phase 4, and as a computation rather than a table (D-42):** the derived tier exists as
+`JourneyRoute`, built from the raw tier on every read. A segment is a pure function of the accepted
+fixes and the recorded gaps, and both keep arriving after a journey is stopped - offline recording
+syncs late, and a gap is sent twice, once when it opens and again when it closes - so a stored
+segment row would be stale the moment either landed. The response contract is the segments, so the
+storage can change later without the contract changing. See `JOURNEY_VISUALISATION.md`.
 
 **One deviation, documented:** the raw tier stores coordinates as `float` rather than
 `decimal(9,6)`. Decimal rounds to roughly 0.11 m, which is invisible against GPS accuracy - and
@@ -119,10 +126,12 @@ support via a persisted computed `geography` column with a spatial index, while 
 `decimal(9,6)` latitude and longitude columns are retained for simple filters and for
 debugging.
 
-**Not built yet, deliberately.** Phase 3 added no `geography` column and no spatial index,
-because nothing queries spatially yet. They belong to the phase that runs the first such query:
-route rendering in Phase 4 and Globe in Phase 8. An index nothing queries is speculative work,
-and so is a tuning decision taken before a query exists to tune.
+**Not built yet, deliberately.** Neither Phase 3 nor Phase 4 added a `geography` column or a
+spatial index, because nothing queries spatially yet. Phase 4 was expected to be the trigger, and
+turned out not to be: rendering a route *returns* geometry for one journey rather than filtering on
+it, which the existing `(JourneyId, RecordedAt)` index already serves. The first real spatial query
+is Globe, in Phase 8. An index nothing queries is speculative work, and so is a tuning decision
+taken before a query exists to tune.
 
 ### 2.6 Session model — `PROPOSED` (A-05)
 

@@ -1,6 +1,6 @@
 # Moment Path — Project Overview
 
-**Status of this document:** living. Last updated 2026-11-26 (Phase 3).
+**Status of this document:** living. Last updated 2026-12-02 (Phase 4).
 
 ## 1. What Moment Path is
 
@@ -117,6 +117,7 @@ Written during Phase 1, because there is now real implementation to describe:
 | `TESTING.md` | how to run the suites, what each test protects, actual observed results |
 | `AUTHENTICATION.md` | the Google sign-in flow, session model, rotation and replay handling, secrets and Android OAuth configuration |
 | `LOCATION_TRACKING.md` | written in Phase 3: the quality pipeline, the three profiles, how gaps are recorded, batching and queue ordering, the two isolates, and what is still unverified |
+| `JOURNEY_VISUALISATION.md` | written in Phase 4: how a journey becomes a line on a map, why a gap is never bridged in rendering, which figures are measurements and which are not, simplification and its cost bound, and the map tile question |
 
 The remaining feature documents (`OFFLINE_SYNC.md`, `PRIVACY_AND_SECURITY.md`, `DEPLOYMENT.md`,
 `COSTS.md`, `LIMITATIONS.md`) are created as their phases begin, so that no document contains

@@ -113,15 +113,59 @@ public sealed class TrackingStore(MomentPathDbContext db) : ITrackingStore
 
     public void AddGap(TrackingGap gap) => db.TrackingGaps.Add(gap);
 
+    /// <summary>
+    /// The owner's journeys, newest first, optionally narrowed to a window.
+    /// </summary>
+    /// <remarks>
+    /// The window matches on overlap rather than on the start alone, so a journey that crossed
+    /// midnight is found by a request for either day. The end test is written as an explicit null
+    /// check rather than as a coalesce to a sentinel date: a still-recording journey has no end
+    /// yet, and substituting a maximum date would send a value at the edge of the column's range
+    /// into the query for no benefit.
+    /// </remarks>
     public async Task<IReadOnlyList<Journey>> ListJourneysAsync(
         Guid userId,
+        JourneyListFilter filter,
         int limit,
         CancellationToken cancellationToken)
     {
-        return await db.Journeys
-            .Where(j => j.UserId == userId)
+        var query = db.Journeys.Where(j => j.UserId == userId);
+
+        if (filter.From is { } from)
+        {
+            query = query.Where(j => j.EndedAt == null || j.EndedAt >= from);
+        }
+
+        if (filter.To is { } to)
+        {
+            query = query.Where(j => j.StartedAt <= to);
+        }
+
+        return await query
             .OrderByDescending(j => j.StartedAt)
+            .ThenByDescending(j => j.ClientJourneyId)
             .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Every stored fix for one journey, ordered as recorded.
+    /// </summary>
+    /// <remarks>
+    /// Ordered in the database rather than in memory so that the index on
+    /// <c>(JourneyId, RecordedAt)</c> does the work. The route builder sorts again anyway, because
+    /// it must not depend on a caller having done so, but a sorted read keeps that second pass
+    /// cheap and makes the query plan the obvious one.
+    /// </remarks>
+    public async Task<IReadOnlyList<RawLocationPoint>> ListPointsAsync(
+        Guid userId,
+        Guid journeyId,
+        CancellationToken cancellationToken)
+    {
+        return await db.RawLocationPoints
+            .Where(p => p.UserId == userId && p.JourneyId == journeyId)
+            .OrderBy(p => p.RecordedAt)
+            .ThenBy(p => p.ClientPointId)
             .ToListAsync(cancellationToken);
     }
 

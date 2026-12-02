@@ -103,15 +103,37 @@ public sealed class FakeTrackingStore : ITrackingStore
 
     public void AddGap(TrackingGap gap) => _pendingGaps.Add(gap);
 
+    /// <summary>
+    /// Mirrors the real store's overlap semantics, including that a still-recording journey has
+    /// no end and so overlaps any window it could have reached.
+    /// </summary>
     public Task<IReadOnlyList<Journey>> ListJourneysAsync(
         Guid userId,
+        JourneyListFilter filter,
         int limit,
         CancellationToken cancellationToken)
     {
         IReadOnlyList<Journey> result = _journeys
             .Where(j => j.UserId == userId)
+            .Where(j => filter.From is not { } from || j.EndedAt is null || j.EndedAt >= from)
+            .Where(j => filter.To is not { } to || j.StartedAt <= to)
             .OrderByDescending(j => j.StartedAt)
+            .ThenByDescending(j => j.ClientJourneyId, StringComparer.Ordinal)
             .Take(limit)
+            .ToList();
+
+        return Task.FromResult(result);
+    }
+
+    public Task<IReadOnlyList<RawLocationPoint>> ListPointsAsync(
+        Guid userId,
+        Guid journeyId,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<RawLocationPoint> result = _points
+            .Where(p => p.UserId == userId && p.JourneyId == journeyId)
+            .OrderBy(p => p.RecordedAt)
+            .ThenBy(p => p.ClientPointId, StringComparer.Ordinal)
             .ToList();
 
         return Task.FromResult(result);

@@ -19,6 +19,23 @@ abstract final class Routes {
   static const String developerSettings = '/settings/developer';
   static const String diagnostics = '/settings/diagnostics';
 
+  /// Journey history, pushed *inside* the Moment and Path branch.
+  ///
+  /// A child route rather than a top-level one, for the same reason the Moments viewers will be:
+  /// a top-level push covers the shell and disposes the branch, which would reset Your Path and
+  /// the recording state shown on it. Relative, because go_router composes it onto the parent.
+  static const String journeyHistory = 'journeys';
+
+  /// One journey's route and detail, a child of the history list.
+  static const String journeyDetail = ':clientJourneyId';
+
+  /// The full path to the history screen, for navigation calls.
+  static const String journeyHistoryPath = '$momentAndPath/$journeyHistory';
+
+  /// The full path to one journey, for navigation calls.
+  static String journeyDetailPath(String clientJourneyId) =>
+      '$journeyHistoryPath/${Uri.encodeComponent(clientJourneyId)}';
+
   /// Paths of the routes that will be pushed *inside* the Moments branch in Phase 10.
   ///
   /// Recorded here now because where they live is an architectural decision, not a detail: the

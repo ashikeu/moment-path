@@ -63,8 +63,9 @@ steps and why the screen says so instead of showing a dialog that cannot produce
 
 ## 3. The three-tier model, as built
 
-The approved architecture (A-03) defines three tiers. Phase 3 builds the bottom one and the gap
-records; the derived tiers belong to the phase that renders a route.
+The approved architecture (A-03) defines three tiers. Phase 3 built the bottom one and the gap
+records; Phase 4 added the derived tier as a computation rather than a table (D-42). See
+`JOURNEY_VISUALISATION.md` for how it is built and what its figures claim.
 
 ```
 raw fixes            append-only, exact, owner-only, original timestamps preserved
@@ -74,7 +75,8 @@ raw fixes            append-only, exact, owner-only, original timestamps preserv
 exclusion reasons    stored beside each fix, so a wrong-looking route can be explained
   │
   ▼
-derived geometry     NOT built in this phase. Phase 4 renders from the raw tier
+derived geometry     built in Phase 4 as `JourneyRoute`, computed on every read.
+                     Segments break at recorded gaps and are never bridged
 ```
 
 **Gaps sit outside this stack**, as first-class rows, because an absent row cannot be told apart

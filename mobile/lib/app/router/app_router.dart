@@ -13,6 +13,8 @@ import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/settings/presentation/developer_settings_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/shell/presentation/app_shell.dart';
+import '../../features/tracking/presentation/journey_detail_screen.dart';
+import '../../features/tracking/presentation/journey_history_screen.dart';
 import 'routes.dart';
 
 /// The application router.
@@ -99,6 +101,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: Routes.momentAndPath,
                 builder: (context, state) => const MomentPathScreen(),
+                routes: [
+                  GoRoute(
+                    path: Routes.journeyHistory,
+                    builder: (context, state) => const JourneyHistoryScreen(),
+                    routes: [
+                      GoRoute(
+                        path: Routes.journeyDetail,
+                        builder: (context, state) => JourneyDetailScreen(
+                          // Decoded by go_router, so a device identifier with characters
+                          // needing escaping survives the round trip.
+                          clientJourneyId:
+                              state.pathParameters['clientJourneyId'] ?? '',
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ],
           ),

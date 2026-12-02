@@ -240,6 +240,99 @@ public sealed record JourneyDetailResponse(
 
 public sealed record JourneyListResponse(IReadOnlyList<JourneySummaryResponse> Journeys);
 
+/// <summary>
+/// One position on a drawn route.
+/// </summary>
+/// <remarks>
+/// Property names are short because a route is the one response in this API that repeats a
+/// structure thousands of times, and the names are a large fraction of the bytes. Nothing else
+/// about the contract is abbreviated.
+/// </remarks>
+public sealed record RoutePointResponse(
+    DateTimeOffset At,
+    double Lat,
+    double Lon,
+    double Acc);
+
+/// <summary>
+/// A stretch that may be drawn as one unbroken line.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The client draws one polyline per segment and never joins two of them. That is the wire-level
+/// expression of P-08: a gap is not rendered as a line, so the contract does not hand clients a
+/// single point list they would have to know how to break.
+/// </para>
+/// <para>
+/// <paramref name="DistanceMeters"/> is always the distance over this segment's <em>full</em>
+/// recorded fixes, even when <paramref name="Points"/> has been thinned for drawing. The two are
+/// deliberately allowed to disagree: one is a measurement, the other is a picture.
+/// </para>
+/// </remarks>
+public sealed record RouteSegmentResponse(
+    int Index,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    double DistanceMeters,
+    int PointCount,
+    IReadOnlyList<RoutePointResponse> Points);
+
+public sealed record RouteBoundsResponse(
+    double MinLatitude,
+    double MinLongitude,
+    double MaxLatitude,
+    double MaxLongitude);
+
+/// <summary>
+/// The authoritative figures for a journey.
+/// </summary>
+/// <remarks>
+/// <para>
+/// These supersede <see cref="JourneySummaryResponse.DistanceMeters"/>, which is a running total
+/// accumulated as batches arrive and which also counts the straight line across a gap. The figure
+/// here is recomputed from the whole stored set with the gaps known, so it is both stable and
+/// gap-aware, and it is usually the smaller of the two.
+/// </para>
+/// <para>
+/// Every nullable field here is absent because the answer is genuinely unknown, never because it
+/// happens to be zero. <paramref name="MaxReportedSpeedMetersPerSecond"/> is absent when the
+/// platform never reported a speed, which is not the same as standing still, and
+/// <paramref name="Bounds"/> is absent when there is no accepted fix to bound.
+/// </para>
+/// </remarks>
+public sealed record JourneyStatisticsResponse(
+    double DistanceMeters,
+    double RecordedDurationSeconds,
+    double ObservedDurationSeconds,
+    double ClosedGapDurationSeconds,
+    int SegmentCount,
+    int AcceptedPointCount,
+    int ExcludedPointCount,
+    int OpenGapCount,
+    double? AverageSpeedMetersPerSecond,
+    double? MaxReportedSpeedMetersPerSecond,
+    RouteBoundsResponse? Bounds);
+
+/// <summary>
+/// A journey as a map can draw it.
+/// </summary>
+/// <remarks>
+/// <paramref name="SimplifyToleranceMeters"/> echoes what was actually applied rather than what
+/// was asked for: a request below the minimum is treated as no request, and a client that assumed
+/// otherwise would misreport the geometry it is holding. Null means the full recorded geometry was
+/// returned.
+/// </remarks>
+public sealed record JourneyRouteResponse(
+    string ClientJourneyId,
+    JourneyStateDto State,
+    string ProfileName,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? EndedAt,
+    double? SimplifyToleranceMeters,
+    IReadOnlyList<RouteSegmentResponse> Segments,
+    IReadOnlyList<TrackingGapResponse> Gaps,
+    JourneyStatisticsResponse Statistics);
+
 public sealed record RejectedPointResponse(string ClientPointId, PointRejectionReasonDto Reason);
 
 /// <summary>

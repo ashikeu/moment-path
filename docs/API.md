@@ -131,11 +131,37 @@ development accommodations that must be revisited before any real deployment.
 | POST | `/api/v1/journeys/{clientJourneyId}/pause` | bearer | Pause recording. No-op if already paused |
 | POST | `/api/v1/journeys/{clientJourneyId}/resume` | bearer | Resume recording. No-op if already recording |
 | POST | `/api/v1/journeys/{clientJourneyId}/complete` | bearer | Stop a journey, permanently |
-| GET | `/api/v1/journeys` | bearer | The owner's journeys, newest first. `?limit=` clamped to 1–100 |
+| GET | `/api/v1/journeys` | bearer | The owner's journeys, newest first. `?limit=` clamped to 1–100; `?from=`/`?to=` narrow to journeys **overlapping** that window |
 | GET | `/api/v1/journeys/{clientJourneyId}` | bearer | One journey with its tracking gaps |
+| GET | `/api/v1/journeys/{clientJourneyId}/route` | bearer | The journey as drawable geometry: segments, gaps and authoritative statistics. `?simplifyToleranceMeters=` thins the geometry for drawing only |
 
 See `AUTHENTICATION.md` for the session model, rotation and replay handling, and
 `LOCATION_TRACKING.md` for how the device produces what these endpoints receive.
+
+### The route response is segments, not a point list
+
+`GET /journeys/{id}/route` returns one list of points **per segment**, where a segment is a stretch
+that may be drawn as one unbroken line. This is deliberate contract design rather than a
+convenience: a gap must never be bridged (P-08), and handing a client a single point list plus a
+separate list of gaps would make correct rendering depend on the client breaking it in the right
+places. The server has already decided where the breaks are, and the shape of the response is what
+stops a client undoing that. A client draws one line per segment and never joins two.
+
+Two further properties of this endpoint are part of the contract:
+
+- **`simplifyToleranceMeters` cannot change a figure.** Every value in `statistics` is computed
+  from the full recorded set before any thinning happens, and the first and last fix of each
+  segment always survive. A tolerance below one metre is treated as no request, and the applied
+  value is echoed back so a client never has to guess which happened.
+- **`statistics.distanceMeters` supersedes the summary's `distanceMeters`.** The summary figure is
+  a running total that accumulates as batches arrive and also adds the straight line across a gap;
+  the route figure is recomputed with the gaps known and is normally the smaller of the two. See
+  D-46 and `JOURNEY_VISUALISATION.md` section 3.
+
+Date filtering on the list endpoint matches on **overlap**, so a journey that crossed midnight is
+found by a request for either day. A window given the wrong way round returns an empty list rather
+than being silently swapped: answering a different question than the one asked is worse than
+answering nothing.
 
 ### Journeys are addressed by the device's identifier, not the server's
 

@@ -43,6 +43,8 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   geolocator: ^14.1.2
   flutter_foreground_task: ^11.0.3
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
 
 dev_dependencies:
   flutter_test:

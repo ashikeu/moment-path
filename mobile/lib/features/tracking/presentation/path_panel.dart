@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../app/router/routes.dart';
 import '../../../data/local/app_database.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
@@ -651,7 +653,24 @@ class _JourneyHistory extends ConsumerWidget {
           children: [
             Padding(
               padding: const EdgeInsets.only(bottom: Spacing.sm),
-              child: Text('Recorded journeys', style: theme.textTheme.titleMedium),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Recorded journeys',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  // The list above is this device's own, which is what makes it available
+                  // offline. The map and the gap-aware figures are computed on the server, so
+                  // they live behind this.
+                  TextButton.icon(
+                    onPressed: () => context.go(Routes.journeyHistoryPath),
+                    icon: const Icon(Icons.map_outlined, size: Sizes.iconSm),
+                    label: const Text('Map & history'),
+                  ),
+                ],
+              ),
             ),
             for (final journey in value) _JourneyTile(journey: journey),
           ],

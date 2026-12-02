@@ -162,10 +162,24 @@ public sealed class JourneysController(JourneyService journeys) : ControllerBase
             cancellationToken);
 
     /// <summary>The signed-in user's journeys, newest first.</summary>
+    /// <remarks>
+    /// <para>
+    /// <c>from</c> and <c>to</c> narrow the list to journeys that <em>overlap</em> that window,
+    /// not to those that started inside it, so a journey that crossed midnight is found by a
+    /// request for either day. Either bound may be omitted, and omitting both returns the most
+    /// recent journeys.
+    /// </para>
+    /// <para>
+    /// A window given the wrong way round returns an empty list rather than being silently
+    /// swapped: answering a different question than the one asked is worse than answering nothing.
+    /// </para>
+    /// </remarks>
     [HttpGet]
     [ProducesResponseType<JourneyListResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> List(
+        [FromQuery] DateTimeOffset? from,
+        [FromQuery] DateTimeOffset? to,
         [FromQuery] int? limit,
         CancellationToken cancellationToken)
     {
@@ -174,7 +188,11 @@ public sealed class JourneysController(JourneyService journeys) : ControllerBase
             return UnauthenticatedToken();
         }
 
-        var found = await journeys.ListAsync(userId, limit, cancellationToken);
+        var found = await journeys.ListAsync(
+            userId,
+            new JourneyListFilter(from, to),
+            limit,
+            cancellationToken);
 
         return Ok(new JourneyListResponse([.. found.Select(ToSummary)]));
     }
@@ -209,6 +227,122 @@ public sealed class JourneysController(JourneyService journeys) : ControllerBase
                 gap.StartedAt,
                 gap.EndedAt,
                 ToDto(gap.Reason)))]));
+    }
+
+    /// <summary>
+    /// One journey as drawable geometry, with its gaps and its authoritative statistics.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The response is a list of <em>segments</em>, each of which may be drawn as one unbroken
+    /// line. A client must never join two segments: the space between them is a recorded gap, and
+    /// bridging it would assert a route nobody observed (P-08).
+    /// </para>
+    /// <para>
+    /// <c>simplifyToleranceMeters</c> thins the geometry for drawing, using Douglas-Peucker. It
+    /// cannot change a single figure in <c>statistics</c>, all of which are computed from the full
+    /// recorded set before any thinning happens, and the first and last fix of every segment are
+    /// always kept. A tolerance below one metre is treated as no request, because it is below GPS
+    /// accuracy and could remove nothing meaningful; the applied value is echoed back so a client
+    /// never has to guess which happened.
+    /// </para>
+    /// </remarks>
+    [HttpGet("{clientJourneyId}/route")]
+    [ProducesResponseType<JourneyRouteResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Route(
+        string clientJourneyId,
+        [FromQuery] double? simplifyToleranceMeters,
+        CancellationToken cancellationToken)
+    {
+        if (CurrentUserId() is not { } userId)
+        {
+            return UnauthenticatedToken();
+        }
+
+        if (simplifyToleranceMeters is { } requested &&
+            (!double.IsFinite(requested) || requested < 0))
+        {
+            return BadRequest(ApiErrorResponse.Create(
+                ErrorCodes.ValidationFailed,
+                "simplifyToleranceMeters must be a finite, non-negative number of metres.",
+                HttpContext.TraceIdentifier));
+        }
+
+        var result = await journeys.GetRouteAsync(
+            userId,
+            clientJourneyId,
+            simplifyToleranceMeters,
+            cancellationToken);
+
+        if (!result.Succeeded)
+        {
+            return Failure(result.FailureReason!.Value, result.Message);
+        }
+
+        var found = result.Value!;
+
+        return Ok(ToRouteResponse(found.Journey, found.Route, simplifyToleranceMeters));
+    }
+
+    private static JourneyRouteResponse ToRouteResponse(
+        Journey journey,
+        JourneyRoute route,
+        double? requestedTolerance)
+    {
+        // Echoes the tolerance that was actually applied, which is nothing at all when the
+        // request was below the threshold the simplifier acts on.
+        var appliedTolerance =
+            requestedTolerance is { } tolerance &&
+            tolerance >= RouteSimplifier.MinimumToleranceMeters
+                ? tolerance
+                : (double?)null;
+
+        var statistics = route.Statistics;
+
+        return new JourneyRouteResponse(
+            journey.ClientJourneyId,
+            ToDto(journey.State),
+            journey.ProfileName,
+            journey.StartedAt,
+            journey.EndedAt,
+            appliedTolerance,
+            [.. route.Segments.Select(segment => new RouteSegmentResponse(
+                segment.Index,
+                segment.StartedAt,
+                segment.EndedAt,
+                segment.DistanceMeters,
+                segment.Points.Count,
+                [.. segment.Points.Select(point => new RoutePointResponse(
+                    point.RecordedAt,
+                    point.Latitude,
+                    point.Longitude,
+                    point.AccuracyMeters))]))],
+            [.. route.Gaps.Select(gap => new TrackingGapResponse(
+                gap.ClientGapId,
+                gap.StartedAt,
+                gap.EndedAt,
+                ToDto(gap.Reason)))],
+            new JourneyStatisticsResponse(
+                statistics.DistanceMeters,
+                statistics.RecordedDuration.TotalSeconds,
+                statistics.ObservedDuration.TotalSeconds,
+                statistics.ClosedGapDuration.TotalSeconds,
+                statistics.SegmentCount,
+                statistics.AcceptedPointCount,
+                statistics.ExcludedPointCount,
+                statistics.OpenGapCount,
+                statistics.AverageSpeedMetersPerSecond,
+                statistics.MaxReportedSpeedMetersPerSecond,
+                statistics.Bounds is { } bounds
+                    ? new RouteBoundsResponse(
+                        bounds.MinLatitude,
+                        bounds.MinLongitude,
+                        bounds.MaxLatitude,
+                        bounds.MaxLongitude)
+                    : null));
     }
 
     private async Task<IActionResult> MutateAsync(

@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-11-27 (Phase 3).
+Last updated 2026-12-02 (Phase 4).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,12 +9,12 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 260 tests. Requires the local SQL Server instance to be running.
+# Backend: 341 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 208 tests. No external dependencies.
+# Flutter: 293 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -24,9 +24,9 @@ flutter test
 
 | Project | Scope |
 |---|---|
-| `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection; the journey state machine, raw-point validation, gap rules and the distance arithmetic |
+| `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection; the journey state machine, raw-point validation, gap rules and the distance arithmetic; and from Phase 4, route segmentation (where a line breaks and where it must not), the authoritative statistics, and the simplifier including its cost bound |
 | `MomentPath.Application.UnitTests` | The log redaction policy, the full session lifecycle (sign-in, rotation, replay, expiry, sign-out), and journey ingestion: idempotency, partial batch acceptance, ownership scoping |
-| `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, the exception handler, and the journey endpoints end to end against real SQL Server including the idempotency indexes |
+| `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, the exception handler, and the journey endpoints end to end against real SQL Server including the idempotency indexes; and from Phase 4, the route endpoint - ownership scoping enforced by the query, ordering when points come back out of the database rather than a list, and the published OpenAPI document |
 
 Integration tests run against the **real SQL Server instance**, with nothing stubbed. If the
 database is unreachable the readiness test fails, which is the correct outcome: a health test
@@ -155,3 +155,69 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-02 (Phase 4)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed: 145  (Domain.UnitTests)
+                                 Passed: 128  (Application.UnitTests)
+                                 Passed:  68  (Api.IntegrationTests)
+                                 Failed: 0, Total: 341
+flutter analyze                → No issues found!
+flutter test                   → All tests passed! (293)
+
+Phase 3 figures, for comparison: 260 backend, 208 Flutter.
+```
+
+New in Phase 4: 81 backend tests (41 domain, 21 application, 19 integration) and 85 Flutter tests.
+
+**What the Phase 4 tests are mostly about.** Almost none of them check layout or arithmetic. They
+check claims: that a gap is never bridged, that simplification cannot move a measurement, that an
+unknown is reported as unknown rather than as zero, and that a figure is not quietly derived from
+the server's clock. Each of those is a property a plausible implementation gets wrong while still
+producing a map that looks perfectly fine.
+
+Three are worth naming because the mistake they forbid is the tempting one:
+
+- `no polyline contains points from two segments` - flattening a journey into one point list draws
+  a tidier line and asserts a route nobody recorded.
+- `SimplificationNeverChangesTheDistance` - reads one journey at four tolerances and asserts one
+  distance. Measuring the line you are about to draw looks tidier and shortens every journey.
+- `StatisticsDisagreeWithTheRunningTotalWhenAGapWasBridged` - asserts the two figures *differ*,
+  pinning the gap-aware distance as intended behaviour rather than letting the difference drift
+  into a bug report.
+
+### Defects the Phase 4 tests found
+
+1. **Douglas-Peucker could burn twenty seconds on a read endpoint.** A test built from 20,000
+   fixes shaped as the algorithm's worst case - each point on the opposite side of its own chord,
+   so almost none can be discarded - took about twenty seconds, and took the whole domain suite
+   from 0.5 s to 22 s with it. The fix was not a smaller test: the input is now strided down to at
+   most 6,000 points before the recursion runs (D-44), the same case completes in well under a
+   second, and three tests pin the bound, the even sampling and the response time. Shrinking the
+   fixture would have hidden a real cost in a real endpoint.
+2. **The route parser could be killed by a map literal.** `JourneyRoute.fromJson` cast nested
+   objects with `as Map<String, dynamic>`, which throws on a `Map<dynamic, dynamic>` - what a Dart
+   literal or a value rebuilt from a cache produces. Every other read in that file tolerates input
+   it did not expect, so this was the single place a whole journey screen could be lost to a type.
+   Found by a widget test passing `const {}`, and fixed with one safe reader used everywhere.
+3. **A test fixture that was internally inconsistent.** The two-segment route fixture reported ten
+   minutes of recording for two ten-minute stretches, which made an assertion match the wrong row
+   by coincidence. Corrected in the fixture rather than worked around in the assertion.
+
+### Verified over a real socket
+
+As in Phase 3, the endpoints were probed over an actual HTTP connection rather than only
+in process:
+
+| Request | Actual response |
+|---|---|
+| `GET /api/v1/journeys/abc/route` with no token | `401` `{"error":{"code":"unauthenticated",...}}` |
+| `GET .../route?simplifyToleranceMeters=-5` with no token | `401` — the gate is the attribute, not the payload, as in Phase 3 |
+| `GET /api/v1/journeys?from=...&to=...` with no token | `401` |
+| `GET /openapi/v1.json` | the route path is published; `RoutePointResponse` carries `at`/`lat`/`lon`/`acc`; `from` and `to` are `date-time`; gap reasons are names, not integers |
+
+An **authenticated** socket probe is still not possible without a device sign-in (I-21), because
+only the test host substitutes Google's verifier. The integration suite is therefore the
+authenticated evidence, running the real host with every other component in production form.

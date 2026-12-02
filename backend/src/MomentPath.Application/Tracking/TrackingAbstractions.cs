@@ -125,8 +125,41 @@ public sealed class TrackingResult<TValue>
 /// <summary>A journey, and whether this call is the one that created it.</summary>
 public sealed record StartedJourney(Journey Journey, bool WasCreated);
 
+/// <summary>
+/// Which journeys a history request wants.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Both bounds are optional, and an absent bound means unbounded rather than a default window.
+/// A history screen that silently showed only the last month would make older journeys look
+/// deleted.
+/// </para>
+/// <para>
+/// <strong>A journey matches when it overlaps the window, not when it started inside it.</strong>
+/// A walk that began at 23:40 and ended at 00:20 belongs to both of those days, and asking for
+/// either of them should find it. Matching on the start alone would hide it from the later day
+/// entirely, which is the sort of absence a user reads as lost data. A journey that is still
+/// recording has no end yet and therefore overlaps any window that has not finished before it
+/// began.
+/// </para>
+/// </remarks>
+public sealed record JourneyListFilter(DateTimeOffset? From, DateTimeOffset? To)
+{
+    public static readonly JourneyListFilter Unfiltered = new(null, null);
+}
+
 /// <summary>A journey together with its gaps, for the detail view.</summary>
 public sealed record JourneyWithGaps(Journey Journey, IReadOnlyList<TrackingGap> Gaps);
+
+/// <summary>
+/// A journey together with its drawable geometry.
+/// </summary>
+/// <remarks>
+/// The journey travels with the route because the caller needs both and the route was built from
+/// it: returning the geometry alone would make the endpoint read the same journey row a second
+/// time to label it.
+/// </remarks>
+public sealed record JourneyWithRoute(Journey Journey, JourneyRoute Route);
 
 /// <summary>
 /// The persistence operations journey tracking needs, and nothing more.
@@ -173,7 +206,27 @@ public interface ITrackingStore
 
     Task<IReadOnlyList<Journey>> ListJourneysAsync(
         Guid userId,
+        JourneyListFilter filter,
         int limit,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every stored fix for one journey, accepted or not.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Rejected fixes are returned too, because the route builder counts them: a route that looks
+    /// sparse is explained by the fixes that were thrown out, and that explanation is impossible
+    /// if the query discards them before anyone can count them.
+    /// </para>
+    /// <para>
+    /// Scoped by owner as well as by journey, like every other read here, so ownership is enforced
+    /// by the query rather than by a check a caller has to remember to write.
+    /// </para>
+    /// </remarks>
+    Task<IReadOnlyList<RawLocationPoint>> ListPointsAsync(
+        Guid userId,
+        Guid journeyId,
         CancellationToken cancellationToken);
 
     Task<IReadOnlyList<TrackingGap>> ListGapsAsync(

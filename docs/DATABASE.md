@@ -189,7 +189,13 @@ the same minutes.
 
 No geography column and no spatial index. A-04 describes a persisted computed geography column
 for spatial work, and it belongs to the phase that actually runs a spatial query - route
-rendering in Phase 4 and Globe in Phase 8. An index nothing queries is speculative work.
+Globe, in Phase 8. An index nothing queries is speculative work.
+
+**Phase 4 added no tables, columns or migrations.** Journey visualisation reads the raw tier
+through the existing `IX_RawLocationPoints_JourneyId_RecordedAt` index - which Phase 3 added for
+exactly this read - and computes its geometry in memory (D-42). The derived tier having no storage
+is a decision, not an omission: segments are a function of fixes and gaps that both keep arriving
+after a journey is stopped, so a stored row would be stale the moment a late batch landed.
 
 ## 4. Migrations
 
