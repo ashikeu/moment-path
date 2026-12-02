@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router/routes.dart';
+import '../../../core/diagnostics/map_tile_error_log.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
 import '../domain/journey_filter.dart';
@@ -222,6 +223,8 @@ class _HistoryBody extends ConsumerWidget {
                 ),
               AsyncData(:final value) => JourneyMap(
                   mode: mode,
+                  onTileError: (record) =>
+                      ref.read(mapTileErrorLogProvider.notifier).record(record),
                   lines: [
                     for (final (index, route) in value.indexed)
                       JourneyLine(

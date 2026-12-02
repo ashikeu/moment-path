@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 293 tests. No external dependencies.
+# Flutter: 326 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test

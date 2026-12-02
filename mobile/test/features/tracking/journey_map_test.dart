@@ -384,6 +384,66 @@ void main() {
     });
   });
 
+  group('tile failure threshold', () {
+    final now = DateTime(2026, 12, 2, 12);
+
+    List<DateTime> failuresAgo(List<int> secondsAgo) =>
+        [for (final s in secondsAgo) now.subtract(Duration(seconds: s))];
+
+    testWidgets('one failure is not worth mentioning', (tester) async {
+      // A dropped packet while panning. Surfacing it would make a working map feel broken.
+      expect(
+        JourneyMap.isTileFailureRunSignificant(failuresAgo([1]), now: now),
+        isFalse,
+      );
+    });
+
+    testWidgets('below the threshold stays quiet', (tester) async {
+      expect(
+        JourneyMap.isTileFailureRunSignificant(failuresAgo([1, 2, 3]), now: now),
+        isFalse,
+      );
+    });
+
+    testWidgets('a run at the threshold is reported', (tester) async {
+      expect(
+        JourneyMap.isTileFailureRunSignificant(
+          failuresAgo([1, 2, 3, 4]),
+          now: now,
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets('failures outside the window do not count', (tester) async {
+      // Four failures spread over an afternoon is a map that works. Four in fifteen seconds is not.
+      expect(
+        JourneyMap.isTileFailureRunSignificant(
+          failuresAgo([20, 400, 3000, 9000]),
+          now: now,
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('old failures do not top up a recent run', (tester) async {
+      expect(
+        JourneyMap.isTileFailureRunSignificant(
+          failuresAgo([1, 2, 600, 900]),
+          now: now,
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('no failures is quiet', (tester) async {
+      expect(
+        JourneyMap.isTileFailureRunSignificant(const [], now: now),
+        isFalse,
+      );
+    });
+  });
+
   group('tiles', () {
     testWidgets('the configured source is OpenStreetMap raster, single host',
         (tester) async {

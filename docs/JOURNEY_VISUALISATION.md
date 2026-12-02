@@ -184,11 +184,34 @@ form is kept in the code and pinned by a test so the change is one line to rever
 downloading and prefetch, and the user does not want offline maps. `panBuffer: 1` loads tiles
 adjacent to the viewport, which is rendering rather than prefetching, and must stay that way.
 
+**A tile that fails while online is reported, with a code (D-55).** Failures are classified into a
+closed taxonomy - `map_tile_network`, `map_tile_timeout`, `map_tile_not_found`,
+`map_tile_rate_limited`, `map_tile_forbidden`, `map_tile_server_error`, `map_tile_decode_failed`,
+`map_tile_unknown` - because a 429 and a dead socket look identical to a user and need completely
+different responses from us. Two of them, `rate_limited` and `forbidden`, are what OSM returns when
+its usage policy is being enforced against us, which makes them the early warning for I-10.
+
+A banner appears over the map - not in place of it, since the route and the figures are still
+correct when only the backdrop is missing - at **4 failures within 15 seconds**. One failed tile is
+a dropped packet while panning, and surfacing it would make a working map feel broken. A retry is
+offered only where retrying could work: a 403 or a 404 will not fix itself.
+
+Failures go to a bounded, in-memory log shown on the diagnostics screen. It keeps the time, the
+kind, the HTTP status and the **zoom** - and has **no field for the tile's `x` and `y`**, because
+those identify a square of the Earth, and a log of failed tiles would otherwise be a log of where
+the user was looking.
+
 **Offline, no map is drawn at all.** Not a map that fails - with no cache a tile loader left to fail
 produces a grid of grey holes with a route floating on it, which reads as a broken screen rather
 than an absent one. `JourneyMap(isOffline: true)` builds no `FlutterMap`, and the panel in its place
 says two things deliberately: the map needs a connection, **and** the recorded journeys are safe.
 A user looking at a missing map will assume the worse of those unless told.
+
+Offline the app shows **no content at all** - no map, no stale list, no partial figures (D-56).
+Every figure on these screens is computed on the server from the full stored set, so a cached list
+would be showing numbers that may already be wrong. What continues is *recording*: the service keeps
+sampling, the local store keeps writing, and the outbox delivers in the background once a connection
+returns.
 
 Offline is detected by branching on `ApiFailureKind.network` or `timeout` from the journey read that
 has already happened - the data and the tiles share a network, so no connectivity package is needed

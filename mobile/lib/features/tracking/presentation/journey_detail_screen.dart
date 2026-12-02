@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/diagnostics/map_tile_error_log.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
 import '../domain/journey_route.dart';
@@ -31,7 +32,11 @@ class JourneyDetailScreen extends ConsumerWidget {
         ],
       ),
       body: switch (route) {
-        AsyncData(:final value) => _JourneyDetail(route: value),
+        AsyncData(:final value) => _JourneyDetail(
+            route: value,
+            onTileError: (record) =>
+                ref.read(mapTileErrorLogProvider.notifier).record(record),
+          ),
         AsyncError(:final error) when isOfflineFailure(error) => OfflineView(
             onRetry: () => ref.invalidate(journeyRouteProvider(clientJourneyId)),
           ),
@@ -48,9 +53,10 @@ class JourneyDetailScreen extends ConsumerWidget {
 }
 
 class _JourneyDetail extends StatelessWidget {
-  const _JourneyDetail({required this.route});
+  const _JourneyDetail({required this.route, required this.onTileError});
 
   final JourneyRoute route;
+  final void Function(MapTileErrorRecord record) onTileError;
 
   @override
   Widget build(BuildContext context) {
@@ -81,6 +87,7 @@ class _JourneyDetail extends StatelessWidget {
               borderRadius: Radii.cardRadius,
               child: route.hasGeometry
                   ? JourneyMap(
+                      onTileError: onTileError,
                       lines: [
                         JourneyLine(route: route, colour: JourneyPalette.single),
                       ],

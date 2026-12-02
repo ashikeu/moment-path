@@ -98,9 +98,16 @@ class MapTileSource {
   /// recorded in D-54 need no key at all.
   static MapTileSource get current => openStreetMapRaster;
 
-  TileLayer toLayer() => TileLayer(
+  /// Builds the tile layer.
+  ///
+  /// [onError] is called for every tile that fails, and [reset] re-requests tiles when a retry is
+  /// offered - without it, a retry would redraw the tiles already marked as failed and appear to
+  /// do nothing.
+  TileLayer toLayer({ErrorTileCallBack? onError, Stream<void>? reset}) => TileLayer(
         urlTemplate: urlTemplate,
         userAgentPackageName: userAgentPackageName,
+        errorTileCallback: onError,
+        reset: reset,
         maxNativeZoom: maxZoom.round(),
         subdomains: subdomains,
         // Keeps a partly loaded map readable while panning instead of flashing holes. This is a

@@ -703,14 +703,25 @@ these are the decisions most worth re-examining later.
 
   Text Moments sit outside the budget entirely and cost nothing (D-52), so a user whose five media
   slots at a place are spent can still record text there for as long as they keep returning.
-- **One thing still to pin down when this is built, and it is flagged rather than chosen:** whether
-  the ceiling of 5 counts **stored media** at the location or **upload events** including
-  replacements. D-52 lets a user replace a photo while still at the place, for an ad. If a
-  replacement consumes a slot, three replacements of one photo exhaust the place for good, which
-  reads as a trap. The gentler reading - the **ceiling counts what is stored, the free tier counts
-  uploads** - is the assumed default, so a replacement always costs an ad but never burns a slot.
-  Stated here because it is exactly the kind of assumption that D-49's first version shows is worth
-  surfacing before a schema depends on it.
+- **The ceiling is a count of what is stored; the free tier is a count of uploads.** This was
+  flagged as an assumption and the user settled it: "if user cross free limit and then remove photo
+  and reupload then cost ads." Removing and reuploading is therefore *permitted*, which only makes
+  sense if the ceiling tracks stored media, and it *costs an ad*, which means removal does not
+  refund the free tier. So two counters, with different rules:
+
+  | Counter | Scope | Goes up | Goes down |
+  |---|---|---|---|
+  | `freeUploadsUsed` | per location | on each of the first 2 uploads | **never** |
+  | `storedMediaCount` | per location | on every upload | on every delete |
+
+  An upload is allowed while `storedMediaCount < 5`, and costs an ad once `freeUploadsUsed` has
+  reached 2. The consequence the user described directly: delete a photo after the free tier is
+  spent, upload again, and the new upload costs an ad.
+- **Why this is the humane reading and not a loophole:** if the ceiling counted upload *events*,
+  three replacements of one photo would close a place permanently - a trap, and one the user would
+  only discover by falling into it. Counting stored media instead means a place holds at most five
+  photos at a time while a user who keeps changing their mind pays an ad each time rather than
+  being locked out. The free tier never refills, so nothing is given away.
 - **What was recorded wrongly first, and why it matters that it was caught before any code:** this
   entry originally read the allowance as resetting **per visit**, with a visit defined as the same
   place on the same local calendar date. The user's second message settles it the other way - the
@@ -909,3 +920,78 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   stays marked `isProductionReady: false` and the history screen keeps saying so.
 - **No cache also closes I-31 for now**, in the user's favour: the feature the policy forbids is one
   the user has said they do not want.
+
+### D-55 - A tile that fails while online is reported with a typed code and logged
+- **Date:** 2026-12-02
+- **Status:** `USER-APPROVED` and implemented
+- **The user's rule, verbatim:** "should not load any content if offline and if failed to load map
+  tile during online then add proper error widget to show user and according to error we will work
+  on that issue thats why should store error logs too with our own predefined(for now you can add
+  from your prefference) error type and code to specify error."
+- **Decision:** `MapTileErrorKind` is a closed taxonomy, each member carrying a stable `code`, a
+  message fit to show a user, and whether retrying could plausibly work:
+
+  | Code | Means | Retry offered |
+  |---|---|---|
+  | `map_tile_network` | no network path, while the app believed it was online | yes |
+  | `map_tile_timeout` | connected, tile did not arrive in time | yes |
+  | `map_tile_not_found` | 404/410 - usually past the zoom the source serves | **no** |
+  | `map_tile_rate_limited` | 429 - the tile server is refusing our volume | yes |
+  | `map_tile_forbidden` | 403 - rejected User-Agent or a policy block | **no** |
+  | `map_tile_server_error` | 5xx from the tile server | yes |
+  | `map_tile_decode_failed` | bytes arrived but were not an image | yes |
+  | `map_tile_unknown` | nothing recognisable | yes |
+
+- **Why a taxonomy and not a message:** the point of recording these is to be able to act on them.
+  A 429 and a dead socket look identical to a user and need completely different responses from us.
+  A stable code can be quoted in a report and branched on; prose can be neither.
+- **Two of these exist because of I-10.** `map_tile_rate_limited` and `map_tile_forbidden` are what
+  the OpenStreetMap servers return when their usage policy is being enforced against us. They are
+  the signal that the free development source has stopped being acceptable, so they must be visible
+  at a glance rather than lumped into a generic failure.
+- **Why a retry is withheld for 403 and 404:** neither fixes itself, and a button that cannot work
+  teaches people to distrust buttons.
+- **The threshold, and why there is one:** one failed tile is ordinary - a dropped packet while
+  panning - and surfacing it would make a working map feel broken. The banner appears at **4
+  failures within 15 seconds**. The rule is a static predicate,
+  `JourneyMap.isTileFailureRunSignificant`, precisely so it can be tested: a widget test cannot
+  make real tiles fail on demand, and a threshold exercised only by chance is one nobody has
+  checked.
+- **The banner sits over the map, not in place of it.** The route and the statistics are still
+  correct when only the backdrop is missing, and replacing the whole map would throw away what the
+  user came for in order to report a problem with the scenery. It names the failure, shows the code,
+  and says the journey is unaffected.
+- **What the log keeps, and what it refuses to keep.** `MapTileErrorLog` is in memory, bounded by
+  `AppConfig.diagnosticsLogCapacity` and newest-first, mirroring the API call log, and it is
+  surfaced on the diagnostics screen. It records the time, the kind, the HTTP status and the **zoom
+  level**. It has **no field for the tile's `x` and `y`**, because those identify a square of the
+  Earth: a log of failed tiles would be a log of where the user was looking, and the diagnostics
+  screen is something a user may screenshot and send to someone. The existing API log already
+  refuses to retain query strings for the same reason. Having no field is stronger than remembering
+  not to fill one in.
+- **Why bounded, specifically:** a map that cannot reach its tiles fails once per tile, repeatedly,
+  for as long as the user keeps panning. Unbounded, that is a memory leak driven by a network fault.
+- **Why not persisted:** a tile failure is interesting only while the session that produced it is
+  being investigated, and writing a record of where someone looked to disk is a worse trade than
+  losing it on restart.
+
+### D-56 - Offline shows no content; recording continues and syncs in the background
+- **Date:** 2026-12-02
+- **Status:** `USER-APPROVED` - states a principle the implementation already followed
+- **The user's rule, verbatim:** "in offline mode we just tracking location and not showing any
+  context and we upload recorder data when user connected to the internet and this happened in
+  background."
+- **Decision:** offline, the app shows **no content** - no map, no stale journey list, no partial
+  figures. What continues is **recording**: the foreground service keeps sampling, the local store
+  keeps writing, and the outbox delivers everything once a connection returns, in the background
+  and without the user being asked to do anything.
+- **Why showing nothing is the right answer rather than a limitation:** every figure on these
+  screens is computed on the server from the full stored set, and the device cannot reproduce them.
+  A cached list or a half-drawn map would be showing numbers that may already be wrong, which is
+  worse than showing none - and this product's rules forbid presenting an approximation as a
+  measurement.
+- **What the user is told instead:** that the map needs a connection, **and** that recorded journeys
+  are safe and unaffected. Two separate facts, both stated, because someone looking at a missing map
+  will assume the worse of them unless told otherwise.
+- **This was already how Phase 3 behaved**; D-56 records it as a rule so a later phase does not
+  "improve" the offline experience by caching content into it.

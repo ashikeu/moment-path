@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/diagnostics/api_call_log.dart';
+import '../../../core/diagnostics/map_tile_error_log.dart';
 import '../../../core/network/api_environment.dart';
 import '../../../core/network/api_failure.dart';
 import '../../../data/local/providers.dart';
@@ -27,6 +28,7 @@ class DiagnosticsScreen extends ConsumerWidget {
     final ping = ref.watch(pingProvider);
     final outbox = ref.watch(outboxCountsProvider);
     final calls = ref.watch(apiCallLogProvider);
+    final tileErrors = ref.watch(mapTileErrorLogProvider);
     final tracking = ref.watch(trackingControllerProvider);
 
     // Failures are not rethrown here: they are already rendered by the sections below, and an
@@ -232,9 +234,83 @@ class DiagnosticsScreen extends ConsumerWidget {
                       ],
                     ),
             ),
+            _Section(
+              title: 'Map tile failures',
+              trailing: TextButton(
+                onPressed: () =>
+                    ref.read(mapTileErrorLogProvider.notifier).clear(),
+                child: const Text('Clear'),
+              ),
+              child: tileErrors.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: Spacing.md),
+                      child: Text('No tile failures recorded.'),
+                    )
+                  : Column(
+                      children: [
+                        for (final failure in tileErrors)
+                          _TileErrorRow(failure: failure),
+                      ],
+                    ),
+            ),
             const SizedBox(height: Spacing.xl),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// One map tile failure.
+///
+/// Shows the stable code rather than prose, because that is the part worth quoting in a report,
+/// and the zoom rather than the tile coordinates - `x` and `y` would say where the user was
+/// looking, and this screen is something a user may screenshot and send on.
+class _TileErrorRow extends StatelessWidget {
+  const _TileErrorRow({required this.failure});
+
+  final MapTileErrorRecord failure;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    final detail = [
+      failure.code,
+      if (failure.statusCode != null) 'HTTP ${failure.statusCode}',
+      if (failure.zoom != null) 'zoom ${failure.zoom}',
+    ].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Spacing.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.broken_image_outlined,
+            size: Sizes.iconSm,
+            color: theme.colorScheme.error,
+          ),
+          const SizedBox(width: Spacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(failure.kind.userMessage, style: theme.textTheme.bodySmall),
+                Text(
+                  detail,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            TrackingFormats.timeOfDay(failure.at),
+            style: theme.textTheme.labelSmall,
+          ),
+        ],
       ),
     );
   }
