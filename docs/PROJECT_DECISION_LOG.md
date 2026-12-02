@@ -664,3 +664,105 @@ these are the decisions most worth re-examining later.
   reached the server, so it is not in the history screen yet. The empty-window state says so in
   those words, because a missing journey the user knows they recorded is exactly the moment trust
   in the recording is lost.
+
+### D-49 - "One location" is a place *and* a visit, and the allowance resets on a revisit
+- **Date:** 2026-12-02
+- **Status:** `USER-APPROVED` - resolves I-07, which had been open since Phase 0
+- **The user's rule, verbatim:** "upto max limit user allowed for same location with timstamp but
+  same time same date at the same location user not allowed to take photos/video - user will be
+  allowed as a revisitor. you can add a small radius to detect same location"
+- **Decision, stated precisely enough to implement:**
+  - **Same location** is within **100 m** of an existing location anchor. The first capture at a
+    place creates the anchor; later captures within the radius join it. Candidates are found by
+    reading the nine surrounding grid cells and then applying the radius test, so there is no
+    boundary cliff and no spatial index is needed (the hybrid option).
+  - **A visit** is the same location on the **same calendar date, in the user's local time**.
+  - **Within one visit:** 2 free photos, to a maximum of 5, the extra 3 through rewarded ads. The
+    same applies to video under its own entitlement.
+  - **On a later date at the same location** the user is a *revisitor* and a fresh allowance
+    applies.
+  - **Two captures at the same location with the same timestamp are a duplicate** and are refused.
+    This follows from the rule rather than being an addition to it: the allowance is counted
+    against distinct capture times.
+- **Why this is the right shape, and it is the user's reasoning not ours:** a limit counted per
+  location *forever* punishes the person most attached to one place - two photos of their regular
+  park, ever. Per visit, the limit does what a limit is for (stopping a burst of forty shots of one
+  view) without telling someone they have run out of a place they love. This was the open question
+  raised against I-07, and the user resolved it in the generous direction.
+- **The one thing we chose, and it is cheap to change:** the user wrote "same time same date", and
+  a *visit* has been read as **the same local calendar date**. The alternative was a rolling window
+  - a new visit once the user has been outside the radius for some hours. The calendar date was
+  chosen because it is explainable in one line on screen ("2 free photos here today"), needs no
+  timeout to tune, and matches the user's own words. **Known edge:** captures at 23:55 and 00:05
+  count as two visits. That falls in the user's favour, which is the right direction for a rounding
+  error in a limit.
+- **Local time, not UTC**, for the same reason the journey history filters are local (Phase 4):
+  "today" means the user's today, and a day boundary computed in UTC would reset the allowance in
+  the middle of an evening in Dhaka.
+- **What this does not pretend to be.** A determined user with a spoofed GPS can obtain extra free
+  photos whatever the rule is, because the coordinates come from the device. `IsMocked` is already
+  recorded on every raw fix and can be refused, but this rule is judged on fairness to honest users,
+  not as an anti-fraud boundary. Treating it as one would be over-engineering.
+
+### D-50 - Capture is one photo at a time, through the app's camera, with a retake step
+- **Date:** 2026-12-02
+- **Status:** `USER-APPROVED` - confirms and sharpens M-01
+- **The user's rule, verbatim:** "User can upload 1 photo at a time. I mentioned that user will
+  user our app's camera then capture and if image perfect to user then upload or retake so here no
+  chance to select photo from gallery."
+- **Decision:** the capture flow is **camera → preview → upload or retake**. One photo per upload.
+  There is no multi-select anywhere in the product, no batch upload endpoint, and no gallery or
+  file picker of any kind.
+- **What follows for the contract:** the media upload endpoint accepts exactly one photo. A batch
+  endpoint is not a future optimisation to leave room for; it would be a way to bypass a
+  per-capture limit check, which is the thing D-49 exists to enforce.
+- **What follows for a retake:** a retaken photo is **discarded before anything is written**. It
+  never reaches the local store, the outbox or the limit count. A user who retakes four times has
+  used none of their allowance, because they captured nothing they kept.
+- **Why no gallery is a correctness rule and not a preference:** the product's identity is real
+  place and real time. A gallery import carries whatever EXIF it likes and could place a photo
+  anywhere, at any time, which would make every location-based claim in the product unfalsifiable.
+  This is why M-01 is enforced by the **absence of a picker** and tested by code review for one.
+
+### D-51 - Text Moments: 2,000 grapheme clusters, plain text, no auto-linking
+- **Date:** 2026-12-02
+- **Status:** `USER-APPROVED` - the user accepted the recommendation and reserved the right to
+  change it. Resolves I-08
+- **Decision:**
+  - **Limit: 2,000 grapheme clusters**, enforced server-side, with a live counter in the app.
+  - **Counted in grapheme clusters, identically on both sides.** Not bytes and not UTF-16 code
+    units.
+  - **Plain text.** Newlines are preserved; nothing else is markup.
+  - **No auto-linking**, at capture or at render, on any surface.
+  - **Normalised on input:** Unicode to NFC, control characters stripped, runs of blank lines
+    collapsed, trimmed, and refused if empty after trimming.
+- **Why 2,000:** it holds several paragraphs of a real memory, stores inline in SQL Server without
+  pushing the row off-page, truncates cleanly in a mixed-media feed, and is a figure an ordinary
+  user will never reach. That last property is what is wanted from a limit whose job is to stop
+  abuse rather than to shape writing.
+- **Why grapheme clusters, and this matters more here than it would elsewhere:** the product is
+  built for Bengali users. A **byte** limit gives Bengali roughly a third of the room English gets,
+  which is quietly discriminatory. **UTF-16 code units** - what Dart's `String.length` and
+  `nvarchar` both count - cut Bengali conjuncts and emoji mid-sequence, producing broken glyphs
+  exactly at the boundary. Graphemes are what a person counts as a character.
+- **The failure this prevents:** a client counting one way and a server counting another produces
+  text that looks fine and is rejected on submit. Phase 3's contract-enum work exists to stop the
+  same class of disagreement, and the counting unit belongs in the contract for the same reason.
+- **Why plain text, which is a security decision and not a styling one:** public text Moments
+  appear on Globe, so this is attacker-controlled content on a public surface. Plain text has no
+  sanitisation surface in any renderer, including ones not written yet. Limited Markdown would mean
+  **links**, and a clickable link on a public Moment is a spam and phishing vector that pulls the
+  moderation workload (I-14) forward before there is anyone to do it.
+- **Why "no auto-linking" is stated separately:** feed renderers commonly linkify URLs at display
+  time. Without an explicit prohibition, "plain text" quietly becomes a phishing surface without
+  anybody having decided to allow links.
+
+### Narrow questions left open by D-49 and D-51, to settle inside Phase 5
+- **Does the video entitlement reset per visit, like photos?** D-49 applies the visit model to
+  video because the user's rule named video, but the 3-rewarded-ad entitlement (M-03) may be
+  intended as an account-level unlock rather than a per-visit one. Not invented here.
+- **May a text Moment be recorded with no location?** M-04 reads "text Moments with location and
+  timestamp", which implies always. A memory written somewhere with no fix is a real case, and the
+  answer changes a column's nullability and the capture flow.
+- **Does a text Moment count against the photo allowance?** It is not a photo, so it should not -
+  but unstated, the enforcement code will guess once and nobody will revisit it.

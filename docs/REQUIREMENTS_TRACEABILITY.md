@@ -74,10 +74,10 @@ instead of borrowing the stronger word.
 
 | Req | Requirement | Architecture | Implementation | Tests | Status |
 |---|---|---|---|---|---|
-| M-01 | In-app camera only; no gallery or file import | — | — | code review, absence of pickers | Approved, not implemented |
-| M-02 | 2 free photos per location, maximum 5, extra by rewarded ads, **enforced server-side** | — | — | limit-bypass tests | Approved, blocked on I-07 |
+| M-01 | In-app camera only; no gallery or file import | DECISION D-50 | — | code review, absence of pickers | **Specified** 2026-12-02 (D-50): capture → preview → upload or retake, **one photo per upload**, no multi-select and no batch endpoint. A retaken photo is discarded before anything is written, so it costs nothing from the allowance. Not implemented |
+| M-02 | 2 free photos per location, maximum 5, extra by rewarded ads, **enforced server-side** | DECISION D-49 | — | limit-bypass tests, visit-boundary tests, duplicate-timestamp tests | **Unblocked and specified** 2026-12-02 (D-49): 100 m radius anchor, visit = same location on the same local calendar date, allowance resets for a revisitor. Not implemented |
 | M-03 | Video maximum 15 seconds, 3 rewarded ads for the entitlement, enforced server-side | — | — | entitlement tests | Approved, not implemented |
-| M-04 | Text Moments with location and timestamp | — | — | unit and widget tests | Approved, blocked on I-08 |
+| M-04 | Text Moments with location and timestamp | DECISION D-51 | — | unit and widget tests, grapheme-counting tests, normalisation tests | **Unblocked and specified** 2026-12-02 (D-51): 2,000 grapheme clusters, plain text, no auto-linking, normalised on input. Whether a text Moment may have no location is I-29. Not implemented |
 | M-05 | Authoritative metadata stored server-side, not only in EXIF; capture time distinct from server-received time | — | — | metadata tests | Approved, not implemented |
 | M-06 | EXIF and sensitive metadata stripped before public distribution | — | — | media pipeline tests | Approved, not implemented |
 | M-07 | Full Moment lifecycle including deletion propagated across storage, feeds, maps, caches and CDN | — | — | lifecycle and cleanup tests | Approved, not implemented |

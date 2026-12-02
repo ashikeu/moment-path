@@ -581,5 +581,25 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: not started.** Awaiting approval. Blocked on I-07 (what counts as one location for the
-photo limits) and I-08 (text Moment limits), both of which need a definition from the user.
+**Status: not started, and no longer blocked.** Awaiting approval to begin.
+
+**Both blockers were resolved by the user on 2026-12-02**, before any of the phase was built:
+
+- **I-07** is closed by D-49. "One location" is a place *and* a visit: within 100 m of an anchor, on
+  the same local calendar date. The allowance resets on a later date, because the user returns as a
+  revisitor. This settled the larger question hiding inside I-07 - whether the limit was per place
+  *forever* or per visit - in the generous direction, so the person most attached to one place is no
+  longer the one most penalised by the limit.
+- **I-08** is closed by D-51. 2,000 grapheme clusters, plain text, newlines kept, no auto-linking,
+  normalised on input.
+- **M-01 is sharpened by D-50:** capture → preview → upload or retake, one photo per upload, no
+  batch endpoint. A retake is discarded before anything is written, so it costs nothing from the
+  allowance.
+
+Three narrow questions surfaced while recording those answers and are tracked rather than guessed:
+**I-28** (does the video entitlement reset per visit?), **I-29** (may a text Moment have no
+location?) and **I-30** (does a text Moment count against the photo allowance?).
+
+**I-11 remains open** - the object storage and CDN provider. It is handled the way the map tile
+provider was in Phase 4 (D-43): abstract it behind `IMediaStore`, develop against local disk, and
+keep the decision to one place so settling it is a configuration change rather than a rewrite.
