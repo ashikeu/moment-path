@@ -31,4 +31,38 @@ public static class ErrorCodes
     // Server side.
     public const string InternalError = "internal_error";
     public const string DependencyUnavailable = "dependency_unavailable";
+
+    // Moment capture, from Phase 5.
+    //
+    // These exist because the client has to do something different for each of them, and a single
+    // "conflict" would make that impossible. Needing an ad opens an ad; being at capacity offers a
+    // swap; having walked away from the place explains why the edit button did nothing; a file too
+    // long to store asks for a shorter one. A product that returned one code for all four would
+    // have to guess, and it would guess wrong in front of the user.
+
+    /// <summary>The free tier here is spent: this upload needs a rewarded ad (D-49).</summary>
+    public const string RewardedAdRequired = "rewarded_ad_required";
+
+    /// <summary>Five files are already stored at this place. No ad lifts that (D-49).</summary>
+    public const string MediaLimitReached = "media_limit_reached";
+
+    /// <summary>The user has left the Moment's 100 m radius, so it is frozen to deletion (D-52).</summary>
+    public const string OutsideMomentRadius = "outside_moment_radius";
+
+    /// <summary>Where the user is now could not be established well enough to apply D-52.</summary>
+    public const string CurrentLocationUnknown = "current_location_unknown";
+
+    /// <summary>Not a format this product accepts: JPEG photos and MP4 video (D-60).</summary>
+    public const string UnsupportedMediaType = "unsupported_media_type";
+
+    /// <summary>Over the size ceiling for its kind.</summary>
+    public const string MediaTooLarge = "media_too_large";
+
+    /// <summary>
+    /// The bytes were not the format they claimed to be, or a video's length could not be read.
+    /// </summary>
+    public const string MediaUnreadable = "media_unreadable";
+
+    /// <summary>A video longer than 15 seconds, measured from the file itself (M-03).</summary>
+    public const string VideoTooLong = "video_too_long";
 }

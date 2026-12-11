@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-11 (Phase 5, part 4).
+Last updated 2026-12-11 (Phase 5, part 5).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,7 +9,7 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 596 tests. Requires the local SQL Server instance to be running.
+# Backend: 636 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
@@ -27,7 +27,7 @@ flutter test
 | `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection; the journey state machine, raw-point validation, gap rules and the distance arithmetic; and from Phase 4, route segmentation (where a line breaks and where it must not), the authoritative statistics, and the simplifier including its cost bound; and from Phase 5, the Moment aggregate and the allowance anchor - the counters, the nine-cell invariant, grapheme counting against measured Dart fixtures, and the still-at-the-place rule |
 | `MomentPath.Application.UnitTests` | The log redaction policy, the full session lifecycle (sign-in, rotation, replay, expiry, sign-out), journey ingestion (idempotency, partial batch acceptance, ownership scoping), and from Phase 5 the Moment service: the allowance end to end, retried captures, what a refused upload leaves behind, and the editing rule |
 | `MomentPath.Infrastructure.UnitTests` | New in Phase 5. The media store against a real temporary directory - the size ceiling applied mid-copy, format verification, path containment, what is on disk after a refusal - and the MP4 duration reader, which is mostly malformed files it must refuse |
-| `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, the exception handler, and the journey endpoints end to end against real SQL Server including the idempotency indexes; and from Phase 4, the route endpoint - ownership scoping enforced by the query, ordering when points come back out of the database rather than a list, and the published OpenAPI document |
+| `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, the exception handler, and the journey endpoints end to end against real SQL Server including the idempotency indexes; and from Phase 4, the route endpoint - ownership scoping enforced by the query, ordering when points come back out of the database rather than a list, and the published OpenAPI document; and from Phase 5, the eleven Moment endpoints - the allowance over HTTP, multipart capture and its idempotency, the authorised media read, the editing rule, ownership scoping against a second real account, and the published multipart contract |
 
 Integration tests run against the **real SQL Server instance**, with nothing stubbed. If the
 database is unreachable the readiness test fails, which is the correct outcome: a health test
@@ -156,6 +156,37 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-11 (Phase 5, part 5)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed: 291  (Domain.UnitTests)
+                                 Passed: 186  (Application.UnitTests)
+                                 Passed:  51  (Infrastructure.UnitTests)
+                                 Passed: 108  (Api.IntegrationTests)   ← 40 new
+                                 Failed: 0, Total: 636
+```
+
+**40 integration tests for the Moment endpoints**, against the real host, the real service, real
+SQL Server and real files on a real disk. Each signs in a fresh account, because the allowance is
+per user and per place: two tests sharing an account would charge each other's uploads and fail in
+an order-dependent way that would take an afternoon to understand.
+
+What they cover that a unit test cannot: the free tier being spent over HTTP and then refusing a
+third upload with `rewarded_ad_required`; a retry of one capture resolving to the first Moment with
+its second set of bytes discarded; a second Moment at one place at one instant refused by the
+unique index's rule; a swap charged like an upload; a removal that frees the slot without refunding
+the free upload; a PNG wearing a JPEG's content type refused as unreadable; a 60-second MP4 refused
+on the length the server measured from the file; an edit from a kilometre away refused as outside
+the radius; an edit whose fix is too vague to place anybody refused rather than permitted; text and
+visibility changed from anywhere; a stranger getting 404 from the detail, media and delete routes;
+and the published OpenAPI document describing capture as `multipart/form-data` and not
+`application/json`.
+
+**One test found a rule rather than a bug.** A list test dated two Moments two days apart in the
+future and was refused as clock skew - the ≤24 h rule working exactly as intended. Recorded because
+a test fixture that has to be legal is a sign the rule reaches far enough.
 
 ### Results actually observed on 2026-12-11 (Phase 5, part 4)
 

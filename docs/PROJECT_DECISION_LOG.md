@@ -1326,3 +1326,78 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   says package versions must be re-verified at the moment of each decision; this is the same point
   about a decision nobody made.
 
+### D-66 - The Moment endpoints: a multipart capture, codes a client can act on, and no URL for a file
+- **Date:** 2026-12-11
+- **Status:** implemented and tested end to end against real SQL Server and a real disk
+- **The routes**, all owner-scoped from the access token, all addressed by the device's own
+  identifier:
+
+  | Route | What it is for |
+  |---|---|
+  | `GET /api/v1/moments/allowance?latitude=&longitude=` | what the next upload here would cost |
+  | `POST /api/v1/moments` | capture: multipart, 201 the first time and 200 for a retry |
+  | `GET /api/v1/moments` | the owner's Moments, newest capture first, optional window |
+  | `GET /api/v1/moments/{id}` | one Moment |
+  | `GET /api/v1/moments/{id}/media` | the bytes, through the API |
+  | `PUT /api/v1/moments/{id}/text` | rewrite the caption - needs a fix (D-52) |
+  | `DELETE /api/v1/moments/{id}/text` | remove the caption - no fix needed |
+  | `PUT /api/v1/moments/{id}/media` | add or swap the file - needs a fix |
+  | `DELETE /api/v1/moments/{id}/media` | remove the file - no fix needed |
+  | `PUT /api/v1/moments/{id}/visibility` | who may see it - never location-checked (D-59) |
+  | `DELETE /api/v1/moments/{id}` | delete it - always allowed, 204 |
+
+- **Capture is a multipart form, not JSON.** Base64 in a JSON body inflates every upload by a third
+  and forces the whole of it into memory before a single field can be checked. The scalar fields
+  are a contract type the Flutter client can mirror; the file is a separate parameter because
+  `IFormFile` lives in ASP.NET Core and the contracts assembly deliberately depends on nothing.
+- **`[RequestSizeLimit]` and `[RequestFormLimits]` are on both upload routes, and the default would
+  have been wrong in a way nothing would have explained.** Kestrel's own request-body ceiling is
+  30 MB - well under this product's 64 MiB video ceiling - so without them a long video would be
+  cut off before any handler saw it: a bare 413 with no code, no message, and nothing in the log to
+  say which limit had been reached. The limit is set above the domain's so that an oversized file is
+  refused by the rule that knows why, with a code the client can act on, rather than by a transport
+  limit that cannot tell a 65 MiB video from a 65 MiB photo.
+- **Eight new error codes, because the client has to do something different for each.** A single
+  `conflict` would make that impossible: needing an ad opens an ad, being at capacity offers a swap,
+  having walked away explains why the edit button did nothing, a file too long asks for a shorter
+  one. A product that returned one code for all four would have to guess, in front of the user.
+
+  | Reason | Status | Code |
+  |---|---|---|
+  | free tier spent | 403 | `rewarded_ad_required` |
+  | five files stored here | 409 | `media_limit_reached` |
+  | left the Moment's radius | 403 | `outside_moment_radius` |
+  | fix missing or too vague | 400 | `current_location_unknown` |
+  | not JPEG or MP4 | 415 | `unsupported_media_type` |
+  | over the size ceiling | 413 | `media_too_large` |
+  | bytes are not the declared format | 400 | `media_unreadable` |
+  | video over 15 s | 400 | `video_too_long` |
+
+- **Why 403 and not 402 for an ad.** 402 Payment Required is tempting and was rejected: watching an
+  ad is not a payment, 402 carries payment semantics that some intermediaries and client libraries
+  act on, and the thing a client must branch on is the code rather than the status. 403 says
+  accurately that the request is not permitted as it stands, and the code says what would change
+  that.
+- **Media has no URL.** The response describes the file - kind, content type, byte size, duration,
+  which tier paid for it - and carries no storage key and no link. The bytes are read through
+  `GET /{id}/media`, after the query has already scoped the row to its owner (D-53), so there is no
+  path to keep, forward or walk by guessing, and nothing to leak if a response is cached somewhere
+  it should not be. That response is marked `no-store, private` for the same reason, and its
+  content type comes from the stored kind rather than from anything a client uploaded.
+- **A Moment belonging to another account is 404, not 403**, the rule the journey endpoints already
+  follow: a 403 would confirm that an identifier is in use.
+- **The allowance endpoint is advice, not a permit.** A client should ask it - the worst moment to
+  learn that an upload needs an ad is once the photo has been taken - but nothing in the capture
+  path consults the answer. Every limit is re-decided server-side on the request that would spend
+  it.
+- **40 integration tests**, against real SQL Server and real files: the free tier being spent and
+  then refusing a third upload, a retry resolving to the first Moment with its bytes discarded, a
+  swap charged like an upload, a removal that frees a slot without refunding a free upload, a PNG
+  wearing a JPEG's content type, a 60-second video refused on the length the server measured, an
+  edit from a kilometre away, an edit with a fix too vague to place anybody, text removed from
+  anywhere, visibility changed from anywhere, a stranger receiving 404 for all of it, and the
+  published OpenAPI document actually describing capture as `multipart/form-data`.
+- **A test found a rule rather than a bug**, which is worth recording: a list test dated two
+  Moments two days apart in the future and was refused as clock skew. The ≤24 h rule was doing
+  exactly what it is for. The fixture now dates them in the past.
+

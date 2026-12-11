@@ -1,0 +1,970 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using MomentPath.Application.Authentication;
+using MomentPath.Contracts.Authentication;
+using MomentPath.Contracts.Common;
+using MomentPath.Contracts.Moments;
+using MomentPath.Domain.Moments;
+
+namespace MomentPath.Api.IntegrationTests;
+
+/// <summary>
+/// Moment capture end to end: the real host, the real controller, the real service, the real EF
+/// Core store against real SQL Server, and real files on a real disk.
+/// </summary>
+/// <remarks>
+/// <para>
+/// This is the suite where the allowance stops being arithmetic in a unit test and becomes rows
+/// and files. The unit tests prove the rules; these prove that the rules survive HTTP, model
+/// binding, multipart framing, a database with unique indexes, and a filesystem.
+/// </para>
+/// <para>
+/// Every test signs in a fresh account, because the allowance is per user and per place: two tests
+/// sharing an account would charge each other's uploads and fail in an order-dependent way that
+/// would take an afternoon to understand.
+/// </para>
+/// </remarks>
+[Collection(ApiIntegrationCollection.Name)]
+public sealed class MomentEndpointTests(MomentPathApiFactory factory)
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    private static readonly DateTimeOffset CapturedAt =
+        new(2026, 12, 11, 9, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Dhaka, and a point a kilometre away, which is a different place by any reading.</summary>
+    private const double Latitude = 23.8103;
+
+    private const double Longitude = 90.4125;
+
+    private const double FarLatitude = 23.8203;
+
+    private static string NewClientId() => $"id-{Guid.CreateVersion7():N}";
+
+    private async Task<HttpClient> ArrangeSignedInClientAsync()
+    {
+        var idToken = $"stub-id-token-{Guid.CreateVersion7():N}";
+
+        factory.GoogleVerifier.Accept(
+            idToken,
+            new VerifiedGoogleIdentity(
+                $"test-subject-{Guid.CreateVersion7():N}",
+                $"user-{Guid.CreateVersion7():N}@example.com",
+                "Moment User",
+                null));
+
+        var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync(
+            "/api/v1/auth/google",
+            new GoogleSignInRequest { IdToken = idToken, DeviceLabel = "Integration Test" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var session = await response.Content.ReadFromJsonAsync<AuthSessionResponse>(JsonOptions);
+
+        Assert.NotNull(session);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", session.AccessToken);
+
+        return client;
+    }
+
+    /// <summary>
+    /// Builds the multipart body a capture is sent as.
+    /// </summary>
+    /// <remarks>
+    /// The field names are the model's property names, bound case-insensitively, and the file part
+    /// is named <c>media</c> because that is the controller's parameter name. Numbers are written
+    /// with the invariant culture: a form value is text, and a server reading "23,8103" as a
+    /// latitude would put this Moment in the wrong hemisphere's worth of wrong.
+    /// </remarks>
+    private static MultipartFormDataContent CaptureForm(
+        string clientMomentId,
+        DateTimeOffset capturedAt,
+        double latitude = Latitude,
+        double longitude = Longitude,
+        double accuracy = 8,
+        string visibility = "onlyMe",
+        string? text = "A quiet afternoon.",
+        byte[]? media = null,
+        string mediaContentType = "image/jpeg",
+        string mediaFileName = "photo.jpg")
+    {
+        var form = new MultipartFormDataContent
+        {
+            { new StringContent(clientMomentId), "clientMomentId" },
+            { new StringContent(capturedAt.ToString("O", CultureInfo.InvariantCulture)), "capturedAt" },
+            { new StringContent(latitude.ToString(CultureInfo.InvariantCulture)), "latitude" },
+            { new StringContent(longitude.ToString(CultureInfo.InvariantCulture)), "longitude" },
+            { new StringContent(accuracy.ToString(CultureInfo.InvariantCulture)), "accuracyMeters" },
+            { new StringContent("false"), "isMocked" },
+            { new StringContent(visibility), "visibility" },
+        };
+
+        if (text is not null)
+        {
+            form.Add(new StringContent(text), "text");
+        }
+
+        if (media is not null)
+        {
+            var file = new ByteArrayContent(media);
+
+            file.Headers.ContentType = new MediaTypeHeaderValue(mediaContentType);
+            form.Add(file, "media", mediaFileName);
+        }
+
+        return form;
+    }
+
+    private static async Task<HttpResponseMessage> CaptureAsync(
+        HttpClient client,
+        string? clientMomentId = null,
+        DateTimeOffset? capturedAt = null,
+        double latitude = Latitude,
+        string? text = "A quiet afternoon.",
+        byte[]? media = null,
+        string mediaContentType = "image/jpeg",
+        string visibility = "onlyMe")
+    {
+        using var form = CaptureForm(
+            clientMomentId ?? NewClientId(),
+            capturedAt ?? CapturedAt,
+            latitude: latitude,
+            visibility: visibility,
+            text: text,
+            media: media,
+            mediaContentType: mediaContentType);
+
+        return await client.PostAsync("/api/v1/moments", form);
+    }
+
+    private static async Task<MomentResponse> CaptureSucceedsAsync(
+        HttpClient client,
+        string? clientMomentId = null,
+        DateTimeOffset? capturedAt = null,
+        double latitude = Latitude,
+        string? text = "A quiet afternoon.",
+        byte[]? media = null)
+    {
+        var response = await CaptureAsync(
+            client,
+            clientMomentId,
+            capturedAt,
+            latitude,
+            text,
+            media);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var moment = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.NotNull(moment);
+
+        return moment;
+    }
+
+    private static async Task<ApiErrorResponse> ErrorAsync(HttpResponseMessage response)
+    {
+        var error = await response.Content.ReadFromJsonAsync<ApiErrorResponse>(JsonOptions);
+
+        Assert.NotNull(error);
+
+        return error;
+    }
+
+    private static async Task<MomentAllowanceResponse> AllowanceAsync(
+        HttpClient client,
+        double latitude = Latitude)
+    {
+        var response = await client.GetAsync(
+            $"/api/v1/moments/allowance?latitude={latitude.ToString(CultureInfo.InvariantCulture)}"
+                + $"&longitude={Longitude.ToString(CultureInfo.InvariantCulture)}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var allowance = await response.Content
+            .ReadFromJsonAsync<MomentAllowanceResponse>(JsonOptions);
+
+        Assert.NotNull(allowance);
+
+        return allowance;
+    }
+
+    private static DeviceFixPayload Fix(
+        double latitude = Latitude,
+        double longitude = Longitude,
+        double accuracy = 8) =>
+        new() { Latitude = latitude, Longitude = longitude, AccuracyMeters = accuracy };
+
+    // ---------------------------------------------------------------- capture
+
+    [Fact]
+    public async Task Capture_StoresAMomentOfTextAlone()
+    {
+        var client = await ArrangeSignedInClientAsync();
+        var id = NewClientId();
+
+        var moment = await CaptureSucceedsAsync(client, id, text: "Rain on the tin roof.");
+
+        Assert.Equal(id, moment.ClientMomentId);
+        Assert.Equal("Rain on the tin roof.", moment.Text);
+        Assert.Equal(21, moment.TextGraphemeLength);
+        Assert.Null(moment.Media);
+        Assert.Equal(MomentVisibilityDto.OnlyMe, moment.Visibility);
+
+        // The device's instant is kept, and the server's receipt is a separate figure rather than
+        // a substitution (M-05).
+        Assert.Equal(CapturedAt, moment.CapturedAt);
+        Assert.True(moment.ReceivedAt > CapturedAt);
+    }
+
+    [Fact]
+    public async Task Capture_StoresAPhotoAndDescribesWhatWasStored()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, media: TestMedia.Jpeg(2_048));
+
+        Assert.NotNull(moment.Media);
+        Assert.Equal(MomentMediaKindDto.Photo, moment.Media.Kind);
+        Assert.Equal("image/jpeg", moment.Media.ContentType);
+        Assert.Equal(MediaUploadTierDto.Free, moment.Media.UploadTier);
+        Assert.Null(moment.Media.DurationSeconds);
+
+        // The server's own count of the bytes it wrote, not a number from the request.
+        Assert.Equal(2_048, moment.Media.ByteSize);
+    }
+
+    [Fact]
+    public async Task Capture_ReadsAVideosLengthFromTheFile()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            media: TestMedia.Mp4(14.5),
+            mediaContentType: "video/mp4",
+            mediaFileName: "clip.mp4");
+
+        var response = await client.PostAsync("/api/v1/moments", form);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var moment = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.NotNull(moment?.Media);
+        Assert.Equal(MomentMediaKindDto.Video, moment.Media.Kind);
+        Assert.Equal(14.5, moment.Media.DurationSeconds!.Value, 3);
+    }
+
+    [Fact]
+    public async Task Capture_RefusesAVideoLongerThanTheRuleAllows()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            media: TestMedia.Mp4(60),
+            mediaContentType: "video/mp4",
+            mediaFileName: "clip.mp4");
+
+        var response = await client.PostAsync("/api/v1/moments", form);
+
+        // Refused on the length the server measured, not the one the client declared - there is no
+        // field in the request to declare it in (M-03).
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(ErrorCodes.VideoTooLong, (await ErrorAsync(response)).Error.Code);
+
+        // And the refusal did not spend a free upload.
+        Assert.Equal(
+            MomentLimits.FreeMediaUploadsPerLocation,
+            (await AllowanceAsync(client)).FreeUploadsRemaining);
+    }
+
+    [Fact]
+    public async Task Capture_RefusesAMomentCarryingNeitherTextNorAFile()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var response = await CaptureAsync(client, text: null);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(ErrorCodes.ValidationFailed, (await ErrorAsync(response)).Error.Code);
+    }
+
+    [Fact]
+    public async Task Capture_RefusesAFormatThisProductDoesNotAccept()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var response = await CaptureAsync(
+            client,
+            media: TestMedia.Png(),
+            mediaContentType: "image/png");
+
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+        Assert.Equal(ErrorCodes.UnsupportedMediaType, (await ErrorAsync(response)).Error.Code);
+    }
+
+    [Fact]
+    public async Task Capture_RefusesBytesThatAreNotTheFormatTheyWereDeclaredAs()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        // A PNG wearing a JPEG's content type. The whitelist is satisfied and the bytes are not,
+        // which is the whole reason the store looks at them.
+        var response = await CaptureAsync(
+            client,
+            media: TestMedia.Png(),
+            mediaContentType: "image/jpeg");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(ErrorCodes.MediaUnreadable, (await ErrorAsync(response)).Error.Code);
+    }
+
+    [Fact]
+    public async Task Capture_IsIdempotentOnTheDeviceIdentifier()
+    {
+        var client = await ArrangeSignedInClientAsync();
+        var id = NewClientId();
+
+        var first = await CaptureSucceedsAsync(client, id, media: TestMedia.Jpeg(1_000));
+
+        var repeat = await CaptureAsync(client, id, media: TestMedia.Jpeg(4_000));
+
+        // 200 rather than 201, so a device whose response was lost learns which happened.
+        Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
+
+        var resolved = await repeat.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.NotNull(resolved);
+        Assert.Equal(first.ClientMomentId, resolved.ClientMomentId);
+
+        // The retry's bytes were discarded rather than stored, and the free tier was charged once.
+        Assert.Equal(1_000, resolved.Media!.ByteSize);
+        Assert.Equal(1, (await AllowanceAsync(client)).StoredMediaCount);
+    }
+
+    [Fact]
+    public async Task Capture_RefusesASecondDifferentMomentAtOnePlaceAtOneInstant()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        await CaptureSucceedsAsync(client);
+
+        // A different device identifier, so not a retry: a second capture claiming to be a
+        // different occasion at the same place at the same instant, which is not something that
+        // happens (D-49).
+        var response = await CaptureAsync(client);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(ErrorCodes.Conflict, (await ErrorAsync(response)).Error.Code);
+    }
+
+    [Fact]
+    public async Task Capture_AcceptsASecondMomentAtTheSamePlaceAtAnotherTime()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        await CaptureSucceedsAsync(client);
+
+        // A revisit is a new Moment at the same anchor, not an edit of the old one (D-49).
+        var second = await CaptureSucceedsAsync(client, capturedAt: CapturedAt.AddHours(3));
+
+        Assert.Equal(CapturedAt.AddHours(3), second.CapturedAt);
+
+        var listed = await client.GetFromJsonAsync<MomentListResponse>(
+            "/api/v1/moments",
+            JsonOptions);
+
+        Assert.NotNull(listed);
+        Assert.Equal(2, listed.Moments.Count);
+
+        // Newest capture first.
+        Assert.Equal(CapturedAt.AddHours(3), listed.Moments[0].CapturedAt);
+    }
+
+    // -------------------------------------------------------------- allowance
+
+    [Fact]
+    public async Task Allowance_AtAPlaceNothingHasBeenCapturedAtIsWhole()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var allowance = await AllowanceAsync(client);
+
+        Assert.Null(allowance.LocationId);
+        Assert.Equal(MediaUploadVerdictDto.Free, allowance.NextUpload);
+        Assert.Equal(MomentLimits.FreeMediaUploadsPerLocation, allowance.FreeUploadsRemaining);
+        Assert.Equal(0, allowance.StoredMediaCount);
+        Assert.Equal(MomentLimits.SameLocationRadiusMeters, allowance.RadiusMeters);
+    }
+
+    [Fact]
+    public async Task Allowance_TracksTheFreeTierBeingSpentAndThenRequiresAnAd()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        await CaptureSucceedsAsync(client, media: TestMedia.Jpeg());
+
+        var afterOne = await AllowanceAsync(client);
+
+        Assert.NotNull(afterOne.LocationId);
+        Assert.Equal(MediaUploadVerdictDto.Free, afterOne.NextUpload);
+        Assert.Equal(1, afterOne.FreeUploadsRemaining);
+        Assert.Equal(1, afterOne.StoredMediaCount);
+
+        await CaptureSucceedsAsync(
+            client,
+            capturedAt: CapturedAt.AddMinutes(5),
+            media: TestMedia.Jpeg());
+
+        var afterTwo = await AllowanceAsync(client);
+
+        Assert.Equal(MediaUploadVerdictDto.RequiresAd, afterTwo.NextUpload);
+        Assert.Equal(0, afterTwo.FreeUploadsRemaining);
+        Assert.Equal(2, afterTwo.StoredMediaCount);
+
+        // The same anchor throughout, which is what makes it one allowance.
+        Assert.Equal(afterOne.LocationId, afterTwo.LocationId);
+    }
+
+    [Fact]
+    public async Task Capture_RefusesAThirdUploadAtOnePlaceUntilAnAdIsVerified()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        await CaptureSucceedsAsync(client, media: TestMedia.Jpeg());
+
+        await CaptureSucceedsAsync(
+            client,
+            capturedAt: CapturedAt.AddMinutes(5),
+            media: TestMedia.Jpeg());
+
+        var response = await CaptureAsync(
+            client,
+            capturedAt: CapturedAt.AddMinutes(10),
+            media: TestMedia.Jpeg());
+
+        // 403 with its own code, because the client has to do something specific about it: open an
+        // ad. There is no ad provider yet (I-12), so today nothing can lift this.
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(ErrorCodes.RewardedAdRequired, (await ErrorAsync(response)).Error.Code);
+
+        // And nothing was stored by the attempt.
+        Assert.Equal(2, (await AllowanceAsync(client)).StoredMediaCount);
+    }
+
+    [Fact]
+    public async Task Capture_OfTextAloneIsNeverChargedAgainstTheAllowance()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        await CaptureSucceedsAsync(client, text: "One.");
+
+        await CaptureSucceedsAsync(
+            client,
+            capturedAt: CapturedAt.AddMinutes(5),
+            text: "Two.");
+
+        await CaptureSucceedsAsync(
+            client,
+            capturedAt: CapturedAt.AddMinutes(10),
+            text: "Three.");
+
+        // The allowance counts files, not Moments: the limits are about storage (D-49).
+        var allowance = await AllowanceAsync(client);
+
+        Assert.Equal(MomentLimits.FreeMediaUploadsPerLocation, allowance.FreeUploadsRemaining);
+        Assert.Equal(0, allowance.StoredMediaCount);
+    }
+
+    [Fact]
+    public async Task Allowance_IsPerPlaceRatherThanPerAccount()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        await CaptureSucceedsAsync(client, media: TestMedia.Jpeg());
+
+        await CaptureSucceedsAsync(
+            client,
+            capturedAt: CapturedAt.AddMinutes(5),
+            media: TestMedia.Jpeg());
+
+        Assert.Equal(0, (await AllowanceAsync(client)).FreeUploadsRemaining);
+
+        // A kilometre away is a different place, with its own untouched allowance.
+        var elsewhere = await AllowanceAsync(client, FarLatitude);
+
+        Assert.Null(elsewhere.LocationId);
+        Assert.Equal(MomentLimits.FreeMediaUploadsPerLocation, elsewhere.FreeUploadsRemaining);
+    }
+
+    [Fact]
+    public async Task Allowance_RefusesCoordinatesThatAreNotCoordinates()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var response = await client.GetAsync(
+            "/api/v1/moments/allowance?latitude=120&longitude=0");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(ErrorCodes.ValidationFailed, (await ErrorAsync(response)).Error.Code);
+    }
+
+    // ------------------------------------------------------------------ media
+
+    [Fact]
+    public async Task Media_IsServedThroughTheApiAndNotFromAPath()
+    {
+        var client = await ArrangeSignedInClientAsync();
+        var bytes = TestMedia.Jpeg(777);
+
+        var moment = await CaptureSucceedsAsync(client, media: bytes);
+
+        var response = await client.GetAsync($"/api/v1/moments/{moment.ClientMomentId}/media");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
+
+        // Private photographs: no intermediary keeps a copy.
+        Assert.Contains("no-store", response.Headers.CacheControl?.ToString() ?? string.Empty);
+
+        var served = await response.Content.ReadAsByteArrayAsync();
+
+        Assert.Equal(bytes, served);
+    }
+
+    [Fact]
+    public async Task Media_OfAMomentThatHasNoFileIsNotFound()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Words only.");
+
+        var response = await client.GetAsync($"/api/v1/moments/{moment.ClientMomentId}/media");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Media_CanBeSwappedAndTheSwapIsChargedLikeAnyUpload()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, media: TestMedia.Jpeg(500));
+
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent(Latitude.ToString(CultureInfo.InvariantCulture)), "latitude" },
+            { new StringContent(Longitude.ToString(CultureInfo.InvariantCulture)), "longitude" },
+            { new StringContent("8"), "accuracyMeters" },
+        };
+
+        var replacement = new ByteArrayContent(TestMedia.Jpeg(900));
+
+        replacement.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        form.Add(replacement, "media", "photo.jpg");
+
+        var response = await client.PutAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/media",
+            form);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var updated = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.Equal(900, updated!.Media!.ByteSize);
+
+        var allowance = await AllowanceAsync(client);
+
+        // One file stored, two free uploads spent: a swap is an upload (I-33), and the slot it
+        // freed did not refund anything.
+        Assert.Equal(1, allowance.StoredMediaCount);
+        Assert.Equal(0, allowance.FreeUploadsRemaining);
+    }
+
+    [Fact]
+    public async Task Media_RemovalFreesTheSlotWithoutRefundingTheFreeUpload()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, media: TestMedia.Jpeg());
+
+        var response = await client.DeleteAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/media");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var updated = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.Null(updated!.Media);
+
+        var allowance = await AllowanceAsync(client);
+
+        Assert.Equal(0, allowance.StoredMediaCount);
+
+        // The sequence the user described in words: the free tier never refills (D-49).
+        Assert.Equal(1, allowance.FreeUploadsRemaining);
+    }
+
+    // ------------------------------------------------------- editing in place
+
+    [Fact]
+    public async Task EditText_IsAllowedWhileTheUserIsStillAtThePlace()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "First words.");
+
+        var response = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/text",
+            new EditMomentTextRequest { Text = "Better words.", CurrentFix = Fix() },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var updated = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.Equal("Better words.", updated!.Text);
+    }
+
+    [Fact]
+    public async Task EditText_IsRefusedOnceTheUserHasWalkedAway()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "First words.");
+
+        var response = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/text",
+            new EditMomentTextRequest
+            {
+                Text = "Written from somewhere else.",
+                CurrentFix = Fix(latitude: FarLatitude),
+            },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(ErrorCodes.OutsideMomentRadius, (await ErrorAsync(response)).Error.Code);
+    }
+
+    [Fact]
+    public async Task EditText_IsRefusedWhenTheFixIsTooVagueToPlaceAnybody()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "First words.");
+
+        var response = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/text",
+            new EditMomentTextRequest
+            {
+                Text = "Written from roughly here.",
+                CurrentFix = Fix(accuracy: 500),
+            },
+            JsonOptions);
+
+        // A fix vaguer than the radius establishes nothing, so the rule cannot be applied and the
+        // edit is refused rather than permitted by default (D-59).
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(ErrorCodes.CurrentLocationUnknown, (await ErrorAsync(response)).Error.Code);
+    }
+
+    [Fact]
+    public async Task EditText_RequiresAFixAtAll()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "First words.");
+
+        var response = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/text",
+            new EditMomentTextRequest { Text = "No fix sent." },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task RemoveText_IsAllowedFromAnywhere()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(
+            client,
+            text: "Words and a picture.",
+            media: TestMedia.Jpeg());
+
+        // No fix at all, from anywhere: taking something down is closer to deletion than to
+        // editing, and deletion is always allowed.
+        var response = await client.DeleteAsync($"/api/v1/moments/{moment.ClientMomentId}/text");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var updated = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.Null(updated!.Text);
+        Assert.Equal(0, updated.TextGraphemeLength);
+        Assert.NotNull(updated.Media);
+    }
+
+    [Fact]
+    public async Task RemoveText_IsRefusedWhenItWouldEmptyTheMoment()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Only words.");
+
+        var response = await client.DeleteAsync($"/api/v1/moments/{moment.ClientMomentId}/text");
+
+        // A Moment with neither text nor a file is not a Moment. Delete it instead.
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ChangeVisibility_IsNotFrozenByDistance()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Shared, then not.");
+
+        var response = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/visibility",
+            new ChangeMomentVisibilityRequest { Visibility = MomentVisibilityDto.Public },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var updated = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.Equal(MomentVisibilityDto.Public, updated!.Visibility);
+
+        // No fix is sent and none is needed. A product that let somebody make a Moment public from
+        // anywhere but required a 100 m pilgrimage to take it back would be indefensible.
+        var retracted = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/visibility",
+            new ChangeMomentVisibilityRequest { Visibility = MomentVisibilityDto.OnlyMe },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, retracted.StatusCode);
+    }
+
+    // --------------------------------------------------------------- deletion
+
+    [Fact]
+    public async Task Delete_RemovesTheMomentAndItsFileFromAnywhere()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, media: TestMedia.Jpeg());
+
+        var deleted = await client.DeleteAsync($"/api/v1/moments/{moment.ClientMomentId}");
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+
+        var afterwards = await client.GetAsync($"/api/v1/moments/{moment.ClientMomentId}");
+
+        Assert.Equal(HttpStatusCode.NotFound, afterwards.StatusCode);
+
+        var media = await client.GetAsync($"/api/v1/moments/{moment.ClientMomentId}/media");
+
+        Assert.Equal(HttpStatusCode.NotFound, media.StatusCode);
+
+        var allowance = await AllowanceAsync(client);
+
+        // The slot is free again; the free upload is still spent.
+        Assert.Equal(0, allowance.StoredMediaCount);
+        Assert.Equal(1, allowance.FreeUploadsRemaining);
+    }
+
+    [Fact]
+    public async Task Delete_OfAMomentAlreadyGoneIsNotFoundRatherThanAFailureToRetry()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Brief.");
+
+        Assert.Equal(
+            HttpStatusCode.NoContent,
+            (await client.DeleteAsync($"/api/v1/moments/{moment.ClientMomentId}")).StatusCode);
+
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await client.DeleteAsync($"/api/v1/moments/{moment.ClientMomentId}")).StatusCode);
+    }
+
+    // --------------------------------------------------------- reading others
+
+    [Fact]
+    public async Task AMomentBelongingToAnotherAccountIsIndistinguishableFromOneThatDoesNotExist()
+    {
+        var owner = await ArrangeSignedInClientAsync();
+        var stranger = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(owner, media: TestMedia.Jpeg());
+
+        // Not found rather than forbidden: a 403 would confirm that the identifier is in use.
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await stranger.GetAsync($"/api/v1/moments/{moment.ClientMomentId}")).StatusCode);
+
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await stranger.GetAsync($"/api/v1/moments/{moment.ClientMomentId}/media")).StatusCode);
+
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await stranger.DeleteAsync($"/api/v1/moments/{moment.ClientMomentId}")).StatusCode);
+
+        // And the owner's Moment is untouched by all of that.
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await owner.GetAsync($"/api/v1/moments/{moment.ClientMomentId}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AnotherAccountsCaptureDoesNotTouchThisAccountsAllowance()
+    {
+        var first = await ArrangeSignedInClientAsync();
+        var second = await ArrangeSignedInClientAsync();
+
+        await CaptureSucceedsAsync(first, media: TestMedia.Jpeg());
+        await CaptureSucceedsAsync(
+            first,
+            capturedAt: CapturedAt.AddMinutes(5),
+            media: TestMedia.Jpeg());
+
+        Assert.Equal(0, (await AllowanceAsync(first)).FreeUploadsRemaining);
+
+        // The same coordinates, a different account: the allowance is per user and per place.
+        var untouched = await AllowanceAsync(second);
+
+        Assert.Null(untouched.LocationId);
+        Assert.Equal(MomentLimits.FreeMediaUploadsPerLocation, untouched.FreeUploadsRemaining);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/moments")]
+    [InlineData("GET", "/api/v1/moments/allowance?latitude=0&longitude=0")]
+    [InlineData("POST", "/api/v1/moments")]
+    [InlineData("GET", "/api/v1/moments/some-id")]
+    [InlineData("GET", "/api/v1/moments/some-id/media")]
+    [InlineData("DELETE", "/api/v1/moments/some-id")]
+    public async Task EveryRouteRequiresAnAccessToken(string method, string route)
+    {
+        var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), route);
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    // ---------------------------------------------------- the published shape
+
+    [Fact]
+    public async Task OpenApiDocument_DescribesCaptureAsAMultipartFormAndTheEnumsAsNames()
+    {
+        // The journey suite has the same test for the same reason: the document and the traffic
+        // disagreed once. Here there is a second thing to get wrong - a capture is multipart, and
+        // a document claiming application/json would send whoever writes the client down a road
+        // that cannot work.
+        var client = factory.CreateClient();
+
+        var document = await client.GetFromJsonAsync<JsonDocument>("/openapi/v1.json");
+
+        Assert.NotNull(document);
+
+        var capture = document.RootElement
+            .GetProperty("paths")
+            .GetProperty("/api/v1/moments")
+            .GetProperty("post")
+            .GetProperty("requestBody")
+            .GetProperty("content");
+
+        Assert.True(capture.TryGetProperty("multipart/form-data", out _));
+        Assert.False(capture.TryGetProperty("application/json", out _));
+
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+
+        static string[] ValuesOf(JsonElement schemas, string name)
+        {
+            var values = schemas.GetProperty(name).GetProperty("enum");
+
+            return [.. values.EnumerateArray()
+                .Where(value => value.ValueKind == JsonValueKind.String)
+                .Select(value => value.GetString()!)];
+        }
+
+        Assert.Equal(
+            ["onlyMe", "earthMate", "public"],
+            ValuesOf(schemas, nameof(MomentVisibilityDto)));
+
+        Assert.Equal(["photo", "video"], ValuesOf(schemas, nameof(MomentMediaKindDto)));
+
+        Assert.Equal(
+            ["free", "requiresAd", "atCapacity"],
+            ValuesOf(schemas, nameof(MediaUploadVerdictDto)));
+
+        Assert.Equal(
+            ["free", "rewardedAd"],
+            ValuesOf(schemas, nameof(MediaUploadTierDto)));
+    }
+
+    // ------------------------------------------------------------------- list
+
+    [Fact]
+    public async Task List_NarrowsToAWindowOfCaptureTimes()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        // Both in the past: a capture claiming to be from the future is refused as clock skew,
+        // which is a rule worth bumping into here rather than discovering in the field.
+        await CaptureSucceedsAsync(client, text: "This morning.");
+        await CaptureSucceedsAsync(
+            client,
+            capturedAt: CapturedAt.AddDays(-2),
+            text: "Two days ago.");
+
+        var window = await client.GetFromJsonAsync<MomentListResponse>(
+            $"/api/v1/moments?from={Uri.EscapeDataString(CapturedAt.AddDays(-1).ToString("O"))}",
+            JsonOptions);
+
+        Assert.NotNull(window);
+        Assert.Single(window.Moments);
+        Assert.Equal("This morning.", window.Moments[0].Text);
+    }
+
+    [Fact]
+    public async Task List_OfAWindowGivenTheWrongWayRoundIsEmptyRatherThanSwapped()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        await CaptureSucceedsAsync(client, text: "Somewhere in there.");
+
+        var from = Uri.EscapeDataString(CapturedAt.ToString("O"));
+        var to = Uri.EscapeDataString(CapturedAt.AddDays(-2).ToString("O"));
+
+        var listed = await client.GetFromJsonAsync<MomentListResponse>(
+            $"/api/v1/moments?from={from}&to={to}",
+            JsonOptions);
+
+        // Answering a different question than the one asked is worse than answering nothing.
+        Assert.NotNull(listed);
+        Assert.Empty(listed.Moments);
+    }
+}

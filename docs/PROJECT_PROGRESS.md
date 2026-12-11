@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-11 (Phase 5, part 4).
+Last updated 2026-12-11 (Phase 5, part 5).
 
 ---
 
@@ -581,9 +581,9 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: in progress. The domain, application and infrastructure tiers are complete and
-tested, and the schema is live in both databases. Nothing is reachable over HTTP yet: the API
-endpoints and the Flutter capture flow are what remain.**
+**Status: in progress. The whole backend is complete and tested - domain, application,
+infrastructure and eleven HTTP endpoints, with the schema live in both databases. What remains
+is the Flutter capture flow, and the two product questions that block parts of it.**
 
 ### The domain tier, built 2026-12-02 (part 1)
 
@@ -924,12 +924,102 @@ at restore time, so an incremental build never showed it: *0 warnings on an incr
 not the same as 0 warnings on a clean one.* AS-01 already requires package versions to be
 re-verified at the moment of each decision; this was the same point about a decision nobody made.
 
+### The API tier, added 2026-12-11 (part 5)
+
+Eleven endpoints under `/api/v1/moments`, all owner-scoped from the access token, all addressed by
+the device's own identifier:
+
+| Route | What it is for |
+|---|---|
+| `GET /allowance?latitude=&longitude=` | what the next upload here would cost |
+| `POST /` | capture: multipart, 201 first time, 200 on a retry |
+| `GET /` | the owner's Moments, newest first, optional window |
+| `GET /{id}` | one Moment |
+| `GET /{id}/media` | the bytes, through the API |
+| `PUT /{id}/text` | rewrite the caption - needs a fix (D-52) |
+| `DELETE /{id}/text` | remove the caption - no fix needed |
+| `PUT /{id}/media` | add or swap the file - needs a fix |
+| `DELETE /{id}/media` | remove the file - no fix needed |
+| `PUT /{id}/visibility` | who may see it - never location-checked |
+| `DELETE /{id}` | delete it - always allowed, 204 |
+
+**40 new integration tests**, against real SQL Server and real files on disk. Backend total:
+**636** (291 domain, 186 application, 51 infrastructure, 108 API), 0 failures, build clean.
+
+### Eight error codes, because the screen has to do something different for each
+
+A single `conflict` would make a truthful screen impossible. Needing an ad opens an ad; being at
+capacity offers a swap; having walked away explains why the edit button did nothing; a file too
+long asks for a shorter one. A product that returned one code for all four would have to guess, in
+front of the user.
+
+| Reason | Status | Code |
+|---|---|---|
+| free tier spent | 403 | `rewarded_ad_required` |
+| five files stored here | 409 | `media_limit_reached` |
+| left the Moment's radius | 403 | `outside_moment_radius` |
+| fix missing or too vague | 400 | `current_location_unknown` |
+| not JPEG or MP4 | 415 | `unsupported_media_type` |
+| over the size ceiling | 413 | `media_too_large` |
+| bytes are not the declared format | 400 | `media_unreadable` |
+| video over 15 s | 400 | `video_too_long` |
+
+**402 Payment Required was considered for the ad and rejected**: watching an ad is not a payment,
+402 carries payment semantics some intermediaries and client libraries act on, and what a client
+must branch on is the code rather than the status.
+
+### Two things about the upload path that the defaults would have got wrong
+
+**Kestrel's request-body ceiling is 30 MB**, well under this product's 64 MiB video ceiling. Without
+an explicit `[RequestSizeLimit]` and `[RequestFormLimits]` on both upload routes, a long video
+would have been cut off before any handler saw it - a bare 413 with no code, no message, and
+nothing in the log to say which limit had been reached. The limit is deliberately set *above* the
+domain's, so an oversized file is refused by the rule that knows why rather than by a transport
+limit that cannot tell a 65 MiB video from a 65 MiB photo.
+
+**A capture is multipart, not JSON.** Base64 in a JSON body inflates every upload by a third and
+forces the whole of it into memory before a single field can be checked. One test asserts that the
+published OpenAPI document says `multipart/form-data` and *not* `application/json`, because a
+document that got this wrong would send whoever writes the client down a road that cannot work.
+
+### Media has no URL, and that is the point
+
+The response describes the file - kind, content type, byte size, duration, which tier paid for it -
+and carries no storage key and no link. The bytes are read through `GET /{id}/media` after the
+query has already scoped the row to its owner (D-53), so there is no path for a client to keep,
+forward, or walk by guessing, and nothing to leak if a response is cached somewhere it should not
+be. That response is `no-store, private`, and its content type comes from the stored kind rather
+than from anything a client uploaded.
+
+**A Moment belonging to another account is 404, not 403** - the rule the journey endpoints already
+follow, because a 403 confirms that an identifier is in use. One test sends a stranger at the
+detail route, the media route and the delete route and asserts 404 from all three, then asserts the
+owner's Moment is untouched by the attempt.
+
+### The allowance endpoint is advice, not a permit
+
+A client should ask it, because the worst moment to learn that an upload needs an ad is once the
+photo has been taken. But nothing in the capture path consults the answer: every limit is
+re-decided server-side on the request that would spend it. The tests walk the whole sequence over
+HTTP - two free photos, then a third refused with `rewarded_ad_required`, then the same coordinates
+from a second account finding an untouched allowance, then a point a kilometre away finding another
+one.
+
+**A test found a rule rather than a bug**, which is worth recording honestly. A list test dated two
+Moments two days apart in the future and was refused: the ≤24 h clock-skew rule was doing exactly
+what it is for. The fixture now dates them in the past.
+
 ### Still to build
 
-The API endpoints and their contracts - capture as a multipart request, the allowance preview, the
-list and detail reads, the edit and delete calls, and the authorised media read - and then the
-whole Flutter capture flow: camera, preview, retake, the live grapheme counter, the offline queue
-and honest upload status.
+The whole Flutter capture flow: camera, preview, retake, the live grapheme counter that must agree
+with the server's count (D-57), the offline queue, and honest upload status. The backend it talks
+to is finished and tested, so what is left is a client against a contract rather than a design
+problem.
+
+**Two product questions bound parts of it.** I-36 - whether a video is an ordinary upload under
+D-49 or carries its own three-ad entitlement - blocks video capture, though not photos or text.
+I-12, which rewarded-ad provider verifies an ad, blocks the third upload at any place: the server
+refuses it today with `rewarded_ad_required` and nothing can yet satisfy that.
 
 **One approved requirement is now worth saying out loud, because the code has reached the point
 where it could have been done quietly and was not.** M-06 requires EXIF and sensitive metadata to
