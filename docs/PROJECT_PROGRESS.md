@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-11 (Phase 5, part 5).
+Last updated 2026-12-11 (Phase 5, part 6).
 
 ---
 
@@ -581,9 +581,9 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: in progress. The whole backend is complete and tested - domain, application,
-infrastructure and eleven HTTP endpoints, with the schema live in both databases. What remains
-is the Flutter capture flow, and the two product questions that block parts of it.**
+**Status: in progress. The backend is complete and tested, and so is the device's data tier -
+a Moment can be captured, stored, queued, delivered, refused or deleted, all of it under test.
+What remains is the camera and the screens, and the two product questions that bound them.**
 
 ### The domain tier, built 2026-12-02 (part 1)
 
@@ -1009,12 +1009,106 @@ one.
 Moments two days apart in the future and was refused: the ≤24 h clock-skew rule was doing exactly
 what it is for. The fixture now dates them in the past.
 
+### The Flutter data tier, added 2026-12-11 (part 6)
+
+| Piece | What it does |
+|---|---|
+| `MomentText` | Counts graphemes and normalises, the way the server does |
+| `MomentLimits` | The figures, labelled as a copy of the server's |
+| `Moment`, `MomentAllowance`, `MomentMedia` | The wire shapes, parsed defensively |
+| `MomentDraft` / `MomentDraftRules` | The checks the device applies before anything is written |
+| `MomentsApi` | All eleven endpoints, with the refusal codes mapped onto an enum |
+| `captured_moments` (schema 3) | The device's own record of what it captured |
+| `MomentDao` | Row and queue entry in one transaction |
+| `MomentMediaStore` | Where a file waits, in the documents directory |
+| `MomentCaptureService` | Capture and delete, without ever touching the network |
+| `CaptureMomentHandler`, `DeleteMomentHandler` | Delivery, through the shared outbox |
+
+**77 new tests. Flutter total: 403**, 0 failures, `flutter analyze` clean. The backend is
+unchanged at 636, so the project now has **1,039 tests**.
+
+### Capture is local-first, and the result type says what actually happened
+
+`MomentCaptureService.capture` writes a row and an outbox entry and returns. **It never touches the
+network.** That is what makes capturing in a cellar with no signal the ordinary path rather than an
+error case, and it is why the success type is named for the device: the Moment is *on this phone*,
+which is not the same claim as "saved". The sync state is shown separately, from the row.
+
+The order of operations is the part worth arguing about. The file is moved out of the camera's
+temporary directory **before** the row is written, because a row pointing at a file that is not
+there loses the user's photograph, while a file no row points at only wastes bytes. That trade is
+only defensible if the second case is cleaned up - so a failed write deletes the file it adopted,
+and a test asserts the directory is empty afterwards.
+
+Media lives in the app's **documents** directory, never a cache directory: the system may empty a
+cache whenever it wants space, and a queued Moment whose file has been emptied away is lost data.
+
+### The text counter is a contract, and the tests are both halves of it
+
+The limit is 2,000 **grapheme clusters**, the server counts them the way Dart's `characters`
+package counts them (D-57), and the same fixtures with the same expected numbers now exist on both
+sides - `MomentTextTests` on the server and `moment_text_test.dart` on the device. "ক্ষ" is 1,
+"আমার সোনার বাংলা" is 10, "ক্ ক" is 3, "ক্7" is 2, 2,000 conjuncts are exactly the limit at 6,000
+UTF-16 code units. If either side moves, the other fails. Without that, a counter saying "fits" is
+followed by a rejection on submit, and the first person to find out is a user with a Bengali
+keyboard.
+
+**One divergence is stated rather than hidden.** The device does not apply Unicode NFC
+normalisation, because Dart has no normaliser in its core libraries and a correct one is a large
+table, not twenty lines. For text in a decomposed form the server may store a string that differs
+byte for byte and may count a different number of graphemes. The gap is only reachable by text no
+mobile keyboard produces, the server's reading is authoritative, and it is recorded as **R-17**
+with the note that the fix is a normaliser on the device and never a looser check on the server.
+
+### What is queueable, and what deliberately is not
+
+**Capture and deletion queue. Editing does not.** An edit to text or media is refused once the user
+leaves the place (D-52), so a queued edit delivered an hour later from somewhere else would be
+refused anyway - queueing it would manufacture a failure and report it late. **A visibility change
+is also interactive**, even though the server does not location-check it, for a different reason:
+queueing "make this private" would mean telling somebody their Moment is private while it is still
+public on the server, and that is not a lie this product should be able to tell.
+
+A queued Moment's payload carries **its identifier and nothing else**, which is the opposite of the
+tracking payloads and deliberately so: a location batch is frozen at enqueue time, while a Moment
+is a single row the user can still correct while it waits. The handler reads the row at send time,
+so a corrected caption is the one that uploads.
+
+### A refusal is recorded, not retried, and never costs the user their photograph
+
+The eight product codes from D-66 all mean the user has to do something - watch an ad, delete
+something at that place, go back, retake. Those are written onto the row and never retried: a queue
+that retried them for a day would spend a day's battery discovering the same thing and tell nobody.
+Everything that is a property of the connection, the server's health or an expired session **is**
+retried, and the photograph waits.
+
+**A refused Moment keeps its file.** A photograph refused because the place is full is still the
+user's photograph. Nothing on the device deletes a capture because the server said no.
+
+### Two things found along the way
+
+**A column could not be called `text`.** Drift's own column builder is `Table.text()`, and a field
+of that name shadows it and breaks every other column in the table. The failure mode was the
+interesting part: code generation produced an *empty* database class rather than an error, and the
+first real signal was four unrelated "undefined name" errors. The getter is now `momentText` with
+`.named('text')`, so the SQL column still matches the server's field name.
+
+**A test that proved nothing.** The orphaned-file test originally closed the database underneath
+the service to force a failure - and drift did not fail, so the capture succeeded and the test was
+asserting cleanup that never ran. It now uses a store whose write throws. Worth recording because a
+test that passes for the wrong reason is worse than no test: it is a claim nobody will re-check.
+
 ### Still to build
 
-The whole Flutter capture flow: camera, preview, retake, the live grapheme counter that must agree
-with the server's count (D-57), the offline queue, and honest upload status. The backend it talks
-to is finished and tested, so what is left is a client against a contract rather than a design
-problem.
+The camera and the screens: a camera-only capture surface with preview and retake, the live
+grapheme counter wired to the counter that now exists, the allowance shown before the shutter, a
+Moments list that distinguishes stored from waiting from refused, and the viewer. The data tier
+underneath them is finished and tested, and so is the backend, so what is left is interface work
+against a contract rather than a design problem.
+
+**The gallery picker is the part to get right by omission.** M-01 is a camera-only rule, and the
+server cannot enforce it: a photograph taken on this phone and one chosen from its gallery are the
+same JPEG. The only place that rule can be kept is the absence of a picker in the app.
 
 **Two product questions bound parts of it.** I-36 - whether a video is an ordinary upload under
 D-49 or carries its own three-ad entitlement - blocks video capture, though not photos or text.

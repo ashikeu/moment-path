@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:moment_path/features/moments/state/moment_providers.dart';
 import 'package:moment_path/features/tracking/domain/location_fix.dart';
 import 'package:moment_path/features/tracking/domain/tracking_profile.dart';
 import 'package:moment_path/features/tracking/service/location_permissions.dart';
@@ -7,6 +9,7 @@ import 'package:moment_path/features/tracking/service/location_source.dart';
 import 'package:moment_path/data/local/providers.dart';
 import 'package:moment_path/features/tracking/service/tracking_foreground_service.dart';
 import 'package:moment_path/features/tracking/state/tracking_providers.dart';
+import 'package:moment_path/services/sync/outbox_providers.dart';
 import 'package:moment_path/services/sync/outbox_worker.dart';
 
 /// A permission check that answers instantly, without a platform channel.
@@ -207,5 +210,13 @@ final trackingTestOverrides = ({
       ),
       outboxWorkerProvider.overrideWith(
         (ref) => NoOpOutboxWorker(ref.watch(outboxDaoProvider)),
+      ),
+
+      // Captured media would otherwise have nowhere to go: the real directory is resolved in
+      // `main` and the provider throws rather than defaulting, so that a missing override is a
+      // loud failure in a test instead of a user's queued photo landing somewhere the system
+      // may empty.
+      momentMediaDirectoryProvider.overrideWithValue(
+        Directory.systemTemp.createTempSync('moment_path_widget_test_media'),
       ),
     ];

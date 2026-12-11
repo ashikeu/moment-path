@@ -34,6 +34,22 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+
+  # The grapheme counter the text limit is expressed in (D-51, D-57). A direct dependency rather
+  # than a transitive one on purpose: the app's counter and the server's check have to agree, and
+  # this package is the reference the server was written to match - not an implementation detail
+  # of something else.
+  characters: ^1.4.1
+
+  # The media type on a multipart part, stated explicitly rather than guessed from a filename:
+  # the server checks the declared type against a whitelist of two before it reads a byte. A
+  # direct dependency because this is Dio's own parser and the alternative is importing a
+  # transitive one, which the analyzer rightly objects to.
+  http_parser: ^4.1.2
+
+  # Where a captured photo waits until it has been uploaded. The app's own documents directory,
+  # not a cache directory the system may empty: a queued Moment that loses its file is lost data.
+  path_provider: ^2.1.5
   flutter_riverpod: ^3.5.0
   go_router: ^18.1.4
   dio: ^5.11.1

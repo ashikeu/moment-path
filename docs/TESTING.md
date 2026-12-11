@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-11 (Phase 5, part 5).
+Last updated 2026-12-11 (Phase 5, part 6).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 326 tests. No external dependencies.
+# Flutter: 403 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -34,6 +34,12 @@ database is unreachable the readiness test fails, which is the correct outcome: 
 that passes while the database is down tests nothing.
 
 ## 3. Flutter test files
+
+From Phase 5, `test/features/moments/` holds the capture data tier: the text contract with the
+server, the draft rules, the on-device store, the media store, the capture service and the two
+outbox handlers. There are no widget tests for Moments yet, because there are no Moment screens
+yet.
+
 
 | File | Scope |
 |---|---|
@@ -156,6 +162,42 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-11 (Phase 5, part 6)
+
+```
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  403 tests (77 new)
+dotnet test                    → unchanged: 636, 0 failures
+```
+
+**1,039 tests across the project.** The 77 new ones are the device's Moment data tier:
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `moment_text_test.dart` | 17 | **The grapheme contract with the server**, fixture for fixture |
+| `moment_draft_test.dart` | 10 | The checks the device applies before anything is written |
+| `moment_dao_test.dart` | 14 | Row and queue entry together; a refusal kept, not discarded |
+| `moment_capture_service_test.dart` | 10 | What is on the disk afterwards, against a real directory |
+| `moment_sync_handlers_test.dart` | 14 | Which failures are retried, and which the user is told about |
+| `moment_media_store_test.dart` | 10 | Files moved, named, replaced and removed |
+| `schema_migration_test.dart` | +2 | Schema 3, from schema 2 **and** from schema 1 |
+
+`moment_text_test.dart` is the one to read first, because it is half of a cross-stack agreement
+rather than a test of one file: the same fixtures with the same expected numbers appear in
+`MomentTextTests` on the server. If either side's counting moves, the other side fails.
+
+The schema-2 fixture is **constructed rather than copied**: the current code creates everything,
+data is recorded through the real DAO, then the Moment table and the version marker are taken back
+out. A hand-copied `CREATE TABLE` would drift away from what schema 2 actually meant; this cannot.
+Schema 1 is still written out literally, because its outbox columns had different types and it
+cannot be built by removing things from the current schema.
+
+**One test here previously proved nothing, and that is worth recording.** The orphaned-file test
+forced a failure by closing the database underneath the service - and drift did not fail, so the
+capture succeeded and the assertion about cleanup was never reached. It now uses a store whose
+write throws. A test that passes for the wrong reason is worse than no test, because it is a claim
+nobody will re-check.
 
 ### Results actually observed on 2026-12-11 (Phase 5, part 5)
 

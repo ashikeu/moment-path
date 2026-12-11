@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+import '../../features/moments/domain/moment.dart';
 import '../../features/tracking/domain/location_fix.dart';
 
 part 'app_database.g.dart';
@@ -186,8 +187,91 @@ class TrackingGaps extends Table {
   Set<Column> get primaryKey => {clientGapId};
 }
 
+/// Moments captured on this device.
+///
+/// The local source of truth for capture, on the same principle as [Journeys]: the server is the
+/// authority for limits and privacy, but it is not the authority for what this phone recorded. A
+/// Moment captured in a cellar with no signal is a Moment, and it has to be visible to its owner
+/// immediately and survive a restart.
+///
+/// **Delivery state is not duplicated here.** Whether something has been sent, how many attempts
+/// it has had and when the next one is due all belong to the outbox, which already implements
+/// retry, backoff and terminal failure once for every feature. [isQueued] means handed over, not
+/// delivered; [syncedAt] is set only when the server has confirmed; and [serverRefusalCode] holds
+/// the one thing the outbox cannot express for this feature - that the server refused this Moment
+/// for a reason the user has to be told, such as the place being full or needing an ad.
+class CapturedMoments extends Table {
+  /// Generated on the device before any network call, and the handle the API is addressed by.
+  TextColumn get clientMomentId => text().withLength(min: 1, max: 64)();
+
+  /// When the shutter was pressed. Never overwritten with the time it was eventually sent.
+  DateTimeColumn get capturedAt => dateTime()();
+
+  RealColumn get latitude => real()();
+
+  RealColumn get longitude => real()();
+
+  RealColumn get accuracyMeters => real()();
+
+  BoolColumn get isMocked => boolean().withDefault(const Constant(false))();
+
+  TextColumn get visibility => textEnum<MomentVisibility>()();
+
+  /// The caption.
+  ///
+  /// The getter cannot be called `text`: drift's own column builder is `Table.text()`, and a
+  /// field of that name shadows it, which breaks every other column in the table rather than
+  /// just this one. `.named('text')` keeps the SQL column matching the server's field name, so
+  /// the two schemas still read as the same thing.
+  TextColumn get momentText => text().named('text').nullable()();
+
+  /// The count as the user was shown it, stored so a list does not recompute it per row.
+  IntColumn get textGraphemeLength => integer().withDefault(const Constant(0))();
+
+  TextColumn get mediaKind => textEnum<MomentMediaKind>().nullable()();
+
+  /// Where the file is on this device.
+  ///
+  /// A path rather than the bytes: a 64 MiB video in a SQLite row would be read into memory to be
+  /// written and again to be sent. The file lives in the app's documents directory - not a cache
+  /// directory, which the system may empty, because a queued Moment that loses its file is lost
+  /// data.
+  ///
+  /// Kept after the upload succeeds, so the Moment can be shown without downloading what this
+  /// device already has. Cleared when the Moment is deleted.
+  TextColumn get mediaPath => text().nullable()();
+
+  IntColumn get mediaByteSize => integer().nullable()();
+
+  IntColumn get mediaDurationMs => integer().nullable()();
+
+  /// True once this Moment has been handed to the outbox.
+  BoolColumn get isQueued => boolean().withDefault(const Constant(false))();
+
+  /// Set when the server has confirmed it, including the confirmation a retry gets.
+  DateTimeColumn get syncedAt => dateTime().nullable()();
+
+  /// The stable error code from a refusal the user has to act on.
+  ///
+  /// A code, never a message: nothing from a server response is persisted as prose. Null while
+  /// nothing has gone wrong, and cleared if a later attempt succeeds.
+  TextColumn get serverRefusalCode => text().nullable()();
+
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {clientMomentId};
+}
+
 @DriftDatabase(
-  tables: [AppSettings, OutboxEntries, Journeys, LocationFixes, TrackingGaps],
+  tables: [
+    AppSettings,
+    OutboxEntries,
+    Journeys,
+    LocationFixes,
+    TrackingGaps,
+    CapturedMoments,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   /// Opens the on-device database. Pass an executor in tests to use an in-memory database.
@@ -195,7 +279,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'moment_path'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   /// Timestamps are stored as ISO-8601 text, not as unix timestamps.
   ///
@@ -221,6 +305,7 @@ class AppDatabase extends _$AppDatabase {
         onCreate: (migrator) async {
           await migrator.createAll();
           await _createTrackingIndexes(migrator);
+          await _createMomentIndexes(migrator);
         },
 
         // Schema 1 shipped in Phase 1 with settings and the outbox only. An upgrade must add the
@@ -234,6 +319,15 @@ class AppDatabase extends _$AppDatabase {
             await migrator.createTable(locationFixes);
             await migrator.createTable(trackingGaps);
             await _createTrackingIndexes(migrator);
+          }
+
+          // Schema 3 adds Moment capture. Purely additive: no existing column changes type or
+          // meaning, so a device holding recorded journeys and a queued batch arrives here with
+          // both intact. The steps are written as separate `if`s rather than an `else if` chain
+          // so that a device coming from schema 1 runs both in order.
+          if (from < 3) {
+            await migrator.createTable(capturedMoments);
+            await _createMomentIndexes(migrator);
           }
         },
         beforeOpen: (details) async {
@@ -262,6 +356,20 @@ class AppDatabase extends _$AppDatabase {
         'WHERE typeof($column) = \'integer\'',
       );
     }
+  }
+
+  /// Supports the two reads this feature makes: the user's Moments newest first, and "what is
+  /// still waiting to be sent".
+  Future<void> _createMomentIndexes(Migrator migrator) async {
+    await migrator.database.customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_captured_moments_captured '
+      'ON captured_moments (captured_at DESC)',
+    );
+
+    await migrator.database.customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_captured_moments_unsynced '
+      'ON captured_moments (synced_at)',
+    );
   }
 
   /// Indexes are created explicitly rather than through table annotations so that the upgrade

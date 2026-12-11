@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../auth/state/auth_controller.dart';
+import '../../../services/sync/outbox_providers.dart';
 import '../domain/location_fix.dart';
 import '../domain/tracking_profile.dart';
 import '../domain/tracking_snapshot.dart';

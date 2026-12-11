@@ -1401,3 +1401,86 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   Moments two days apart in the future and was refused as clock skew. The ≤24 h rule was doing
   exactly what it is for. The fixture now dates them in the past.
 
+### D-67 - The device captures first and sends later, and the text counter is a contract
+- **Date:** 2026-12-11
+- **Status:** implemented and tested. The Flutter data tier for Moment capture; the camera and the
+  screens are still to come
+- **Capture is local-first, and the service that performs it never touches the network.** A
+  `MomentCaptureService.capture` call writes a row and an outbox entry and returns; the outbox
+  delivers whenever it can. That is what makes capturing in a cellar with no signal the ordinary
+  path rather than an error case, and it is why the result type is named for what actually
+  happened - the Moment is **on this device**, which is not the same claim as "saved".
+- **The order of operations was the part worth arguing about.** The file is moved out of the
+  camera's temporary directory *before* the row is written, because a row pointing at a file that
+  is not there loses the user's photograph, while a file no row points at only wastes bytes. That
+  trade is only defensible if the second case is cleaned up, so a failed write deletes the file it
+  adopted, and a test asserts the directory is empty afterwards.
+- **Media lives in the app's documents directory, never a cache directory.** The system may empty
+  a cache whenever it wants space, and a queued Moment whose file has been emptied away is lost
+  data - the one outcome the approved rules forbid outright. The cost is storage the app has to
+  account for, which is why every deletion path is paired with a row.
+- **A queued Moment's payload holds its identifier and nothing else**, which is the opposite of
+  what the tracking payloads do, and the difference is deliberate. A location batch is frozen at
+  enqueue time because re-reading later would quietly include fixes recorded after the batch was
+  formed. A Moment is a single row the user can still correct while it waits, so the handler reads
+  it at send time: freezing it would upload a caption the user had already fixed. It also keeps
+  coordinates and captions out of a second table.
+- **Only capture and deletion are queueable.** Editing text or swapping a file is refused by the
+  server once the user has left the place (D-52), so a queued edit delivered an hour later from
+  somewhere else would be refused anyway - queueing it would manufacture a failure and report it
+  late. Those are interactive calls that fail immediately and visibly. **A visibility change is
+  also interactive**, even though the server does not location-check it: queueing "make this
+  private" would mean telling somebody their Moment is private while it is still public on the
+  server, and that is not a lie this product should be able to tell.
+- **A refusal is written on the row and never retried.** The eight product codes (D-66) all mean
+  the user has to do something: watch an ad, delete something at that place, go back, retake. A
+  queue that retried those for a day would spend a day's battery discovering the same thing and
+  never tell anybody. Everything that is a property of the connection, the server's health or an
+  expired session is retried, and the photograph waits.
+- **A refused Moment keeps its file.** A photograph refused because the place is full is still the
+  user's photograph; they may delete something there and try again, or keep it as text alone.
+  Nothing on the device deletes a capture because the server said no.
+- **The grapheme counter is one half of a contract, and the tests say so.** The limit is 2,000
+  grapheme clusters, the server counts them the way Dart's `characters` package counts them
+  (D-57), and the same fixtures with the same expected numbers now exist on **both** sides -
+  `MomentTextTests` on the server and `moment_text_test.dart` on the device. If either moves, the
+  other fails. Without that, a counter saying "fits" is followed by a rejection on submit, and the
+  first person to find out is a user with a Bengali keyboard.
+- **The one divergence is stated rather than hidden: the device does not apply Unicode NFC
+  normalisation.** The server does. Dart has no normaliser in its core libraries and a correct one
+  is a large table, not twenty lines, so it is left out rather than approximated. The consequence
+  is bounded: for text in a decomposed form the server may store a string that differs byte for
+  byte and may count a different number of graphemes. Both are legitimate readings of the same
+  visible text, the server's is authoritative, and the gap is only reachable by text no mobile
+  keyboard produces. Recorded as R-17 rather than treated as done.
+- **Normalisation runs on submit, not while somebody is typing.** Rewriting text in the middle of
+  being written - eating a blank line, moving a cursor - is a worse experience than a counter that
+  settles by one or two when the Moment is saved.
+- **The limits are duplicated on the device, and the duplication is labelled.** A client that
+  asked the server what the limits are would need a round trip before it could draw a text field,
+  which is exactly the moment a phone is least likely to have a connection. So the figures are
+  copied, the file says plainly that they are a copy, and the authority stays on the server where
+  nobody holding the phone can edit it.
+- **Schema 3 adds one table**, `captured_moments`, purely additively. Delivery state is **not**
+  duplicated on it: attempts, backoff and terminal failure belong to the outbox, which implements
+  them once for every feature. The row carries only `isQueued` (handed over, not delivered),
+  `syncedAt` (set when the server confirms) and `serverRefusalCode`.
+- **The upgrade is tested from schema 1 as well as from schema 2**, because a device that has not
+  been opened since Phase 1 runs both steps in one go, and "each step works" is not the same
+  statement as "the sequence works". The schema-2 fixture is *constructed* - the current code
+  creates everything, data is recorded through the real DAO, then the Moment table and the version
+  marker are taken back out - so it cannot drift from what schema 2 meant the way a hand-copied
+  `CREATE TABLE` would. Schema 1 is still written out literally, because its outbox columns had
+  different types and it cannot be built by removing things.
+- **The outbox worker's composition moved out of the tracking feature** into
+  `services/sync/outbox_providers.dart`. It is shared infrastructure - one queue, one retry
+  policy, one definition of a terminal failure - and leaving it inside one feature's provider file
+  is how a second feature's handler ends up unregistered and a queue ends up holding entries
+  nothing can send.
+- **A column could not be called `text`.** Drift's own column builder is `Table.text()`, and a
+  field of that name shadows it and breaks every other column in the table. The getter is
+  `momentText` with `.named('text')`, so the SQL column still matches the server's field name.
+  Worth recording because the failure mode was a silent one: code generation produced an empty
+  database class rather than an error, and the first real signal was four unrelated "undefined
+  name" errors.
+

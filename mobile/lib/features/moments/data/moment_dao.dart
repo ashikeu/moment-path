@@ -1,0 +1,202 @@
+import 'package:drift/drift.dart';
+
+import '../../../data/local/app_database.dart';
+import '../../../data/local/dao/outbox_dao.dart';
+import '../domain/moment.dart';
+import '../domain/moment_text.dart';
+import 'moment_payloads.dart';
+
+/// Data access for Moments captured on this device.
+///
+/// Time is always passed in rather than read from a clock inside, so behaviour here is
+/// deterministic and testable rather than depending on when a test happened to run - the rule the
+/// tracking DAO follows, for the same reason.
+///
+/// **A capture and its outbox entry are written in one transaction.** Either both exist or
+/// neither does. The alternative - row first, queue second - produces a Moment the user can see
+/// that nothing will ever send, which is the specific failure the approved rules call out: data
+/// that looks saved and is not.
+class MomentDao {
+  MomentDao(this._db, this._outbox);
+
+  final AppDatabase _db;
+  final OutboxDao _outbox;
+
+  /// Stores a capture and queues it for delivery, in one transaction.
+  ///
+  /// The caller has already written any media file to [mediaPath] and normalised [text]. Both are
+  /// deliberately not done here: writing a file inside a database transaction would hold the
+  /// transaction open for as long as the disk takes, and a DAO is the wrong place to own the
+  /// filesystem.
+  ///
+  /// Idempotent on [clientMomentId]. Calling it twice with the same identifier leaves one row and
+  /// one queue entry, which is what makes it safe to call from a path that cannot tell whether
+  /// the first call landed.
+  Future<void> enqueueCapture({
+    required String clientMomentId,
+    required DateTime capturedAt,
+    required double latitude,
+    required double longitude,
+    required double accuracyMeters,
+    required bool isMocked,
+    required MomentVisibility visibility,
+    required DateTime now,
+    String? text,
+    MomentMediaKind? mediaKind,
+    String? mediaPath,
+    int? mediaByteSize,
+    Duration? mediaDuration,
+  }) {
+    final normalised = MomentText.normalise(text);
+    final storedText = normalised.isEmpty ? null : normalised;
+
+    return _db.transaction(() async {
+      await _db.into(_db.capturedMoments).insert(
+            CapturedMomentsCompanion.insert(
+              clientMomentId: clientMomentId,
+              capturedAt: capturedAt,
+              latitude: latitude,
+              longitude: longitude,
+              accuracyMeters: accuracyMeters,
+              isMocked: Value(isMocked),
+              visibility: visibility,
+              momentText: Value(storedText),
+              textGraphemeLength: Value(MomentText.countGraphemes(storedText)),
+              mediaKind: Value(mediaKind),
+              mediaPath: Value(mediaPath),
+              mediaByteSize: Value(mediaByteSize),
+              mediaDurationMs: Value(mediaDuration?.inMilliseconds),
+              isQueued: const Value(true),
+              createdAt: now,
+            ),
+
+            // A retry of the same capture must not reset the row's state - least of all
+            // `syncedAt`, which would send a Moment the server already holds back to the queue.
+            mode: InsertMode.insertOrIgnore,
+          );
+
+      await _outbox.enqueue(
+        idempotencyKey: MomentOperations.captureKey(clientMomentId),
+        operationType: MomentOperations.momentCreate,
+        payload: MomentPayloads.encode(
+          MomentPayloads.capture(clientMomentId: clientMomentId),
+        ),
+        now: now,
+      );
+    });
+  }
+
+  /// Queues a deletion, and keeps the row until the server has confirmed it.
+  ///
+  /// The row stays visible as "being deleted" rather than vanishing, because a deletion made
+  /// offline has not happened yet and showing it as done would be the same lie in the other
+  /// direction. The local file is removed by the caller once the server confirms.
+  Future<void> enqueueDeletion({
+    required String clientMomentId,
+    required DateTime now,
+  }) {
+    return _db.transaction(() async {
+      await (_db.update(_db.capturedMoments)
+            ..where((row) => row.clientMomentId.equals(clientMomentId)))
+          .write(const CapturedMomentsCompanion(
+        isQueued: Value(true),
+        serverRefusalCode: Value(null),
+      ));
+
+      await _outbox.enqueue(
+        idempotencyKey: MomentOperations.deleteKey(clientMomentId),
+        operationType: MomentOperations.momentDelete,
+        payload: MomentPayloads.encode(
+          MomentPayloads.capture(clientMomentId: clientMomentId),
+        ),
+        now: now,
+      );
+    });
+  }
+
+  Future<CapturedMoment?> find(String clientMomentId) {
+    return (_db.select(_db.capturedMoments)
+          ..where((row) => row.clientMomentId.equals(clientMomentId)))
+        .getSingleOrNull();
+  }
+
+  /// This device's Moments, newest capture first.
+  ///
+  /// Ordered by capture time rather than by when a row was written, so a Moment that waited two
+  /// days in the queue still appears where it happened in the user's day rather than at the top.
+  Stream<List<CapturedMoment>> watchRecent({int limit = 50}) {
+    return (_db.select(_db.capturedMoments)
+          ..orderBy([(row) => OrderingTerm.desc(row.capturedAt)])
+          ..limit(limit))
+        .watch();
+  }
+
+  /// Moments this device is still holding: queued, refused, or never handed over.
+  Stream<List<CapturedMoment>> watchUnsynced() {
+    return (_db.select(_db.capturedMoments)
+          ..where((row) => row.syncedAt.isNull())
+          ..orderBy([(row) => OrderingTerm.asc(row.capturedAt)]))
+        .watch();
+  }
+
+  /// Records that the server has it.
+  ///
+  /// Also writes back what the server measured - the byte size and, for a video, the duration it
+  /// read out of the file. Those are the server's numbers rather than the device's, and keeping
+  /// them means a list can show the length of a clip without asking the file again.
+  ///
+  /// Clears [CapturedMoments.serverRefusalCode], because an earlier refusal that has since
+  /// succeeded is not something to keep telling the user about.
+  Future<void> markSynced({
+    required String clientMomentId,
+    required DateTime syncedAt,
+    int? mediaByteSize,
+    Duration? mediaDuration,
+  }) {
+    return (_db.update(_db.capturedMoments)
+          ..where((row) => row.clientMomentId.equals(clientMomentId)))
+        .write(CapturedMomentsCompanion(
+      isQueued: const Value(false),
+      syncedAt: Value(syncedAt),
+      serverRefusalCode: const Value(null),
+      mediaByteSize: mediaByteSize == null
+          ? const Value.absent()
+          : Value(mediaByteSize),
+      mediaDurationMs: mediaDuration == null
+          ? const Value.absent()
+          : Value(mediaDuration.inMilliseconds),
+    ));
+  }
+
+  /// Records that the server refused this Moment for a reason the user has to act on.
+  ///
+  /// The Moment stays on the device with its file. Nothing is discarded: a photo refused because
+  /// the place is full is still the user's photo, and they may delete something there and try
+  /// again, or keep it as text alone.
+  Future<void> markRefused({
+    required String clientMomentId,
+    required String code,
+  }) {
+    return (_db.update(_db.capturedMoments)
+          ..where((row) => row.clientMomentId.equals(clientMomentId)))
+        .write(CapturedMomentsCompanion(
+      isQueued: const Value(false),
+      serverRefusalCode: Value(code),
+    ));
+  }
+
+  /// Removes the local row after the server has confirmed a deletion.
+  ///
+  /// Returns the path of the file that row was holding, if any, so the caller can delete the
+  /// bytes. The DAO does not touch the filesystem itself - a row deleted in a transaction that
+  /// then rolls back would otherwise have taken the file with it.
+  Future<String?> deleteLocal(String clientMomentId) async {
+    final existing = await find(clientMomentId);
+
+    await (_db.delete(_db.capturedMoments)
+          ..where((row) => row.clientMomentId.equals(clientMomentId)))
+        .go();
+
+    return existing?.mediaPath;
+  }
+}

@@ -5,16 +5,22 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/data/local/dao/outbox_dao.dart';
+import 'package:moment_path/features/moments/data/moment_dao.dart';
+import 'package:moment_path/features/moments/domain/moment.dart';
 import 'package:moment_path/features/tracking/data/tracking_dao.dart';
 import 'package:moment_path/features/tracking/domain/location_fix.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
-/// Tests the schema 1 to schema 2 upgrade against a real schema-1 database file.
+/// Tests the on-device schema upgrades against real database files of the earlier schema.
 ///
 /// A migration that has never been executed is a migration that does not work, and it cannot be
 /// exercised through the drift API alone: opening the database is what runs the migration, so
-/// the schema-1 state has to be built underneath it first. Phase 1 shipped schema 1 in a release
+/// the earlier state has to be built underneath it first. Phase 1 shipped schema 1 in a release
 /// APK, so a device somewhere can hold it, and the approved rules forbid losing queued data.
+///
+/// Schema 3 adds Moment capture. Its upgrade is tested from schema 1 as well as from schema 2,
+/// because a device that has not been opened since Phase 1 runs both steps in one go, and "each
+/// step works" is not the same statement as "the sequence works".
 void main() {
   late Directory directory;
   late File file;
@@ -93,6 +99,50 @@ void main() {
     database.close();
   }
 
+  /// Builds a database in the state schema 2 would have left it, with data in it.
+  ///
+  /// Constructed rather than written out as literal SQL, and the construction is the interesting
+  /// part: the current code creates everything, a journey and a fix are recorded through the real
+  /// DAO, and then the Moment table, its indexes and the version marker are taken back out. What
+  /// is left is a schema-2 database - because schema 3 only added - and it cannot drift away from
+  /// what schema 2 meant the way a hand-copied `CREATE TABLE` would.
+  ///
+  /// The schema-1 fixture is written out literally instead, and for a good reason: schema 1 had
+  /// *different* column types for the outbox timestamps, so it cannot be built by removing things
+  /// from the current schema.
+  Future<void> createSchemaTwoDatabase() async {
+    final seeded = AppDatabase(NativeDatabase(file));
+    final tracking = TrackingDao(seeded);
+
+    await tracking.startJourney(
+      clientJourneyId: 'legacy-journey',
+      profileName: 'balanced',
+      startedAt: DateTime.utc(2026, 11, 26, 9),
+    );
+
+    await tracking.recordFix(
+      clientJourneyId: 'legacy-journey',
+      clientPointId: 'legacy-fix',
+      fix: LocationFix(
+        recordedAt: DateTime.utc(2026, 11, 26, 9, 0, 7, 250),
+        latitude: 23.8103,
+        longitude: 90.4125,
+        accuracyMeters: 8,
+      ),
+      exclusionReason: null,
+    );
+
+    await seeded.close();
+
+    final database = sqlite.sqlite3.open(file.path);
+
+    database.execute('DROP INDEX IF EXISTS idx_captured_moments_captured');
+    database.execute('DROP INDEX IF EXISTS idx_captured_moments_unsynced');
+    database.execute('DROP TABLE IF EXISTS captured_moments');
+    database.execute('PRAGMA user_version = 2');
+    database.close();
+  }
+
   test('upgrading adds the tracking tables and keeps existing settings', () async {
     createSchemaOneDatabase();
 
@@ -154,6 +204,78 @@ void main() {
       reason: 'createdAt was ${due.single.createdAt}',
     );
     expect(due.single.createdAt.isUtc, isTrue);
+
+    await upgraded.close();
+  });
+
+  test('upgrading from schema 1 runs both steps and adds Moment capture', () async {
+    createSchemaOneDatabase(withQueuedEntry: true);
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    final moments = MomentDao(upgraded, OutboxDao(upgraded));
+
+    await moments.enqueueCapture(
+      clientMomentId: 'm1',
+      capturedAt: DateTime.utc(2026, 12, 11, 9),
+      latitude: 23.8103,
+      longitude: 90.4125,
+      accuracyMeters: 8,
+      isMocked: false,
+      visibility: MomentVisibility.onlyMe,
+      now: DateTime.utc(2026, 12, 11, 9, 0, 30),
+      text: 'A quiet afternoon.',
+    );
+
+    expect((await moments.find('m1'))!.momentText, 'A quiet afternoon.');
+
+    // The schema-1 journey tables still arrived, and the Phase 1 setting is still there: an
+    // additive migration that quietly dropped either would be a user losing recorded data.
+    await TrackingDao(upgraded).startJourney(
+      clientJourneyId: 'j1',
+      profileName: 'balanced',
+      startedAt: DateTime.utc(2026, 11, 26, 9),
+    );
+
+    expect((await TrackingDao(upgraded).findJourney('j1'))!.pointCount, 0);
+
+    final settings = await upgraded.select(upgraded.appSettings).get();
+
+    expect(settings.single.value, 'https://example.ngrok-free.app');
+
+    // And the queued batch from Phase 1 is still queued, through two migrations.
+    final due = await OutboxDao(upgraded).dueEntries(now: DateTime.utc(2026, 12, 11));
+
+    expect(due.map((entry) => entry.idempotencyKey), contains('legacy-key'));
+
+    await upgraded.close();
+  });
+
+  test('upgrading from schema 2 adds Moment capture and keeps recorded journeys', () async {
+    // The step a device that has been used since Phase 3 actually takes.
+    await createSchemaTwoDatabase();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    final tracking = TrackingDao(upgraded);
+
+    // The journey recorded under schema 2 is still there, with its fix.
+    expect((await tracking.findJourney('legacy-journey'))!.pointCount, 1);
+    expect((await tracking.fixesForJourney('legacy-journey')).single.clientPointId, 'legacy-fix');
+
+    final moments = MomentDao(upgraded, OutboxDao(upgraded));
+
+    await moments.enqueueCapture(
+      clientMomentId: 'm1',
+      capturedAt: DateTime.utc(2026, 12, 11, 9),
+      latitude: 23.8103,
+      longitude: 90.4125,
+      accuracyMeters: 8,
+      isMocked: false,
+      visibility: MomentVisibility.public,
+      now: DateTime.utc(2026, 12, 11, 9, 0, 30),
+      text: 'Captured after the upgrade.',
+    );
+
+    expect((await moments.find('m1'))!.visibility, MomentVisibility.public);
 
     await upgraded.close();
   });

@@ -2,10 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/local/dao/settings_dao.dart';
 import '../../../data/local/providers.dart';
-import '../../../services/sync/outbox_worker.dart';
-import '../data/journey_api.dart';
 import '../data/tracking_dao.dart';
-import '../data/tracking_sync_handlers.dart';
 import '../domain/tracking_profile.dart';
 import '../service/location_source.dart';
 import '../service/tracking_recorder.dart';
@@ -45,16 +42,9 @@ final recordedJourneysProvider = StreamProvider(
   (ref) => ref.watch(trackingDaoProvider).watchRecentJourneys(),
 );
 
-/// The outbox worker, wired with every tracking handler.
-final outboxWorkerProvider = Provider<OutboxWorker>((ref) {
-  return OutboxWorker(
-    ref.watch(outboxDaoProvider),
-    handlers: trackingOutboxHandlers(
-      ref.watch(journeyApiProvider),
-      ref.watch(trackingDaoProvider),
-    ),
-  );
-});
+// The outbox worker used to be composed here, when tracking was its only producer. It now lives
+// in `services/sync/outbox_providers.dart`, because Moments contribute handlers too and the
+// worker is shared infrastructure rather than part of this feature.
 
 /// The tracking profile, persisted on the device.
 ///

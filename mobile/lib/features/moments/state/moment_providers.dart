@@ -1,0 +1,59 @@
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../data/local/app_database.dart';
+import '../../../data/local/providers.dart';
+import '../data/moment_dao.dart';
+import '../data/moment_media_store.dart';
+import '../service/moment_capture_service.dart';
+
+/// The directory captured media is kept in.
+///
+/// Overridden in `main` with a directory resolved before the first frame, the same arrangement
+/// `databaseProvider` uses and for the same reason: `path_provider` is asynchronous, and a
+/// synchronous provider that resolved it lazily would either block a frame or hand out a store
+/// pointing at the wrong place until the future completed. Resolving it once at start-up means
+/// every reader gets the real directory or the app has not started.
+///
+/// Throwing rather than defaulting is deliberate. A default - the system temporary directory,
+/// say - would be a place the operating system empties, and the failure would be a user's queued
+/// photo quietly disappearing rather than a crash on the first run in a test.
+final momentMediaDirectoryProvider = Provider<Directory>((ref) {
+  throw StateError(
+    'momentMediaDirectoryProvider must be overridden in ProviderScope. See main().',
+  );
+});
+
+final momentMediaStoreProvider = Provider<MomentMediaStore>(
+  (ref) => MomentMediaStore(ref.watch(momentMediaDirectoryProvider)),
+);
+
+final momentDaoProvider = Provider<MomentDao>(
+  (ref) => MomentDao(ref.watch(databaseProvider), ref.watch(outboxDaoProvider)),
+);
+
+final momentCaptureServiceProvider = Provider<MomentCaptureService>(
+  (ref) => MomentCaptureService(
+    ref.watch(momentDaoProvider),
+    ref.watch(momentMediaStoreProvider),
+  ),
+);
+
+/// Moments captured on this device, newest first.
+///
+/// The device's own rows rather than the server's list, so the screen shows a Moment the instant
+/// it is captured and keeps showing it while it waits in the queue. Reading the server here would
+/// make a capture appear to fail whenever there was no signal, which is the situation this whole
+/// feature is built for.
+final capturedMomentsProvider = StreamProvider<List<CapturedMoment>>(
+  (ref) => ref.watch(momentDaoProvider).watchRecent(),
+);
+
+/// Moments this device is still holding: queued, refused, or never handed over.
+///
+/// Watched separately from the list so that "3 waiting to upload" can be shown honestly, which
+/// the approved rules require: pending data is never allowed to look delivered.
+final unsyncedMomentsProvider = StreamProvider<List<CapturedMoment>>(
+  (ref) => ref.watch(momentDaoProvider).watchUnsynced(),
+);
