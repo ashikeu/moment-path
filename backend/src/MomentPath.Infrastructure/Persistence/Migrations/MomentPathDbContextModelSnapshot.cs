@@ -22,6 +22,151 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("MomentPath.Domain.Moments.Moment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<double>("AccuracyMeters")
+                        .HasColumnType("float");
+
+                    b.Property<DateTimeOffset>("CapturedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ClientMomentId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool>("IsMocked")
+                        .HasColumnType("bit");
+
+                    b.Property<double>("Latitude")
+                        .HasColumnType("float");
+
+                    b.Property<Guid>("LocationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<double>("Longitude")
+                        .HasColumnType("float");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Text")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("TextGraphemeLength")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Visibility")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LocationId", "CapturedAt")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Moments_LocationId_CapturedAt");
+
+                    b.HasIndex("UserId", "CapturedAt")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("IX_Moments_UserId_CapturedAt");
+
+                    b.HasIndex("UserId", "ClientMomentId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Moments_UserId_ClientMomentId");
+
+                    b.ToTable("Moments", (string)null);
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Moments.MomentAsset", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("ByteSize")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("DurationMilliseconds")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("MomentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTimeOffset>("StoredAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("UploadTier")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MomentId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_MomentAssets_MomentId");
+
+                    b.ToTable("MomentAssets", (string)null);
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Moments.MomentLocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("FreeUploadsUsed")
+                        .HasColumnType("int");
+
+                    b.Property<string>("GridCellKey")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<double>("Latitude")
+                        .HasColumnType("float");
+
+                    b.Property<double>("Longitude")
+                        .HasColumnType("float");
+
+                    b.Property<int>("StoredMediaCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "GridCellKey")
+                        .HasDatabaseName("IX_MomentLocations_UserId_GridCellKey");
+
+                    b.ToTable("MomentLocations", (string)null);
+                });
+
             modelBuilder.Entity("MomentPath.Domain.Tracking.Journey", b =>
                 {
                     b.Property<Guid>("Id")
@@ -304,6 +449,37 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                     b.ToTable("UserSessions", (string)null);
                 });
 
+            modelBuilder.Entity("MomentPath.Domain.Moments.Moment", b =>
+                {
+                    b.HasOne("MomentPath.Domain.Moments.MomentLocation", "Location")
+                        .WithMany()
+                        .HasForeignKey("LocationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Location");
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Moments.MomentAsset", b =>
+                {
+                    b.HasOne("MomentPath.Domain.Moments.Moment", "Moment")
+                        .WithOne("Media")
+                        .HasForeignKey("MomentPath.Domain.Moments.MomentAsset", "MomentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Moment");
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Moments.MomentLocation", b =>
+                {
+                    b.HasOne("MomentPath.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("MomentPath.Domain.Tracking.Journey", b =>
                 {
                     b.HasOne("MomentPath.Domain.Users.User", null)
@@ -355,6 +531,11 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("MomentPath.Domain.Moments.Moment", b =>
+                {
+                    b.Navigation("Media");
                 });
 #pragma warning restore 612, 618
         }

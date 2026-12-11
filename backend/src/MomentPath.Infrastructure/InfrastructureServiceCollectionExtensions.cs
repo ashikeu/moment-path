@@ -3,8 +3,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using MomentPath.Application.Authentication;
+using MomentPath.Application.Moments;
 using MomentPath.Application.Tracking;
 using MomentPath.Infrastructure.Authentication;
+using MomentPath.Infrastructure.Media;
 using MomentPath.Infrastructure.Persistence;
 
 namespace MomentPath.Infrastructure;
@@ -57,6 +59,40 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddAuthenticationInfrastructure();
 
         services.AddScoped<ITrackingStore, TrackingStore>();
+
+        services.AddMomentInfrastructure();
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the Moment store and the media store, and with them `MomentService`.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// `MomentService` is registered here rather than in `AddApplication`, deliberately. The
+    /// container validates every registration when it is built, so a service whose dependencies
+    /// have no implementations stops the API from starting at all - which is how it was noticed.
+    /// It is registered in the same place as the things it needs, so the two cannot drift apart.
+    /// </para>
+    /// <para>
+    /// The media store is a singleton: it holds a resolved root path and nothing else, and every
+    /// operation on it is a file operation. The Moment store is scoped, because it is the
+    /// request's unit of work.
+    /// </para>
+    /// </remarks>
+    private static IServiceCollection AddMomentInfrastructure(this IServiceCollection services)
+    {
+        services.AddOptions<MediaStorageOptions>()
+            .BindConfiguration(MediaStorageOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddScoped<IMomentStore, MomentStore>();
+        services.AddSingleton<IMediaStore, FileSystemMediaStore>();
+
+        // Scoped, because IMomentStore is.
+        services.AddScoped<MomentService>();
 
         return services;
     }

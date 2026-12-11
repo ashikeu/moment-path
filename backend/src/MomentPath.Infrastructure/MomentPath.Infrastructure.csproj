@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\MomentPath.Domain\MomentPath.Domain.csproj" />
@@ -7,11 +7,23 @@
 
   <ItemGroup>
     <PackageReference Include="Google.Apis.Auth" Version="1.78.0" />
+    <!-- Pinned to lift a transitive Microsoft.Bcl.Cryptography 10.0.2, which GHSA-jhxf-6qff-p2jg
+         covers at high severity. It arrives under Microsoft.IdentityModel.Tokens, which both the
+         JWT path and EF's SQL Server provider depend on, so pinning the leaf fixes every route to
+         it at once. It goes when those packages ship a graph that does not need it. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.15" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.23.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The MP4 duration reader is internal: it is an implementation detail of the media store,
+         and a hand-written parser of attacker-controlled input is not something to widen the
+         reach of. It is still tested directly, because that is where its edge cases live. -->
+    <InternalsVisibleTo Include="MomentPath.Infrastructure.UnitTests" />
   </ItemGroup>
 
   <PropertyGroup>

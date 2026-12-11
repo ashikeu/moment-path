@@ -1255,3 +1255,74 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   is therefore testable without a database, and a test asserts that an anchor on the far side of a
   cell boundary is still found - the failure that would silently create a second anchor metres from
   the first and silently hand out a second free tier.
+
+### D-64 - The media store verifies the bytes, measures them, and never trusts a path
+- **Date:** 2026-12-11
+- **Status:** implemented and tested. The implementation D-60 and D-61 called for
+- **What the filesystem media store does that a plain file copy would not:**
+  - **Counts the bytes while writing** and stops at the ceiling mid-stream. `Content-Length` is a
+    claim: a client can understate it and a chunked upload has none. Buffering the upload to
+    measure it first would turn an oversized file from a refusal into a memory problem.
+  - **Checks that the bytes begin the way the declared format must begin** - the JPEG
+    start-of-image marker, or an MP4's `ftyp` box at offset 4. The whitelist in
+    `MomentMediaFormat` checks a *declaration*; this checks the *content*. A product that only
+    does the first stores whatever anybody sends under whichever of the two names they prefer, and
+    `image/svg+xml` renamed to `image/jpeg` is a document that can carry script.
+  - **Reads a video's duration out of its own container**, which is what makes M-03 a server-side
+    limit rather than a client-side one with a server-shaped hole in it.
+  - **Deletes whatever it wrote before any refusal leaves the method**, so a rejected upload never
+    leaves a file behind.
+  - **Resolves every key and refuses anything outside the root**, checking the *resolved* path
+    rather than the text of the key, because the resolved form is the only one that cannot be
+    talked around.
+- **Why a hand-written MP4 reader rather than a library or a transcoder.** The duration is two
+  numbers in a header: a timescale and a tick count, inside `moov/mvhd`. Reading them needs no
+  dependency, no native binary and no decoding of a single frame of video, and the alternative -
+  shelling out to ffprobe - adds an external process to the upload path and a binary to deploy.
+- **It is also a hand-written parser of attacker-controlled input, which is the classic shape of a
+  bad afternoon**, so it is written as such: no recursion beyond the one level it needs, a bound on
+  how many boxes it will walk, every declared length checked against what remains of the file, and
+  nothing allocated to a size the file chooses. A file it cannot make sense of is reported as
+  unreadable rather than guessed at. Of its 27 tests, 18 are files it must
+  refuse - a box shorter than its own header, a box claiming to end past the end of the file, a
+  timescale of zero, the "duration unknown" sentinel, two thousand tiny boxes, a truncated file -
+  and 9 are durations it must read.
+- **Measuring is separate from judging, on purpose.** The store reports a 60-second video without
+  complaint; the service refuses it and deletes it. That separation is what lets the rewarded ad be
+  consumed after the file has been measured (D-63), so a video refused for running long never costs
+  somebody the ad they watched.
+- **`FileMode.CreateNew`, never overwrite.** The key is a fresh GUID, so a collision cannot happen;
+  if one ever did, overwriting would destroy somebody's photo.
+- **A new test project, `MomentPath.Infrastructure.UnitTests`**, because none of this needs a
+  database and the existing integration suite requires SQL Server. It runs against a real temporary
+  directory rather than an abstraction over the filesystem: almost everything worth testing here is
+  about what is left on disk, and a fake filesystem would make all of it pass without being true.
+
+### D-65 - Two vulnerable transitive packages are pinned, and the pins say why
+- **Date:** 2026-12-11
+- **Status:** implemented. Found by NuGet's own audit, which a fresh restore surfaced
+- **What was found.** A restore of the solution reported three high-severity advisories against
+  packages nothing in this project references directly:
+
+  | Package | Version | Advisory | Arrives under |
+  |---|---|---|---|
+  | `Microsoft.Bcl.Cryptography` | 10.0.2 | GHSA-jhxf-6qff-p2jg | `Microsoft.IdentityModel.Tokens`, via both the JWT path and EF's SQL Server provider |
+  | `System.Text.Json` | 11.0.0 | GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89 | `Microsoft.Extensions.DependencyModel`, via EF's design-time package and Serilog's configuration reader |
+
+- **Decision:** pin each vulnerable leaf directly - `Microsoft.Bcl.Cryptography` 10.0.16 in
+  `MomentPath.Infrastructure`, `System.Text.Json` 11.0.1 in `MomentPath.Api` - which is the remedy
+  NuGet's audit itself asks for. A restore is now clean of all three.
+- **Why pin the leaf rather than raise the parents.** Four separate dependency paths lead to
+  `Microsoft.Bcl.Cryptography`, through packages this project does not choose the versions of.
+  Pinning the leaf closes every path at once; chasing the parents means raising packages for a
+  reason unrelated to what they do, and missing one.
+- **Both pins carry a comment saying what they are for and when they go**, because a version
+  constraint with no explanation is one nobody dares remove. They go when those packages ship a
+  graph that does not need them.
+- **This was not introduced by any work here.** It was invisible because the projects were already
+  restored, and NU1903 is reported at restore time: adding a project forced a fresh restore and the
+  advisories appeared. Worth recording as a lesson about this project's warning count - **0
+  warnings on an incremental build is not the same as 0 warnings on a clean one.** AS-01 already
+  says package versions must be re-verified at the moment of each decision; this is the same point
+  about a decision nobody made.
+

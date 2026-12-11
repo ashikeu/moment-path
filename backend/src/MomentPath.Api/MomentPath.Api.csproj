@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -17,6 +17,12 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+    <!-- Pinned to lift a transitive System.Text.Json 11.0.0, which two high-severity advisories
+         cover (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89). It arrives through
+         Microsoft.Extensions.DependencyModel, under both EF's design-time package and Serilog's
+         configuration reader. Pinning the leaf is the fix NuGet's own audit asks for; it goes
+         when those packages ship a graph that does not need it. -->
+    <PackageReference Include="System.Text.Json" Version="11.0.1" />
     <PackageReference Include="Serilog.AspNetCore" Version="11.0.0" />
     <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />

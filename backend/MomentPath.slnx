@@ -10,5 +10,6 @@
     <Project Path="tests/MomentPath.Api.IntegrationTests/MomentPath.Api.IntegrationTests.csproj" />
     <Project Path="tests/MomentPath.Application.UnitTests/MomentPath.Application.UnitTests.csproj" />
     <Project Path="tests/MomentPath.Domain.UnitTests/MomentPath.Domain.UnitTests.csproj" />
+    <Project Path="tests/MomentPath.Infrastructure.UnitTests/MomentPath.Infrastructure.UnitTests.csproj" />
   </Folder>
 </Solution>

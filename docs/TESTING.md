@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-11 (Phase 5, part 3).
+Last updated 2026-12-11 (Phase 5, part 4).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,7 +9,7 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 545 tests. Requires the local SQL Server instance to be running.
+# Backend: 596 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
@@ -24,8 +24,9 @@ flutter test
 
 | Project | Scope |
 |---|---|
-| `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection; the journey state machine, raw-point validation, gap rules and the distance arithmetic; and from Phase 4, route segmentation (where a line breaks and where it must not), the authoritative statistics, and the simplifier including its cost bound |
-| `MomentPath.Application.UnitTests` | The log redaction policy, the full session lifecycle (sign-in, rotation, replay, expiry, sign-out), and journey ingestion: idempotency, partial batch acceptance, ownership scoping |
+| `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection; the journey state machine, raw-point validation, gap rules and the distance arithmetic; and from Phase 4, route segmentation (where a line breaks and where it must not), the authoritative statistics, and the simplifier including its cost bound; and from Phase 5, the Moment aggregate and the allowance anchor - the counters, the nine-cell invariant, grapheme counting against measured Dart fixtures, and the still-at-the-place rule |
+| `MomentPath.Application.UnitTests` | The log redaction policy, the full session lifecycle (sign-in, rotation, replay, expiry, sign-out), journey ingestion (idempotency, partial batch acceptance, ownership scoping), and from Phase 5 the Moment service: the allowance end to end, retried captures, what a refused upload leaves behind, and the editing rule |
+| `MomentPath.Infrastructure.UnitTests` | New in Phase 5. The media store against a real temporary directory - the size ceiling applied mid-copy, format verification, path containment, what is on disk after a refusal - and the MP4 duration reader, which is mostly malformed files it must refuse |
 | `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, the exception handler, and the journey endpoints end to end against real SQL Server including the idempotency indexes; and from Phase 4, the route endpoint - ownership scoping enforced by the query, ordering when points come back out of the database rather than a list, and the published OpenAPI document |
 
 Integration tests run against the **real SQL Server instance**, with nothing stubbed. If the
@@ -155,6 +156,37 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-11 (Phase 5, part 4)
+
+```
+dotnet restore                 → no NU1903 advisories (three were found and fixed; see D-65)
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed: 291  (Domain.UnitTests)
+                                 Passed: 186  (Application.UnitTests)
+                                 Passed:  51  (Infrastructure.UnitTests)   ← new project
+                                 Passed:  68  (Api.IntegrationTests)
+                                 Failed: 0, Total: 596
+dotnet ef database update      → Done. 20261211161306_MomentSchema applied to MomentPath
+sqlcmd (verification)          → MomentLocations, Moments, MomentAssets present with the
+                                 expected unique indexes; migration history shows three rows
+```
+
+**A fourth suite, `MomentPath.Infrastructure.UnitTests`**, because the media store and the MP4
+duration reader need no database and the integration suite requires SQL Server. It runs against a
+**real temporary directory**, one per test, rather than an abstraction over the filesystem: almost
+everything worth testing there is about what is left on disk, and a fake filesystem would make all
+of it pass without being true.
+
+The API suite also now points `MediaStorage:RootPath` at a disposable directory. The default root
+is a real path on this machine, and a test suite must never write into it - or delete out of it.
+
+**What the 51 are about.** `Mp4DurationTests` (27) is mostly refusals: 18 of its cases are files it
+must not read a duration out of, because it is a hand-written parser of attacker-controlled input.
+`FileSystemMediaStoreTests` (24) is mostly about what is on disk afterwards - a refused upload
+leaving an empty directory, a key that cannot escape the root, a ceiling applied while copying
+rather than after, and a date shard that does not move when the same instant arrives from another
+time zone.
 
 ### Results actually observed on 2026-12-11 (Phase 5, part 3)
 

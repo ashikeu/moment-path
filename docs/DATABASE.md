@@ -1,6 +1,6 @@
 # Moment Path — Database
 
-Last updated 2026-11-26 (Phase 3).
+Last updated 2026-12-11 (Phase 5).
 
 ## 1. Server and connection
 
@@ -30,7 +30,7 @@ Last updated 2026-11-26 (Phase 3).
 | Deletion | Lifecycle state, not immediate row removal, for accounts | Lets the approved account-lifecycle work process deletion properly instead of destroying referenced data mid-request. |
 | Integrity | Enforced by constraints and unique indexes, not only application code | Required by the specification; application-only checks lose to concurrency. |
 
-## 3. Schema as of Phase 3
+## 3. Schema as of Phase 5
 
 Identity and session tables (Phase 1) plus the journey, raw location and tracking-gap tables
 (Phase 3). Moment, media, privacy, relationship and entitlement tables are added by their own
@@ -185,11 +185,108 @@ The unique index exists because a gap is normally reported twice: once when it o
 when it closes. The second report has to update the first rather than create a second gap over
 the same minutes.
 
+### MomentLocations
+
+The place a user has captured at, and the allowance that belongs to it (D-49). It outlives every
+Moment at it, because the free tier is spent once per place and never refills.
+
+| Column | Type | Notes |
+|---|---|---|
+| Id | uniqueidentifier | PK |
+| UserId | uniqueidentifier | FK to Users, cascade delete |
+| Latitude, Longitude | float | the first capture that created the anchor. **Never re-centred** |
+| GridCellKey | nvarchar(32) | a search hint, never a membership rule |
+| FreeUploadsUsed | int | rises on the first 2 uploads here. **Never falls** |
+| StoredMediaCount | int | rises on every upload, falls on every delete |
+| CreatedAt, UpdatedAt | datetimeoffset | server clock |
+
+Index: IX_MomentLocations_UserId_GridCellKey.
+
+- **The index is not unique, deliberately.** One cell is about 111 m across, so it may legitimately
+  hold two anchors more than 100 m apart. A unique index here would merge two different places into
+  one allowance and charge an ad where a free upload was owed. Membership is decided by distance
+  (D-49), and the cell only narrows the search to nine rows.
+- **Coordinates are float** for the reason the raw tier gives (D-35): this is a recorded coordinate,
+  and it is the centre of the circle that decides what a free upload is worth.
+- **The anchor does not move.** A re-centring anchor would let a sequence of captures each within
+  100 m of the last walk one allowance down a street.
+
+### Moments
+
+One occasion at a place: text, one file, or both, and never neither (D-58).
+
+| Column | Type | Notes |
+|---|---|---|
+| Id | uniqueidentifier | PK |
+| UserId | uniqueidentifier | plain indexed column, **no FK** - same reason as RawLocationPoints |
+| LocationId | uniqueidentifier | FK to MomentLocations, cascade delete |
+| ClientMomentId | nvarchar(64) | the device identifier that makes capture idempotent |
+| CapturedAt | datetimeoffset | the **device's** timestamp, never overwritten |
+| ReceivedAt | datetimeoffset | server clock. The storage path is built from this (D-61) |
+| Latitude, Longitude | float | exact, owner-only, never on a public contract (A-01) |
+| AccuracyMeters | float | how much the coordinates are worth |
+| IsMocked | bit | recorded, not acted on |
+| Visibility | int | OnlyMe = 1, EarthMate = 2, Public = 3 |
+| Text | nvarchar(max) | see below |
+| TextGraphemeLength | int | the count the limit is expressed in (D-51, D-57) |
+| CreatedAt, UpdatedAt | datetimeoffset | server clock |
+
+Indexes: **UX_Moments_UserId_ClientMomentId (unique)**,
+**UX_Moments_LocationId_CapturedAt (unique)**, IX_Moments_UserId_CapturedAt (descending).
+
+- **Text is nvarchar(max), and the obvious choice would have been wrong.** The promised limit is
+  2,000 **grapheme clusters**, and a grapheme can be many UTF-16 code units - 2,000 family emoji
+  are over 40,000 of them. Any `nvarchar(n)` would be a second, invisible limit refusing text the
+  stated rule allows, which is the failure D-51 exists to prevent, one layer further down. SQL
+  Server still stores ordinary text inline and only pays for off-page storage when the text is
+  pathological.
+- **UX_Moments_LocationId_CapturedAt enforces D-49's duplicate rule in the database.** Two Moments
+  at one anchor with the same capture instant are one capture sent twice. The service checks first,
+  so a user gets a clear refusal rather than a constraint error; the index is what holds when two
+  requests check at the same moment.
+- **No soft-delete column and no public coordinate.** Nothing yet reads a deleted Moment, and a
+  deleted-but-present row is how a deletion fails to propagate (M-07). A-02's approximated public
+  coordinate is computed at publish time against a server secret and stored immutably - there is no
+  public surface until Globe, so one computed now would be a value nothing can read derived from a
+  secret nobody has chosen. Public Moments created before Globe exists need it backfilled, which is
+  a migration rather than a redesign (D-58).
+
+### MomentAssets
+
+Where a Moment's photo or video is. **The bytes are never in SQL Server.**
+
+| Column | Type | Notes |
+|---|---|---|
+| Id | uniqueidentifier | PK |
+| MomentId | uniqueidentifier | FK to Moments, cascade delete, **unique** |
+| Kind | int | Photo = 1, Video = 2 |
+| StorageKey | nvarchar(256) | `{yyyy}/{MM}/{dd}/{fileId}.{ext}`, relative to the media root |
+| ByteSize | bigint | counted by the server while writing, never read from a header |
+| DurationMilliseconds | int | null for a photo; read from the MP4 container (D-60) |
+| UploadTier | int | Free = 1 or RequiresAd = 2: which tier paid for this file |
+| StoredAt, UpdatedAt | datetimeoffset | `UpdatedAt` moves when the file is replaced |
+
+Index: **UX_MomentAssets_MomentId (unique)**.
+
+- **One asset per Moment, enforced by the index** and not only by the navigation being singular
+  (D-58). A replacement mutates this row rather than inserting a second one, so the constraint
+  holds at every instant rather than only between statements.
+- **ContentType is not a column.** It is derived from `Kind`, so a row cannot claim a content type
+  its kind contradicts and nothing a client sent is served back as a header.
+- **The cascade deletes the row, not the file.** A cascade cannot delete a file; the service deletes
+  the bytes itself, after the commit (D-63). Arranging the code so that it looks as though the
+  database might is how orphaned media accumulates.
+
 ### Not in this schema yet
 
 No geography column and no spatial index. A-04 describes a persisted computed geography column
 for spatial work, and it belongs to the phase that actually runs a spatial query - route
 Globe, in Phase 8. An index nothing queries is speculative work.
+
+**Phase 5 added three tables and one migration**, `20261211161306_MomentSchema`, applied to both
+the development database and the test database. There is still no geography column and no spatial
+index: the anchor lookup is an equality match on nine string keys against
+`IX_MomentLocations_UserId_GridCellKey`, which is the entire reason the grid exists.
 
 **Phase 4 added no tables, columns or migrations.** Journey visualisation reads the raw tier
 through the existing `IX_RawLocationPoints_JourneyId_RecordedAt` index - which Phase 3 added for

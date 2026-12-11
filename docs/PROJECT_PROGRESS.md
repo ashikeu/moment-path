@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-11 (Phase 5, part 3).
+Last updated 2026-12-11 (Phase 5, part 4).
 
 ---
 
@@ -581,8 +581,9 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: in progress. The domain and application tiers are complete and tested. Nothing is
-persisted or reachable over HTTP yet: the infrastructure and API tiers are next.**
+**Status: in progress. The domain, application and infrastructure tiers are complete and
+tested, and the schema is live in both databases. Nothing is reachable over HTTP yet: the API
+endpoints and the Flutter capture flow are what remain.**
 
 ### The domain tier, built 2026-12-02 (part 1)
 
@@ -832,13 +833,118 @@ registration on build - which is what caught it, as 65 failing integration tests
 registration was added. It goes in with the change that supplies what it needs. The container's
 validate-on-build setting earned its place here.
 
+### The infrastructure tier, added 2026-12-11 (part 4)
+
+| Piece | What it does |
+|---|---|
+| `MomentStore` | The EF implementation. Owner-scoped reads; returns candidates and decides nothing |
+| `FileSystemMediaStore` | Bytes under `C:\Moment_Files`, measured and verified as they land |
+| `Mp4Duration` | Reads a video's length from its own `moov/mvhd` header |
+| `MediaStorageOptions` | One setting, because the layout needs one |
+| Three EF configurations | `Moments`, `MomentLocations`, `MomentAssets` |
+| `20261211161306_MomentSchema` | The migration, applied to the development **and** test databases |
+
+**51 new tests in a new project, `MomentPath.Infrastructure.UnitTests`.** Backend total: **596**
+(291 domain, 186 application, 51 infrastructure, 68 API), 0 failures, build clean with 0 warnings.
+
+`MomentService` is now registered, alongside the stores it needs.
+
+### The schema, and the two things deliberately absent from it
+
+Three tables. The full column list is in `DATABASE.md`; what is worth repeating here is what the
+indexes are for:
+
+| Index | What it protects |
+|---|---|
+| `UX_Moments_UserId_ClientMomentId` | idempotent capture - a retry cannot become a second Moment |
+| `UX_Moments_LocationId_CapturedAt` | **D-49's duplicate rule, in the database** |
+| `UX_MomentAssets_MomentId` | one file per Moment (D-58) |
+| `IX_MomentLocations_UserId_GridCellKey` | the nine-cell anchor lookup, which is why the grid exists |
+| `IX_Moments_UserId_CapturedAt` | every list is "this user's, newest first" |
+
+`IX_MomentLocations_UserId_GridCellKey` is **not unique, deliberately**: one cell is about 111 m
+across and may legitimately hold two anchors more than 100 m apart, so a unique index there would
+merge two different places into one allowance and charge an ad where a free upload was owed.
+
+**No soft-delete column**, because nothing yet reads a deleted Moment and a deleted-but-present row
+is how a deletion fails to propagate (M-07). **No public approximated coordinate**, because A-02
+computes it at publish time against a server secret and stores it immutably, and there is no public
+surface until Globe. **No geography column and no spatial index**, because the anchor lookup is an
+equality match on nine strings.
+
+`Text` is `nvarchar(max)`, which is the one column where the obvious choice would have been wrong:
+the promised limit is 2,000 **grapheme clusters**, and 2,000 family emoji are over 40,000 UTF-16
+code units. Any `nvarchar(n)` would be a second, invisible limit refusing text the stated rule
+allows - D-51's failure, one layer further down.
+
+### The media store does four things a file copy would not
+
+- **Counts the bytes while writing**, and stops at the ceiling mid-stream. `Content-Length` is a
+  claim: a client can understate it and a chunked upload has none. A test hands it a stream of JPEG
+  bytes that never ends and asserts both the refusal and that it stopped reading near the ceiling,
+  because buffering to measure first would make an oversized upload a memory problem rather than a
+  refusal.
+- **Checks that the bytes begin the way the declared format must begin.** The whitelist checks a
+  *declaration*; this checks the *content*. A PNG declared as `image/jpeg` is refused, and that
+  matters because `image/svg+xml` renamed is a document that can carry script.
+- **Reads a video's duration from its own container**, which is what makes M-03 a server-side limit
+  instead of a client-side one with a server-shaped hole in it.
+- **Leaves nothing behind when it refuses.** Four tests assert an empty directory after a refusal.
+
+Every path component is still the server's - the date, the GUID and the extension - so there is no
+client string in a stored path and nothing to escape. Keys are also checked after resolution and
+refused if they leave the root, which cannot happen today and is there because the cost of being
+wrong about that is arbitrary file access.
+
+### 27 tests for two numbers in a header
+
+`Mp4Duration` reads a timescale and a tick count out of `moov/mvhd`. That needs no dependency, no
+native binary and no decoding of a single frame - and it is a hand-written parser of
+attacker-controlled input, which is the classic shape of a bad afternoon. So **18 of its 27 tests
+are files it must refuse** and 9 are durations it must read: a box shorter than its own header
+(which would walk the reader backwards for ever), a box claiming to end past the end of the file, a
+timescale of zero, the "duration unknown" sentinel treated as 49 days, a truncated file, two
+thousand tiny boxes, an unknown header version.
+
+**Measuring is separate from judging, on purpose.** The store reports a 60-second video without
+complaint and the service refuses it and deletes it. That is what lets the rewarded ad be taken
+after the file has been measured (D-63), so a video refused for running long never costs somebody
+the ad they watched.
+
+### Three high-severity advisories, found by a restore nobody asked for (D-65)
+
+Adding a test project forced a fresh restore, and NuGet's audit reported three advisories against
+packages nothing here references directly: `Microsoft.Bcl.Cryptography` 10.0.2 under
+`Microsoft.IdentityModel.Tokens`, and `System.Text.Json` 11.0.0 under
+`Microsoft.Extensions.DependencyModel`. Both leaves are now pinned to patched versions, each with a
+comment saying what the pin is for and when it goes, and a restore is clean.
+
+**None of it was introduced by this work, and that is the uncomfortable part.** NU1903 is reported
+at restore time, so an incremental build never showed it: *0 warnings on an incremental build is
+not the same as 0 warnings on a clean one.* AS-01 already requires package versions to be
+re-verified at the moment of each decision; this was the same point about a decision nobody made.
+
 ### Still to build
 
-The infrastructure tier - the EF `MomentStore`, the filesystem `IMediaStore` against
-`C:\Moment_Files` with the `mvhd` duration reader, the schema and its migration - then the API
-endpoints, and then the whole Flutter capture flow. An orphan sweep belongs with the media store:
-a refused upload cleans up after itself, but a process that dies between writing a file and
-committing its row leaves a file nobody points at. **I-28, I-29 and I-30 are closed**, so the photo and text paths
+The API endpoints and their contracts - capture as a multipart request, the allowance preview, the
+list and detail reads, the edit and delete calls, and the authorised media read - and then the
+whole Flutter capture flow: camera, preview, retake, the live grapheme counter, the offline queue
+and honest upload status.
+
+**One approved requirement is now worth saying out loud, because the code has reached the point
+where it could have been done quietly and was not.** M-06 requires EXIF and sensitive metadata to
+be stripped before public distribution. The media store writes the uploaded JPEG through unchanged,
+so a stored original keeps whatever the camera wrote, **GPS tags included**. Nothing leaks today -
+there is no public surface, no feed and no CDN, and a Moment is readable only by its owner - and
+the stripping belongs on the distribution path, which is built with Globe. It must be in place
+before any Moment is readable by anybody but its owner. The exact coordinates are already a column
+on the row, so stripping the file's metadata costs the product nothing.
+
+Two smaller things are owed and are not forgotten. **An orphan sweep**: a refused upload cleans up
+after itself, but a process that dies between writing a file and committing its row leaves a file
+nobody points at. And **the integration tests for the Moment endpoints**, which is where the
+schema's unique indexes get exercised against real SQL Server rather than against a fake that
+imitates them. **I-28, I-29 and I-30 are closed**, so the photo and text paths
 are unblocked; **video capture waits on I-36**, which is a question about what a video costs and
 not about how it is stored.
 

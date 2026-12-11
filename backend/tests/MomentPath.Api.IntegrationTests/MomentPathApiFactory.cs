@@ -65,6 +65,12 @@ public sealed class MomentPathApiFactory : WebApplicationFactory<Program>
         "Server=localhost;Database=MomentPath_Tests;Integrated Security=true;Encrypt=true;" +
         "TrustServerCertificate=true;MultipleActiveResultSets=true;Application Name=MomentPath.Tests";
 
+    /// <summary>A disposable media root, one per factory instance.</summary>
+    public static readonly string MediaRoot = Path.Combine(
+        Path.GetTempPath(),
+        "moment-path-api-tests-media",
+        Guid.CreateVersion7().ToString("N"));
+
     public StubGoogleIdTokenVerifier GoogleVerifier =>
         Services.GetRequiredService<StubGoogleIdTokenVerifier>();
 
@@ -80,6 +86,10 @@ public sealed class MomentPathApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Jwt:Issuer", "moment-path-api");
         builder.UseSetting("Jwt:Audience", "moment-path-app");
         builder.UseSetting("GoogleAuth:ClientId", "test-client-id.apps.googleusercontent.com");
+
+        // Media goes somewhere disposable. The default root is a real path on this machine
+        // (C:\Moment_Files), and a test suite must never write into it - or delete out of it.
+        builder.UseSetting("MediaStorage:RootPath", MediaRoot);
 
         // Raised for the suite. Every test shares one client IP, so production limits would make
         // the suite throttle itself rather than test anything. The limiter is still active, and
@@ -104,5 +114,15 @@ public sealed class MomentPathApiFactory : WebApplicationFactory<Program>
         scope.ServiceProvider.GetRequiredService<MomentPathDbContext>().Database.Migrate();
 
         return host;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+
+        if (disposing && Directory.Exists(MediaRoot))
+        {
+            Directory.Delete(MediaRoot, recursive: true);
+        }
     }
 }

@@ -1,0 +1,351 @@
+using System.Buffers;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using MomentPath.Application.Moments;
+using MomentPath.Domain.Moments;
+
+namespace MomentPath.Infrastructure.Media;
+
+/// <summary>
+/// Media on the local filesystem, under one configured root (D-53).
+/// </summary>
+/// <remarks>
+/// <para>
+/// The layout is <c>{yyyy}/{MM}/{dd}/{fileId}.{ext}</c>, where the date is the server's receipt
+/// date and the file identifier is a fresh GUID per stored file (D-61). <strong>No component of
+/// any path comes from a client</strong>, so there is nothing to escape: the extension is chosen
+/// from the resolved kind, and the caller does not even pass one.
+/// </para>
+/// <para>
+/// A development decision, and the abstraction is the point: an object store and a CDN are still
+/// open for release (I-11), and this is one implementation of
+/// <see cref="IMediaStore"/> rather than something to unpick.
+/// </para>
+/// <para>
+/// <strong>What it refuses, and why it refuses it here.</strong> This class is the only code that
+/// ever holds the bytes, so it is the only code that can measure them. It counts the size while
+/// writing rather than trusting a header, checks that the bytes begin the way the declared format
+/// must begin, and reads a video's duration out of the container. Anything it refuses is deleted
+/// before the exception leaves, so a rejected upload never leaves a file behind.
+/// </para>
+/// </remarks>
+public sealed class FileSystemMediaStore : IMediaStore
+{
+    private const int CopyBufferSize = 81_920;
+
+    /// <summary>Enough of the start of a file to recognise what it is.</summary>
+    private const int SignatureBytes = 12;
+
+    private readonly string _root;
+    private readonly ILogger<FileSystemMediaStore> _logger;
+
+    public FileSystemMediaStore(
+        IOptions<MediaStorageOptions> options,
+        ILogger<FileSystemMediaStore> logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        _logger = logger;
+
+        // Resolved once, to a full path with a trailing separator, so that every later check of
+        // "is this inside the root?" is a string comparison against something unambiguous rather
+        // than a guess about relative paths.
+        _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.Value.RootPath)) +
+                Path.DirectorySeparatorChar;
+    }
+
+    public async Task<StoredMedia> SaveAsync(
+        MomentMediaKind kind,
+        Stream content,
+        DateTimeOffset receivedAt,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+
+        var key = BuildKey(kind, receivedAt);
+        var path = ResolveWithinRoot(key);
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+        var maximum = MomentAsset.MaxBytesFor(kind);
+
+        try
+        {
+            var byteSize = await WriteBoundedAsync(content, path, maximum, cancellationToken);
+
+            if (byteSize == 0)
+            {
+                throw new MediaUnreadableException("That upload was empty.");
+            }
+
+            var duration = await InspectAsync(kind, path, cancellationToken);
+
+            _logger.LogInformation(
+                "Stored {Kind} of {ByteSize} bytes.",
+                kind,
+                byteSize);
+
+            return new StoredMedia(key, byteSize, duration);
+        }
+        catch (Exception exception)
+            when (exception is MediaTooLargeException or MediaUnreadableException or
+                      OperationCanceledException or IOException)
+        {
+            // Nothing points at this file, and nothing ever will. Leaving it would be an orphan
+            // created by a refusal, which is the easiest kind to avoid.
+            TryDelete(path);
+
+            throw;
+        }
+    }
+
+    public Task<Stream?> OpenReadAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        string path;
+
+        try
+        {
+            path = ResolveWithinRoot(storageKey);
+        }
+        catch (ArgumentException exception)
+        {
+            // A key this store did not produce. Reported as missing rather than as an error,
+            // because the honest answer to "are these bytes there?" is no.
+            _logger.LogError(exception, "A media key was rejected before it reached the disk.");
+
+            return Task.FromResult<Stream?>(null);
+        }
+
+        if (!File.Exists(path))
+        {
+            return Task.FromResult<Stream?>(null);
+        }
+
+        Stream stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            CopyBufferSize,
+            useAsync: true);
+
+        return Task.FromResult<Stream?>(stream);
+    }
+
+    /// <summary>
+    /// Deletes stored bytes. Deleting what is not there is not an error.
+    /// </summary>
+    /// <remarks>
+    /// The day's directory is deliberately left behind when it empties. Pruning it would mean
+    /// racing every other request writing into the same day for the sake of an empty folder.
+    /// </remarks>
+    public Task DeleteAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        var path = ResolveWithinRoot(storageKey);
+
+        // Checked rather than left to File.Delete, which tolerates a missing file but not a
+        // missing directory. Every caller of this is a cleanup path, and a cleanup that throws
+        // because the tidying was already done is worse than no cleanup at all.
+        if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The key for a new file: date-sharded, GUID-named, and new on every call (D-61).
+    /// </summary>
+    /// <remarks>
+    /// Sharded by day so that no single directory grows past what can be listed. New on every
+    /// call, which is what lets a replacement be written without the risk of landing on top of
+    /// the file it replaces. Invariant culture, so the key for a file never depends on the
+    /// server's locale.
+    /// </remarks>
+    private static string BuildKey(MomentMediaKind kind, DateTimeOffset receivedAt)
+    {
+        var date = receivedAt.UtcDateTime;
+
+        return string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{date:yyyy}/{date:MM}/{date:dd}/{Guid.CreateVersion7():N}.{MomentMediaFormat.ExtensionFor(kind)}");
+    }
+
+    /// <summary>
+    /// Turns a storage key into an absolute path, refusing anything that leaves the root.
+    /// </summary>
+    /// <remarks>
+    /// Every key this store handles was generated by <see cref="BuildKey"/>, so none of this
+    /// should ever fire. It is here because the cost of being wrong about that is arbitrary file
+    /// access, and because a later caller - a repair tool, a sweep, an import - may not be as
+    /// careful. The check is on the <em>resolved</em> path rather than on the text of the key,
+    /// which is the only form that cannot be talked around.
+    /// </remarks>
+    private string ResolveWithinRoot(string storageKey)
+    {
+        if (string.IsNullOrWhiteSpace(storageKey))
+        {
+            throw new ArgumentException("A storage key is required.", nameof(storageKey));
+        }
+
+        var relative = storageKey.Replace('/', Path.DirectorySeparatorChar);
+
+        if (Path.IsPathRooted(relative))
+        {
+            throw new ArgumentException("A storage key must be relative.", nameof(storageKey));
+        }
+
+        var resolved = Path.GetFullPath(Path.Combine(_root, relative));
+
+        if (!resolved.StartsWith(_root, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "A storage key must stay inside the media root.",
+                nameof(storageKey));
+        }
+
+        return resolved;
+    }
+
+    /// <summary>
+    /// Copies the upload to disk, counting as it goes and stopping at the ceiling.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The count is the server's own and the ceiling is applied to it, because
+    /// <c>Content-Length</c> is a claim: a client can understate it, and a chunked upload has
+    /// none at all. Stopping mid-stream is the point - buffering the whole thing first to measure
+    /// it would make an oversized upload a memory problem instead of a refusal.
+    /// </para>
+    /// <para>
+    /// <c>FileMode.CreateNew</c>, so a key collision fails rather than overwrites. The key is a
+    /// GUID, so this cannot happen; if it ever did, overwriting would destroy somebody's photo.
+    /// </para>
+    /// </remarks>
+    private static async Task<long> WriteBoundedAsync(
+        Stream content,
+        string path,
+        long maximum,
+        CancellationToken cancellationToken)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+
+        try
+        {
+            await using var destination = new FileStream(
+                path,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                CopyBufferSize,
+                useAsync: true);
+
+            long total = 0;
+
+            while (true)
+            {
+                var read = await content.ReadAsync(buffer, cancellationToken);
+
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+
+                if (total > maximum)
+                {
+                    throw new MediaTooLargeException(
+                        "That file is larger than the server accepts.");
+                }
+
+                await destination.WriteAsync(
+                    buffer.AsMemory(0, read),
+                    cancellationToken);
+            }
+
+            await destination.FlushAsync(cancellationToken);
+
+            return total;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// Checks that the stored bytes are what they were declared to be, and measures a video.
+    /// </summary>
+    /// <remarks>
+    /// The whitelist in <see cref="MomentMediaFormat"/> checks a declaration; this checks the
+    /// content. They are different things, and a product that only checks the declaration stores
+    /// whatever anybody sends under whichever of the two names they prefer.
+    /// </remarks>
+    private async Task<TimeSpan?> InspectAsync(
+        MomentMediaKind kind,
+        string path,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.None,
+            CopyBufferSize,
+            useAsync: true);
+
+        var signature = new byte[SignatureBytes];
+        var read = await stream.ReadAtLeastAsync(
+            signature,
+            SignatureBytes,
+            throwOnEndOfStream: false,
+            cancellationToken);
+
+        if (kind == MomentMediaKind.Photo)
+        {
+            // JPEG begins with the start-of-image marker, then a further marker byte.
+            if (read < 3 || signature[0] != 0xFF || signature[1] != 0xD8 || signature[2] != 0xFF)
+            {
+                throw new MediaUnreadableException("That file is not a JPEG photo.");
+            }
+
+            return null;
+        }
+
+        // Every MP4 carries its "ftyp" box at offset 4.
+        if (read < 12 ||
+            signature[4] != (byte)'f' ||
+            signature[5] != (byte)'t' ||
+            signature[6] != (byte)'y' ||
+            signature[7] != (byte)'p')
+        {
+            throw new MediaUnreadableException("That file is not an MP4 video.");
+        }
+
+        if (!Mp4Duration.TryRead(stream, out var duration))
+        {
+            // Refused rather than stored with an unknown length: a video nobody could measure
+            // cannot be held to the 15-second limit (M-03), which makes it a hole rather than a
+            // video.
+            throw new MediaUnreadableException("That video does not state how long it is.");
+        }
+
+        return duration;
+    }
+
+    private void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogError(
+                exception,
+                "Failed to remove a rejected upload, which is now an orphaned file.");
+        }
+    }
+}

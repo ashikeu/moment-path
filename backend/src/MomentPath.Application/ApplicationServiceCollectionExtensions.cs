@@ -24,11 +24,10 @@ public static class ApplicationServiceCollectionExtensions
         // or worse, a boolean on a request.
         services.AddSingleton<IRewardedAdEntitlement, NoRewardedAdProvider>();
 
-        // MomentService is deliberately NOT registered yet. Its IMomentStore and IMediaStore have
-        // no implementations until the infrastructure tier is built, and this container validates
-        // every registration on build - which is what caught this. Registering it now would mean
-        // the API could not start at all, so it is registered in the same change that supplies
-        // what it needs.
+        // MomentService is registered by AddInfrastructure, alongside the IMomentStore and
+        // IMediaStore it needs. The container validates every registration when it is built, so a
+        // service registered here while its dependencies live there would stop the API from
+        // starting at all - which is exactly what happened when it was tried.
 
         return services;
     }
