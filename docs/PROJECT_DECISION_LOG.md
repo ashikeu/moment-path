@@ -1159,3 +1159,99 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   is committed first, and only then are the old bytes removed. The reverse order means a failed
   commit leaves a Moment pointing at a file that no longer exists. One is a broken Moment; the
   other is a file nobody points at, which a sweep can find.
+
+### D-61 - Nothing hands `IMediaStore` a path, and the stored layout loses its per-Moment folder
+- **Date:** 2026-12-11
+- **Status:** implemented in the application tier. Refines D-53, which it does not contradict
+- **Decision:**
+  - `IMediaStore.SaveAsync` is told **the kind of media and nothing else**. It invents the key. No
+    caller passes a path, a filename or an extension, and `OpenReadAsync` and `DeleteAsync` take
+    only a key the store itself produced.
+  - The layout becomes `{yyyy}/{MM}/{dd}/{fileId}.{ext}`, where `fileId` is a fresh GUID **per
+    stored file** and the date is the server's receipt date.
+- **Why the per-Moment folder is gone, and why that is a simplification rather than a loss.** D-53
+  put each Moment's assets in their own folder so that M-07's deletion would be one recursive
+  delete. D-58 then settled that **a Moment carries at most one file**, which makes that folder a
+  directory containing exactly one thing: deleting the file by its key already is a single delete.
+  The folder was solving a problem that no longer exists.
+- **Why it had to go anyway, which is the stronger reason.** The bytes are written **before** the
+  Moment row exists - they have to be, because the byte count and a video's duration are the
+  server's own measurements and the row records them (D-60). A path containing the Moment's
+  identifier would therefore need that identifier before the Moment was created, which means
+  either the service generating entity identities or a second move-the-file step. Both are worse
+  than a path that does not need it.
+- **And it is better for one more reason that was not the motive.** A storage key that cannot be
+  derived from a Moment identifier is a key a leaked identifier does not expose. D-53 already
+  wanted unguessable filenames and required media to be served through the API rather than from a
+  static path; this makes the two independent of each other.
+- **The day shard rather than the month.** Same reasoning as D-53's date shard - keeping a
+  directory small enough to enumerate - one level finer, because a flat month of a user base's
+  uploads is the sort of directory that is fine until it is not.
+- **Every component is still server-generated**, which is the property D-53 exists to protect:
+  there is no client string in a stored path, so there is nothing to escape.
+
+### D-62 - No request can claim a rewarded ad, because there is no field for it
+- **Date:** 2026-12-11
+- **Status:** implemented. Narrows nothing and decides nothing about the provider, which is I-12
+- **Decision:** whether an ad-gated upload may proceed is asked of `IRewardedAdEntitlement`, and
+  **no method in the Moment service takes a parameter a client could fill in**. The only
+  implementation until Phase 11 is `NoRewardedAdProvider`, which answers no to everything and logs
+  each refusal at warning level.
+- **Why an interface with a refusing implementation, rather than a `bool` passed down.** The
+  approved rules require server-side verification and forbid treating a client callback as proof
+  (R-09). A boolean parameter would satisfy that rule exactly until somebody wired it to a request
+  body, which is the sort of change that looks like plumbing in a diff. Having no parameter means
+  there is nothing to wire.
+- **Why refusing is the correct behaviour and not a stub.** No provider has been chosen, so there
+  is nothing the server can verify an ad against, and the honest answer to "has this user earned an
+  extra upload?" is no. The alternative - accepting the client's word until Phase 11 - is free
+  photos for anybody who sends `adWatched: true`, found by whoever notices first.
+- **What it costs, stated plainly:** until Phase 11, a user who spends their two free uploads at a
+  place cannot upload a third there, and is told it needs a rewarded ad. That is a real limitation
+  of the prototype and the right one: the missing provider is visible as a refused upload rather
+  than invisible as a free one.
+- **The warning log is the signal.** Every refusal is a user who hit the free limit and could not
+  get past it, which is the measurement that says when the ad work has become urgent.
+
+### D-63 - Two orderings in capture, both chosen against the user's disadvantage
+- **Date:** 2026-12-11
+- **Status:** implemented and tested
+- **The orderings, and what each one prevents:**
+
+  | Order | Why |
+  |---|---|
+  | Ceiling → bytes → **ad last** | A video refused for running over 15 seconds never costs somebody the ad they sat through |
+  | Row committed → **bytes deleted after** | A failed commit leaves a file nobody points at, rather than a Moment pointing at a file that is gone |
+
+- **Why the ad is taken last, in full.** The size and the duration are the server's own
+  measurements, so they are not known until the file has arrived (D-60). Consuming the entitlement
+  before the write would mean an upload refused for being too long, too large or unreadable had
+  already spent the ad - the user watched it and got nothing. Consuming it afterwards costs
+  **bandwidth on an upload that is then deleted**, and that cost is only paid by a client that did
+  not ask what the upload would cost first, which is what the allowance preview exists for. A
+  wasted upload is recoverable; a wasted ad is not.
+- **The ceiling is still checked first**, because no ad lifts it and there is no reason to accept
+  bytes that cannot be stored under any circumstances.
+- **Why the bytes go last.** Deleting first and committing second means a failed commit leaves a
+  Moment whose photo has been deleted - a broken Moment, visible to its owner, unfixable. The
+  other order leaves an orphaned file, which is invisible and which a sweep can find. The domain
+  enforces this by having no other option: `MomentAsset.Replace` and `Moment.RemoveMedia`
+  **return** the displaced storage key instead of deleting anything.
+- **A cleanup never becomes the failure.** Every delete on a cleanup path is best-effort: a failure
+  is logged and the orphan is left. A user who asked for a Moment to be gone, and whose Moment is
+  gone, is not told the deletion failed because a file handle was busy.
+- **The duplicate rule is applied to every Moment, not only to media ones.** D-49 refuses two
+  uploads at the same location with the same timestamp, and names photos and videos. This
+  implementation refuses **any** second Moment at the same anchor with the same capture instant,
+  because a second Moment at the same place at the same instant is a double submission whatever it
+  carries - and a retry of a real capture never reaches that check, since it is resolved by its own
+  device identifier first. A user who genuinely wants two Moments one after another gets them: the
+  timestamps differ.
+- **The anchor lookup picks the nearest when more than one qualifies.** Two anchors 150 m apart
+  both cover the ground between them, and a point there is genuinely at both. Nearest is
+  deterministic and is the one a person would point at; taking the first row returned would make
+  the answer depend on the query plan.
+- **The nine-cell lookup lives in the service, not in a query.** The rule that hands out free tiers
+  is therefore testable without a database, and a test asserts that an anchor on the far side of a
+  cell boundary is still found - the failure that would silently create a second anchor metres from
+  the first and silently hand out a second free tier.

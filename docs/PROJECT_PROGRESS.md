@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-11 (Phase 5, part 2).
+Last updated 2026-12-11 (Phase 5, part 3).
 
 ---
 
@@ -581,7 +581,8 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: in progress. The domain tier is complete and tested; nothing above it exists yet.**
+**Status: in progress. The domain and application tiers are complete and tested. Nothing is
+persisted or reachable over HTTP yet: the infrastructure and API tiers are next.**
 
 ### The domain tier, built 2026-12-02 (part 1)
 
@@ -737,11 +738,107 @@ discover the limit after recording.
 | I-34 | Does the edit freeze cover visibility? The code says no |
 | I-35 | The two size ceilings above |
 
+### The application tier, added 2026-12-11 (part 3)
+
+| Piece | What it does |
+|---|---|
+| `MomentService` | Capture, the allowance, editing, deletion, and serving media |
+| `IMomentStore` | The persistence operations capture needs, every read scoped by owner |
+| `IMediaStore` | Where bytes live. Told the kind of media and nothing else (D-61) |
+| `IRewardedAdEntitlement` | Whether the **server** has verified an ad. No request can claim one |
+| `NoRewardedAdProvider` | The only implementation until Phase 11: it refuses, and logs why |
+| `MomentAbstractions` | The inputs, the results, and eleven named failure reasons |
+
+**58 new application tests, all passing.** Backend total: **545** (291 domain, 186 application, 68
+API), 0 failures, build clean with 0 warnings.
+
+### Every limit is enforced here, and none of them can be passed in
+
+| Limit | Where its value comes from |
+|---|---|
+| 2 free, ceiling of 5 | the location anchor's own counters |
+| a rewarded ad | `IRewardedAdEntitlement`, never a request field (D-62) |
+| file size | counted while writing, not read from a header |
+| video duration | read from the file's container, not from the request (D-60) |
+| 2,000 graphemes | `MomentText`, which is the only way to make text |
+
+There is no parameter on any method of `MomentService` that a client could fill in to change what
+something costs. That is the whole design, and `IRewardedAdEntitlement` exists for it: a `bool
+adWasVerified` would have satisfied the rule exactly until somebody wired it to a request body,
+which is the sort of change that looks like plumbing in a diff.
+
+**What that costs today, stated plainly:** until an ad provider is chosen (I-12), a user who spends
+their two free uploads at a place **cannot** upload a third there. They are told it needs a
+rewarded ad. That is a real limitation of the prototype and the right one - the missing provider is
+visible as a refused upload rather than invisible as a free one. Every refusal is logged at warning
+level, because each one is the measurement that says when the ad work has become urgent.
+
+### Two orderings, both chosen against the user's disadvantage (D-63)
+
+**The ad is consumed last.** The size and the duration are the server's own measurements, so they
+are not known until the file has arrived. Taking the entitlement first would mean a video refused
+for running over 15 seconds had already spent the ad - watched, and nothing to show for it. Taking
+it last costs bandwidth on an upload that is then deleted, and only for a client that did not ask
+what the upload would cost first. A wasted upload is recoverable; a wasted ad is not. A test asserts
+the entitlement is never even consulted when the file is rejected.
+
+**The bytes are deleted after the row is committed.** The other order means a failed commit leaves a
+Moment whose photo has been deleted: broken, visible to its owner, unfixable. This order leaves a
+file nobody points at, which a sweep can find. The domain enforces it by having no other option -
+`MomentAsset.Replace` and `Moment.RemoveMedia` return the displaced key instead of deleting
+anything.
+
+The ceiling is still checked first, because no ad lifts it and there is no reason to accept bytes
+that cannot be stored under any circumstances. A test fills a place, verifies an ad, and asserts
+the sixth upload is refused **and the ad untouched**.
+
+### What the tests are mostly about
+
+Not the happy path. The sequences that matter are the ones a plausible implementation gets wrong
+while looking right:
+
+- A **retried upload** storing a second Moment and spending the allowance twice. It resolves to the
+  Moment the first attempt created, reports success so the device can stop retrying, and discards
+  the bytes it re-sent.
+- The user's own sequence, end to end: fill the free tier, delete one, and the next upload is
+  **refused without an ad and accepted with one**.
+- An anchor **across a cell boundary** still being found, which is the failure that would silently
+  create a second anchor metres from the first and silently hand out a second free tier.
+- A **refused upload leaving its bytes on disk** - checked for an oversized file, an unreadable
+  one, a video over 15 seconds, a missing ad, and a concurrent write.
+- Text still being free at a place whose five media slots are spent.
+- A swap succeeding **at the ceiling**, which is the case a single verdict gets wrong.
+- Another user's Moment being **not found** rather than forbidden, because the query is scoped by
+  owner.
+- A deletion **succeeding** when storage refuses to delete the file, because the user asked for the
+  Moment to be gone and it is.
+
+### One race named rather than solved (R-16)
+
+Two simultaneous first captures at the same new place can create two anchors, each with its own free
+tier - at most two extra free uploads for a user who manages to race their own device. There is no
+key for a unique index to enforce, because membership is decided by distance and one grid cell may
+legitimately hold two anchors more than 100 m apart. The realistic case, a retry of one capture, is
+resolved by the device identifier before the anchor is looked at. **A unique index on
+(UserId, GridCellKey) is not the fix** and is written down as not being the fix, because it would
+merge two genuinely different places that share a cell and charge an ad where a free upload was
+owed.
+
+### One registration deliberately left out, and what caught it
+
+`MomentService` is **not** registered in the container yet. Its `IMomentStore` and `IMediaStore`
+have no implementations until the infrastructure tier exists, and the API validates every
+registration on build - which is what caught it, as 65 failing integration tests the moment the
+registration was added. It goes in with the change that supplies what it needs. The container's
+validate-on-build setting earned its place here.
+
 ### Still to build
 
-The application and infrastructure tiers (`IMomentStore`, `MomentService`, `IMediaStore` against
-`C:\Moment_Files` with the `mvhd` duration reader), the EF schema and migration, the API endpoints,
-and the whole Flutter capture flow. **I-28, I-29 and I-30 are closed**, so the photo and text paths
+The infrastructure tier - the EF `MomentStore`, the filesystem `IMediaStore` against
+`C:\Moment_Files` with the `mvhd` duration reader, the schema and its migration - then the API
+endpoints, and then the whole Flutter capture flow. An orphan sweep belongs with the media store:
+a refused upload cleans up after itself, but a process that dies between writing a file and
+committing its row leaves a file nobody points at. **I-28, I-29 and I-30 are closed**, so the photo and text paths
 are unblocked; **video capture waits on I-36**, which is a question about what a video costs and
 not about how it is stored.
 

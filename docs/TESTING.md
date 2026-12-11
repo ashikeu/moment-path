@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-11 (Phase 5, part 2).
+Last updated 2026-12-11 (Phase 5, part 3).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,7 +9,7 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 487 tests. Requires the local SQL Server instance to be running.
+# Backend: 545 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
@@ -155,6 +155,28 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-11 (Phase 5, part 3)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed: 291  (Domain.UnitTests)
+                                 Passed: 186  (Application.UnitTests)
+                                 Passed:  68  (Api.IntegrationTests)
+                                 Failed: 0, Total: 545
+```
+
+New in part 3: `MomentServiceTests` (58), on a `FakeMomentStore` and a `FakeMediaStore`. Both fakes
+model the behaviour the service depends on rather than the easiest thing that compiles: the store
+enforces the unique index on the device identifier and returns location candidates **by grid cell
+only**, never applying the radius, and the media store reads the stream it is given and records
+every key it was asked to delete. A fake that answered "the location near here" would make every
+test of the hybrid lookup pass without the lookup existing.
+
+Seven of those 58 failed on the first run, and all seven were faults in the tests rather than in the
+service: a request helper that built a Moment carrying nothing, two captures at one place sharing a
+timestamp and so hitting the duplicate rule, and two assertions that expected an empty media store
+while the earlier free photos were still - correctly - in it.
 
 ### Results actually observed on 2026-12-11 (Phase 5, part 2)
 
