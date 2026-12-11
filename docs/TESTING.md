@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-02 (Phase 4).
+Last updated 2026-12-11 (Phase 5, part 2).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,7 +9,7 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 402 tests. Requires the local SQL Server instance to be running.
+# Backend: 487 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
@@ -155,6 +155,29 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-11 (Phase 5, part 2)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed: 291  (Domain.UnitTests)
+                                 Passed: 128  (Application.UnitTests)
+                                 Passed:  68  (Api.IntegrationTests)
+                                 Failed: 0, Total: 487
+```
+
+The Flutter suites were not re-run: nothing on the device side changed in part 2. Phase 5 has added
+146 backend tests so far - 61 in part 1 and 85 in part 2 - all of them in the domain, because that
+is all of the phase that exists.
+
+New in part 2: `MomentTests` (40), `MomentAssetTests` (22), `MomentMediaFormatTests` (18), and five
+more in `MomentLocationTests` for the replacement path.
+
+**What those 85 are mostly about.** The ones worth naming are the ones a plausible implementation
+gets wrong while still looking correct: an edit permitted by a fix accurate to 400 m, which cannot
+place anyone inside a 100 m circle; a replacement refused for capacity when a replacement is
+precisely what frees a slot; a video stored with no duration, which is M-03 not enforced; a
+replacement written over the file it replaces; and `image/svg+xml` accepted as an image.
 
 ### Results actually observed on 2026-12-02 (Phase 4)
 

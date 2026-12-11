@@ -1045,3 +1045,117 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   .NET does not expose, so "begins with a letter" stands in for it. That separates a consonant from
   the space, digit and punctuation cases that actually occur and were checked. A script where it
   diverges would show up in the fixtures.
+
+### D-58 - A Moment is one occasion at a place, carrying text, one file, or both - and never nothing
+- **Date:** 2026-12-11
+- **Status:** implemented. Derived from D-49, D-50 and D-52 rather than adding to them
+- **Decision, which is the shape of the aggregate:**
+  - A Moment belongs to exactly one location anchor and carries **at most one** photo or video,
+    plus optional text. At least one of the two must be present.
+  - A second capture at the same place is **a second Moment**, not a second file on the first.
+- **Why one file per Moment and not a collection.** D-50 makes a capture one photo, and D-49 makes a
+  revisit a new Moment at the same anchor. So the only way a Moment could hold several files is if
+  something imported them, which M-01 forbids. Modelling it as a collection would cost nothing
+  today and would eventually be the way five photos end up on one Moment - at which point the
+  per-location ceiling of five has been satisfied in the code and broken in fact. It is a one-to-one
+  relationship with a unique index behind it.
+- **Why "never nothing" is an invariant and not a validation.** A Moment with no text and no file is
+  a row recording that a user stood somewhere, which is not a memory and is not something this
+  product claims to collect. It is enforced at construction, which is possible only because the
+  bytes arrive as a `MomentMediaDraft` and the Moment builds its own asset row - a two-step
+  "create then attach" would have made the invariant a rule somebody has to remember.
+- **The consequence, which is a product rule in its own right:** removing the only thing in a
+  Moment is refused, and the user is told to delete the Moment instead. Silently deleting the
+  Moment on their behalf would be a surprise; leaving an empty row would be a lie.
+- **Two timestamps, kept apart (M-05).** `CapturedAt` is the device's, because only the device saw
+  the capture happen, and it is never overwritten. `ReceivedAt` is the server's, and it is what the
+  storage path is built from (D-53). A capture more than 24 hours ahead of server time is refused
+  outright, the same rule and the same window the raw location tier applies (AS-04).
+- **The allowance is not on the Moment.** It stays on `MomentLocation`, which outlives any Moment,
+  because several Moments at one place share one budget of five (D-49). Nothing about the Moment
+  counts anything.
+- **What is deliberately absent.** No soft-delete column and no `State`: nothing yet reads a deleted
+  Moment, and a deleted-but-present row is how a deletion fails to propagate (M-07). No public
+  approximated coordinate either - A-02 says it is computed at publish time and stored immutably,
+  and there is no public surface until Globe, so computing one now would store a value nothing can
+  read against a secret nothing has chosen. Public Moments created before Globe exists will need
+  that value backfilled, which is a migration rather than a redesign.
+
+### D-59 - "Still at the place" means within 100 m of the Moment, proved by a fix good enough to say so
+- **Date:** 2026-12-11
+- **Status:** implemented. Settles the question D-52 left open
+- **The question D-52 left:** editing is permitted only while the user is still inside the Moment's
+  radius, and "the check needs a current fix, which may be stale, absent or inaccurate."
+- **Decision - four outcomes, not a boolean:**
+
+  | Outcome | When | What the user is told |
+  |---|---|---|
+  | Permitted | inside the radius, with a usable fix | the editing controls are available |
+  | `OutsideRadius` | a good fix, too far away | "you have left the place; you can still delete it" |
+  | `FixTooInaccurate` | a real fix whose accuracy is worse than 100 m | "your location is not precise enough right now" |
+  | `InvalidFix` | not usable numbers at all | a bug, reported as one |
+
+  **No fix at all is refused one tier up**, where the absence is visible. An edit permitted on a
+  missing fix is an edit permitted anywhere, which is the whole rule gone.
+- **The radius is measured from the Moment, not from the anchor.** The anchor is where the user
+  first captured something nearby and can be a full 100 m from this Moment, so measuring from it
+  would permit edits up to 200 m from where the thing actually happened. "Still at the place" means
+  still where *this* happened. It is the stricter of the two readings and the one the user's words
+  say.
+- **A fix vaguer than the radius establishes nothing, so it is refused.** A fix accurate to 400 m
+  cannot place anybody inside a 100 m circle, however close its coordinates happen to be.
+  Accepting it would make the rule enforceable only against users whose phones happen to know
+  where they are - the opposite of a rule. The boundary is inclusive: accuracy of exactly 100 m is
+  the worst fix that still means something, and urban fixes sit near it.
+- **Visibility is not frozen by the edit rule, and that is a reading rather than a stated rule
+  (I-34).** What D-52 freezes is the record - the text and the file - so that nobody can rewrite
+  last year's Moment into something it was not. Visibility is a privacy control, not part of the
+  record: a user who shared something and walked away must be able to unshare it from wherever they
+  are, and freezing that would trap them with a published Moment they regret. Publishing an old
+  Moment from elsewhere remains possible and is not a falsification, because its place and time are
+  still what they were.
+- **Deletion is never location-checked**, which D-52 already settled and which a test asserts from
+  5 km away.
+
+### D-60 - Two accepted media formats, server-chosen extensions, and a duration read from the file
+- **Date:** 2026-12-11
+- **Status:** implemented in the domain. The duration reader itself is part of the media tier
+- **Decision:**
+  - The upload whitelist is **`image/jpeg` and `video/mp4`**, and nothing else.
+  - The **file extension is chosen by the server** from the resolved kind, never taken from the
+    request.
+  - A video's **duration is read from the file's own container**, never from the request body.
+  - Size ceilings: **12 MiB** for a photo, **64 MiB** for a video.
+- **Why a whitelist of two.** Every byte of media in this product comes from the app's own camera
+  (M-01, D-50), and that camera produces JPEG and MP4. Anything else arriving at the endpoint did
+  not come from a capture, so there is nothing to gain by accepting it and a file format to defend
+  by not. `image/svg+xml` is the sharpest example of what the list keeps out: an SVG is a document
+  that can carry script, and it would be stored as an image and served as one.
+- **Why the extension is not the client's.** It becomes a real name on a real filesystem (D-53). A
+  client-supplied extension is how a stored file becomes something other than a stored file, and
+  never using one is stronger than escaping one. The content type is likewise derived from the kind
+  when serving, so a row can never claim a type its kind contradicts.
+- **Why the duration cannot come from the request, which is the point of this entry.** M-03 is a
+  **server-side** limit. A duration taken from the client's claim is not a server-side limit - it
+  is a client-side limit with a server-shaped hole in it, and the hole is exactly the one that lets
+  a ten-minute video be stored as "15 seconds". MP4 states its duration in its own `mvhd` header, so
+  the server can read it from the bytes it has just received without a transcoder or a new
+  dependency. The domain already refuses a video with no duration rather than defaulting it to
+  zero, so there is no path that stores a video nobody measured.
+- **The size ceilings are engineering's, not the user's, and are recorded as such (I-35).** No
+  approved rule bounds a file's size, but something must: an unbounded upload endpoint is a way to
+  fill a disk, and media is already expected to be the dominant running cost (R-06). 12 MiB is
+  about twice a full-quality 12-megapixel JPEG. 64 MiB accepts 15 seconds of 1080p30 (around 30 MB)
+  and refuses 15 seconds of 4K (around 90 MB), which means **the app must cap its own capture
+  resolution** rather than let a user discover the limit after recording.
+- **A replacement is written under a new filename, which refines D-53 without contradicting it.**
+  D-53's layout named the file after the asset. The asset row keeps its identity across a
+  replacement - that is what keeps "one file per Moment" true at every instant rather than only
+  between statements - so a per-file identifier is used for the name instead:
+  `{yyyy}/{MM}/{momentId}/{fileId}.{ext}`. Every component is still server-generated, and a
+  half-written replacement can no longer land on top of the photo it was replacing.
+- **The order of a replacement is fixed, and the domain enforces it by having no other order.**
+  `MomentAsset.Replace` returns the storage key it displaced rather than deleting anything: the row
+  is committed first, and only then are the old bytes removed. The reverse order means a failed
+  commit leaves a Moment pointing at a file that no longer exists. One is a broken Moment; the
+  other is a file nobody points at, which a sweep can find.

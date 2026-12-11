@@ -1,0 +1,250 @@
+using MomentPath.Domain.Common;
+using MomentPath.Domain.Moments;
+
+namespace MomentPath.Domain.UnitTests.Moments;
+
+/// <summary>
+/// Tests for the stored asset: the format whitelist, the size and duration bounds, and the
+/// replacement rule.
+/// </summary>
+/// <remarks>
+/// The duration check is M-03 and is the one limit a client could otherwise lie its way past, so
+/// it is tested at the boundary in both directions. The storage-key checks are tripwires: the key
+/// is server-generated today, and these are what will catch the day somebody adds an overload that
+/// takes a filename from a request.
+/// </remarks>
+public sealed class MomentAssetTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 11, 10, 0, 0, TimeSpan.Zero);
+
+    private static readonly Guid MomentId = Guid.CreateVersion7();
+
+    private static MomentAsset Photo(string key = "2026/12/abc/one.jpg") =>
+        MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            key,
+            2_048,
+            null,
+            MediaUploadVerdict.Free,
+            Now);
+
+    private static MomentAsset Video(TimeSpan? duration = null) =>
+        MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Video,
+            "2026/12/abc/one.mp4",
+            2_048,
+            duration ?? TimeSpan.FromSeconds(10),
+            MediaUploadVerdict.RequiresAd,
+            Now);
+
+    [Fact]
+    public void Create_DerivesTheContentTypeFromTheKind()
+    {
+        // Derived rather than stored, so a row can never claim a content type its kind
+        // contradicts - and nothing a client sent ends up being served back as a header.
+        Assert.Equal("image/jpeg", Photo().ContentType);
+        Assert.Equal("video/mp4", Video().ContentType);
+    }
+
+    [Fact]
+    public void Create_KeepsTheTierTheUploadWasChargedTo()
+    {
+        Assert.Equal(MediaUploadVerdict.Free, Photo().UploadTier);
+        Assert.Equal(MediaUploadVerdict.RequiresAd, Video().UploadTier);
+    }
+
+    [Fact]
+    public void Create_RefusesATierThatIsNotOneAnUploadCanHaveHappenedUnder()
+    {
+        // AtCapacity is a refusal, not a tier. An asset recording it would be an asset that was
+        // never allowed to exist.
+        Assert.Throws<DomainException>(() => MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            2_048,
+            null,
+            MediaUploadVerdict.AtCapacity,
+            Now));
+    }
+
+    [Fact]
+    public void Create_RefusesAPhotoCarryingADuration()
+    {
+        Assert.Throws<DomainException>(() => MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            2_048,
+            TimeSpan.FromSeconds(3),
+            MediaUploadVerdict.Free,
+            Now));
+    }
+
+    [Fact]
+    public void Create_RefusesAVideoWithNoDuration()
+    {
+        // Not defaulted to zero or waved through: an unknown duration means M-03 was not checked,
+        // and a limit that is not checked is not a limit.
+        Assert.Throws<DomainException>(() => MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Video,
+            "2026/12/abc/one.mp4",
+            2_048,
+            null,
+            MediaUploadVerdict.Free,
+            Now));
+    }
+
+    [Fact]
+    public void Create_AcceptsAVideoOfExactlyTheMaximumDuration()
+    {
+        var asset = Video(MomentLimits.MaxVideoDuration);
+
+        Assert.Equal(MomentLimits.MaxVideoDuration, asset.Duration);
+    }
+
+    [Fact]
+    public void Create_RefusesAVideoAMillisecondOverTheMaximum()
+    {
+        var exception = Assert.Throws<DomainException>(
+            () => Video(MomentLimits.MaxVideoDuration + TimeSpan.FromMilliseconds(1)));
+
+        Assert.Contains("15 seconds", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Create_RefusesAVideoOfNoLength()
+    {
+        Assert.Throws<DomainException>(() => Video(TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void Duration_SurvivesTheTripThroughMilliseconds()
+    {
+        var asset = Video(TimeSpan.FromMilliseconds(14_987));
+
+        Assert.Equal(14_987, asset.DurationMilliseconds);
+        Assert.Equal(TimeSpan.FromMilliseconds(14_987), asset.Duration);
+    }
+
+    [Fact]
+    public void Create_RefusesAnEmptyFile()
+    {
+        Assert.Throws<DomainException>(() => MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            0,
+            null,
+            MediaUploadVerdict.Free,
+            Now));
+    }
+
+    [Fact]
+    public void Create_AppliesADifferentSizeCeilingToEachKind()
+    {
+        Assert.Equal(MomentLimits.MaxPhotoBytes, MomentAsset.MaxBytesFor(MomentMediaKind.Photo));
+        Assert.Equal(MomentLimits.MaxVideoBytes, MomentAsset.MaxBytesFor(MomentMediaKind.Video));
+
+        // A video-sized photo is refused even though the same byte count is fine for a video.
+        Assert.Throws<DomainException>(() => MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            MomentLimits.MaxPhotoBytes + 1,
+            null,
+            MediaUploadVerdict.Free,
+            Now));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("/2026/12/abc/one.jpg")]
+    [InlineData("2026/../../windows/one.jpg")]
+    [InlineData("2026\\12\\abc\\one.jpg")]
+    [InlineData("C:/Moment_Files/one.jpg")]
+    [InlineData("one.jpg:$DATA")]
+    public void Create_RefusesAStorageKeyThatIsNotAPlainRelativePath(string key)
+    {
+        Assert.Throws<DomainException>(() => Photo(key));
+    }
+
+    [Fact]
+    public void Replace_PointsAtTheNewBytesAndNamesTheOld()
+    {
+        var asset = Photo("2026/12/abc/one.jpg");
+        var later = Now.AddMinutes(5);
+
+        var displaced = asset.Replace(
+            MomentMediaKind.Photo,
+            "2026/12/abc/two.jpg",
+            4_096,
+            null,
+            MediaUploadVerdict.RequiresAd,
+            later);
+
+        Assert.Equal("2026/12/abc/one.jpg", displaced);
+        Assert.Equal("2026/12/abc/two.jpg", asset.StorageKey);
+        Assert.Equal(4_096, asset.ByteSize);
+        Assert.Equal(MediaUploadVerdict.RequiresAd, asset.UploadTier);
+        Assert.Equal(later, asset.UpdatedAt);
+        Assert.Equal(Now, asset.StoredAt);
+    }
+
+    [Fact]
+    public void Replace_KeepsTheRowsIdentity()
+    {
+        var asset = Photo();
+        var id = asset.Id;
+
+        asset.Replace(
+            MomentMediaKind.Photo,
+            "2026/12/abc/two.jpg",
+            4_096,
+            null,
+            MediaUploadVerdict.Free,
+            Now);
+
+        // The row is mutated rather than swapped, which is what keeps "one asset per Moment" true
+        // at every instant instead of only between statements.
+        Assert.Equal(id, asset.Id);
+    }
+
+    [Fact]
+    public void Replace_RefusesToWriteOverTheFileItIsReplacing()
+    {
+        var asset = Photo("2026/12/abc/one.jpg");
+
+        // A new name per stored file is what stops a half-written replacement landing on top of a
+        // good photo.
+        var exception = Assert.Throws<DomainException>(() => asset.Replace(
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            4_096,
+            null,
+            MediaUploadVerdict.Free,
+            Now));
+
+        Assert.Contains("new key", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Replace_StillAppliesEverySizeAndDurationRule()
+    {
+        var asset = Photo();
+
+        Assert.Throws<DomainException>(() => asset.Replace(
+            MomentMediaKind.Video,
+            "2026/12/abc/two.mp4",
+            4_096,
+            TimeSpan.FromMinutes(1),
+            MediaUploadVerdict.Free,
+            Now));
+
+        Assert.Equal(MomentMediaKind.Photo, asset.Kind);
+    }
+}

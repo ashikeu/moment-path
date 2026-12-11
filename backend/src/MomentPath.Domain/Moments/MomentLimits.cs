@@ -62,6 +62,31 @@ public static class MomentLimits
     public const int MaxTextGraphemes = 2_000;
 
     /// <summary>
+    /// The largest photo the server will store.
+    /// </summary>
+    /// <remarks>
+    /// <strong>Not a user rule.</strong> No approved rule bounds a file's size, but something must:
+    /// an unbounded upload endpoint is a way to fill a disk, and media is already expected to be
+    /// the dominant running cost (R-06). 12 MiB is roughly twice a 12-megapixel JPEG at full
+    /// quality, so it refuses nothing a phone camera produces while refusing anything that is not
+    /// a photograph. See I-35.
+    /// </remarks>
+    public const long MaxPhotoBytes = 12L * 1024 * 1024;
+
+    /// <summary>
+    /// The largest video the server will store.
+    /// </summary>
+    /// <remarks>
+    /// <strong>Not a user rule either.</strong> 15 seconds of 1080p30 at a phone's usual bitrate is
+    /// around 30 MB, and the same 15 seconds in 4K is around 90 MB. 64 MiB therefore accepts the
+    /// capture quality the app will actually request and refuses a 4K recording, which means the
+    /// app must cap its own capture resolution rather than discover this limit at upload time. A
+    /// size ceiling is not a substitute for the duration check: the duration is the user's rule
+    /// (M-03) and is read from the file itself. See I-35.
+    /// </remarks>
+    public const long MaxVideoBytes = 64L * 1024 * 1024;
+
+    /// <summary>
     /// How far ahead of the server clock a device's capture time may be.
     /// </summary>
     /// <remarks>
@@ -72,5 +97,6 @@ public static class MomentLimits
     /// </remarks>
     public static readonly TimeSpan MaxCaptureClockSkewAhead = TimeSpan.FromHours(24);
 
-    public const int ClientIdMaxLength = 64;
+    /// <summary>The device-identifier length limit, shared with every other tier.</summary>
+    public const int ClientIdMaxLength = Common.ClientIdentifier.MaxLength;
 }

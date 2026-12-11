@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-11-27.
+Last updated 2026-12-11 (Phase 5, part 2).
 
 ---
 
@@ -581,9 +581,9 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: in progress. The domain tier is built and tested; nothing above it exists yet.**
+**Status: in progress. The domain tier is complete and tested; nothing above it exists yet.**
 
-### Built so far (2026-12-02)
+### The domain tier, built 2026-12-02 (part 1)
 
 | Piece | What it does |
 |---|---|
@@ -646,11 +646,112 @@ was run to get the real numbers before the C# changed, and again to settle the e
 of those numbers are now fixtures. The residual risk - two Unicode implementations drifting apart -
 is **I-32**, mitigated by those fixtures rather than assumed away.
 
+### The aggregate, added 2026-12-11 (part 2)
+
+| Piece | What it does |
+|---|---|
+| `Moment` | One occasion at a place: text, one file, or both - never nothing |
+| `MomentAsset` | The one photo or video, where its bytes are, and which tier paid for it |
+| `MomentMediaFormat` | The whitelist: `image/jpeg` and `video/mp4`, with the extension chosen by the server |
+| `MomentEnums` | The three privacy levels, and the two kinds of media |
+| `ClientIdentifier` | The device-identifier rule, moved out of `Journey` now that two tiers need it |
+| `MomentLocation` | Gains a replacement verdict and a replacement registration |
+
+**85 new domain tests, all passing.** Backend total: **487** (291 domain, 128 application, 68 API),
+0 failures, build clean with 0 warnings.
+
+### One file per Moment, and the collection that was not written
+
+A Moment carries **at most one** photo or video, plus optional text. D-50 makes a capture one
+photo and D-49 makes a revisit a new Moment at the same anchor, so the only way a Moment could
+hold several files is if something imported them - which M-01 forbids. A collection would have
+cost nothing today and would eventually have been the way five photos ended up on one Moment, at
+which point the ceiling of five per *location* is satisfied in the code and broken in fact. It is
+one-to-one, with a unique index to come.
+
+**A Moment never carries nothing**, and that is an invariant checked at construction rather than a
+validation somewhere. It is only possible because the bytes arrive as a draft and the Moment builds
+its own asset row: a "create then attach" pair would have made the invariant a rule somebody has to
+remember. The consequence is a product rule in its own right - removing the only thing in a Moment
+is refused, and the user is told to delete the Moment instead. Deleting it for them would be a
+surprise; an empty row would be a lie.
+
+### The question D-52 left open is now answered, in four outcomes rather than two
+
+D-52 permits an edit only while the user is still inside the Moment's 100 m radius, and said the
+check "needs a current fix, which may be stale, absent or inaccurate". D-59 settles it:
+
+| Outcome | When |
+|---|---|
+| Permitted | inside the radius, with a fix good enough to say so |
+| `OutsideRadius` | a good fix, too far away - the Moment is frozen to deletion |
+| `FixTooInaccurate` | a real fix whose accuracy is worse than 100 m |
+| `InvalidFix` | not usable numbers at all |
+
+**No fix at all is refused one tier up**, where the absence is visible: an edit permitted on a
+missing fix is an edit permitted anywhere, which is the whole rule gone.
+
+Two things in that are decisions rather than transcription, and both are the stricter reading:
+
+- **The radius is measured from the Moment, not from the anchor.** The anchor can be a full 100 m
+  away, so measuring from it would permit edits 200 m from where the thing actually happened.
+- **A fix vaguer than the radius is refused.** A fix accurate to 400 m cannot place anybody inside
+  a 100 m circle however close its coordinates look, and accepting it would make the rule
+  enforceable only against users whose phones happen to know where they are. The boundary is
+  inclusive at exactly 100 m, which is where urban fixes sit.
+
+Deletion is never location-checked, and a test asserts it from 5 km away. **Visibility is not
+frozen either, which is a reading and is flagged as one (I-34):** the rule protects the record from
+being rewritten, and a user who cannot unshare from where they are is trapped with a published
+Moment they regret.
+
+### The limit a client could have lied its way past
+
+M-03 caps a video at 15 seconds **server-side**. A duration taken from the request body is not a
+server-side limit - it is a client-side limit with a server-shaped hole in it, and the hole is the
+one that stores a ten-minute video as "15 seconds". D-60 settles that the duration is read from the
+MP4's own `mvhd` header, which needs no transcoder and no new dependency, and the domain refuses a
+video with no duration rather than defaulting it to zero - so no path stores a video nobody
+measured. The reader itself belongs with the code that holds the bytes, in the media tier.
+
+The whitelist is two content types, and the shortness is the point: every byte of media here comes
+from the app's own camera, which produces JPEG and MP4. `image/svg+xml` is the sharpest thing the
+list keeps out, because an SVG is a document that can carry script and it would be stored as an
+image and served as one. The **extension is chosen by the server**, never taken from the request,
+because it becomes a real name on a real filesystem (D-53) - and never using a client string is
+stronger than escaping one.
+
+### Two figures here are engineering's rather than the user's, and they say so
+
+12 MiB a photo, 64 MiB a video (I-35). No approved rule bounds a file's size and something must, or
+the upload endpoint is a way to fill a disk. 64 MiB accepts 15 seconds of 1080p30 and refuses 15
+seconds of 4K, **which means the app must cap its own capture resolution** rather than let a user
+discover the limit after recording.
+
+### Four questions raised, none of them invented work
+
+| ID | Question |
+|---|---|
+| **I-36** | **P1.** M-03 grants a video entitlement for 3 rewarded ads; D-49 says every upload past the free two costs an ad, "photo/video", with no separate entitlement. Unreconciled. The code follows D-49. **This blocks video capture and nothing else** |
+| I-33 | Does replacing a photo draw on the free tier, or always cost an ad? D-52's wording attaches an ad to a reupload; its own gloss says "under the same allowance as a new upload". The code follows the gloss |
+| I-34 | Does the edit freeze cover visibility? The code says no |
+| I-35 | The two size ceilings above |
+
 ### Still to build
 
 The application and infrastructure tiers (`IMomentStore`, `MomentService`, `IMediaStore` against
-`C:\Moment_Files`), the EF schema and migration, the API endpoints, and the whole Flutter capture
-flow. **I-28, I-29 and I-30 are closed**, so nothing is blocked.
+`C:\Moment_Files` with the `mvhd` duration reader), the EF schema and migration, the API endpoints,
+and the whole Flutter capture flow. **I-28, I-29 and I-30 are closed**, so the photo and text paths
+are unblocked; **video capture waits on I-36**, which is a question about what a video costs and
+not about how it is stored.
+
+Two things are deliberately absent from the schema rather than forgotten. There is **no soft-delete
+column**, because nothing yet reads a deleted Moment and a deleted-but-present row is how a deletion
+fails to propagate (M-07). There is **no public approximated coordinate**, because A-02 computes it
+at publish time against a server secret and stores it immutably, and there is no public surface
+until Globe - so one computed now would be a value nothing can read, derived from a secret nobody
+has chosen. Public Moments created before Globe exists will need it backfilled, which is a
+migration rather than a redesign (D-58).
 
 **Both blockers were resolved by the user on 2026-12-02**, before any of the phase was built:
 

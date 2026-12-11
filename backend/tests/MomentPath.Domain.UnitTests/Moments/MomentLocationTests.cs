@@ -315,4 +315,77 @@ public sealed class MomentLocationTests
 
         Assert.Equal(later, location.UpdatedAt);
     }
+
+    // ---- Replacing one file with another (D-52) ----
+
+    [Fact]
+    public void Replacement_IsNeverRefusedForCapacity()
+    {
+        // The case NextUploadVerdict gets wrong, and the reason replacement has its own verdict: a
+        // user holding five photos may always swap one, because the swap gives a slot back before
+        // it takes one.
+        var location = WithCapacityFull();
+
+        Assert.Equal(MediaUploadVerdict.AtCapacity, location.NextUploadVerdict());
+        Assert.Equal(MediaUploadVerdict.RequiresAd, location.NextReplacementVerdict());
+
+        var verdict = location.RegisterMediaReplacement(adWasVerified: true, Now);
+
+        Assert.Equal(MediaUploadVerdict.RequiresAd, verdict);
+        Assert.Equal(MomentLimits.MaxStoredMediaPerLocation, location.StoredMediaCount);
+    }
+
+    [Fact]
+    public void Replacement_LeavesTheStoredCountAloneAndStillSpendsTheFreeTier()
+    {
+        var location = Create();
+
+        location.RegisterMediaUpload(adWasVerified: false, Now);
+
+        Assert.Equal(1, location.StoredMediaCount);
+        Assert.Equal(1, location.FreeUploadsUsed);
+
+        // One file replaced one file, so the stored count cancels out; an upload happened, so the
+        // free tier is spent. That asymmetry is D-49's rule rather than an oversight.
+        var verdict = location.RegisterMediaReplacement(adWasVerified: false, Now);
+
+        Assert.Equal(MediaUploadVerdict.Free, verdict);
+        Assert.Equal(1, location.StoredMediaCount);
+        Assert.Equal(2, location.FreeUploadsUsed);
+    }
+
+    [Fact]
+    public void Replacement_CostsAnAdOnceTheFreeTierIsSpent()
+    {
+        var location = WithFreeTierSpent();
+
+        Assert.Throws<DomainException>(
+            () => location.RegisterMediaReplacement(adWasVerified: false, Now));
+
+        Assert.Equal(MediaUploadVerdict.RequiresAd,
+            location.RegisterMediaReplacement(adWasVerified: true, Now));
+    }
+
+    [Fact]
+    public void Replacement_IsRefusedWhenThereIsNothingStoredToReplace()
+    {
+        Assert.Throws<DomainException>(
+            () => Create().RegisterMediaReplacement(adWasVerified: true, Now));
+    }
+
+    [Fact]
+    public void Replacement_DoesNotRefillTheFreeTierEither()
+    {
+        // The loophole, checked on this path too: if a replacement refunded the removal, swapping
+        // the same photo repeatedly would be free for ever.
+        var location = WithFreeTierSpent();
+
+        for (var i = 0; i < 5; i++)
+        {
+            location.RegisterMediaReplacement(adWasVerified: true, Now);
+        }
+
+        Assert.Equal(0, location.FreeUploadsRemaining);
+        Assert.Equal(MediaUploadVerdict.RequiresAd, location.NextReplacementVerdict());
+    }
 }

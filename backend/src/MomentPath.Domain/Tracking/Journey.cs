@@ -20,7 +20,8 @@ namespace MomentPath.Domain.Tracking;
 /// </summary>
 public sealed class Journey
 {
-    public const int ClientIdMaxLength = 64;
+    /// <summary>The device-identifier length limit, which is shared with every other tier.</summary>
+    public const int ClientIdMaxLength = ClientIdentifier.MaxLength;
     public const int ProfileNameMaxLength = 32;
 
     /// <summary>
@@ -133,37 +134,11 @@ public sealed class Journey
     /// Validates a device-generated identifier.
     /// </summary>
     /// <remarks>
-    /// These identifiers appear in URLs and in a unique index, so the character set is restricted
-    /// rather than trusted. Letters, digits, hyphen and underscore cover a GUID in any format and
-    /// nothing else.
+    /// Kept here as the tracking tier's entry point to <see cref="ClientIdentifier"/>, which holds
+    /// the rule itself now that Moments need the same one.
     /// </remarks>
-    public static string NormaliseClientId(string? value, string what)
-    {
-        var trimmed = (value ?? string.Empty).Trim();
-
-        if (trimmed.Length == 0)
-        {
-            throw new DomainException($"A client {what} identifier is required.");
-        }
-
-        if (trimmed.Length > ClientIdMaxLength)
-        {
-            throw new DomainException(
-                $"A client {what} identifier may not exceed {ClientIdMaxLength} characters.");
-        }
-
-        foreach (var character in trimmed)
-        {
-            if (!char.IsAsciiLetterOrDigit(character) && character != '-' && character != '_')
-            {
-                throw new DomainException(
-                    $"A client {what} identifier may contain only letters, digits, hyphens and " +
-                    "underscores.");
-            }
-        }
-
-        return trimmed;
-    }
+    public static string NormaliseClientId(string? value, string what) =>
+        ClientIdentifier.Normalise(value, what);
 
     /// <summary>
     /// Pauses recording. Pausing an already-paused journey is a no-op rather than an error,

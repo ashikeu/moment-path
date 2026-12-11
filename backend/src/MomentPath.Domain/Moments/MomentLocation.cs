@@ -216,6 +216,69 @@ public sealed class MomentLocation
     }
 
     /// <summary>
+    /// What swapping an existing photo or video here would cost.
+    /// </summary>
+    /// <remarks>
+    /// Never <see cref="MediaUploadVerdict.AtCapacity"/>, and that is the whole reason this is
+    /// separate from <see cref="NextUploadVerdict"/>: a replacement gives a slot back before it
+    /// takes one, so the ceiling cannot be in the way. A user holding five photos at a place may
+    /// always swap one - behind an ad - and <see cref="NextUploadVerdict"/> would tell them
+    /// otherwise.
+    /// </remarks>
+    public MediaUploadVerdict NextReplacementVerdict() =>
+        FreeUploadsUsed < MomentLimits.FreeMediaUploadsPerLocation
+            ? MediaUploadVerdict.Free
+            : MediaUploadVerdict.RequiresAd;
+
+    /// <summary>
+    /// Records one stored photo or video being swapped for another (D-52).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// One method rather than a call to <see cref="RegisterMediaRemoved"/> followed by a call to
+    /// <see cref="RegisterMediaUpload"/>, because the order of those two is load-bearing: removing
+    /// first frees the slot the upload needs, and doing it the other way round refuses a
+    /// replacement at the ceiling. A caller cannot get the order wrong if there is no order to get
+    /// wrong.
+    /// </para>
+    /// <para>
+    /// It draws on the same allowance as any other upload, so a replacement is free while the free
+    /// tier lasts and costs an ad afterwards. <strong>That is a reading of D-52</strong>, whose
+    /// wording attaches an ad to a reupload without saying what happens to someone who replaces
+    /// their first photo before the two free uploads are spent; the decision's own gloss - "under
+    /// the same allowance as a new upload" - is what it is read against. See I-33.
+    /// </para>
+    /// </remarks>
+    public MediaUploadVerdict RegisterMediaReplacement(bool adWasVerified, DateTimeOffset now)
+    {
+        if (StoredMediaCount == 0)
+        {
+            throw new DomainException("This location holds no media to replace.");
+        }
+
+        var verdict = NextReplacementVerdict();
+
+        if (verdict == MediaUploadVerdict.RequiresAd && !adWasVerified)
+        {
+            throw new DomainException(
+                "The free allowance for this location is used up, so replacing this needs a " +
+                "rewarded ad.");
+        }
+
+        if (verdict == MediaUploadVerdict.Free)
+        {
+            FreeUploadsUsed++;
+        }
+
+        // The two counters move in opposite directions and cancel: the stored count is unchanged
+        // because one file replaced one file, while the free tier is spent because an upload
+        // happened. That asymmetry is D-49's rule, not an oversight.
+        UpdatedAt = now;
+
+        return verdict;
+    }
+
+    /// <summary>
     /// Records media being deleted from here, freeing a stored slot.
     /// </summary>
     /// <remarks>
