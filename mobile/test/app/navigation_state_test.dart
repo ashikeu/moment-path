@@ -7,6 +7,8 @@ import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/data/local/dao/outbox_dao.dart';
 import 'package:moment_path/data/local/providers.dart';
 
+import 'package:moment_path/features/moments/state/moment_providers.dart';
+
 import '../support/auth_test_doubles.dart';
 import '../support/tracking_test_doubles.dart';
 
@@ -30,9 +32,10 @@ void main() {
 
   /// Pumps the real app with navigation as the only thing under test.
   ///
-  /// The outbox counts stream is overridden with a fixed value. A navigation test has no
-  /// business depending on the database, and the live drift query stream keeps a cleanup timer
-  /// alive past the end of a widget test. The DAO has its own dedicated tests.
+  /// The outbox counts and the captured Moments are overridden with fixed values. A navigation
+  /// test has no business depending on the database, and a live drift query stream keeps a
+  /// cleanup timer alive past the end of a widget test. Both DAOs have their own dedicated tests,
+  /// and Your Moment's list has `moment_panel_test.dart`.
   Future<void> pumpApp(
     WidgetTester tester, {
     OutboxCounts counts = const OutboxCounts(pending: 0, inFlight: 0, terminal: 0),
@@ -43,6 +46,13 @@ void main() {
           databaseProvider.overrideWithValue(database),
           initialApiBaseUrlOverrideProvider.overrideWithValue(null),
           outboxCountsProvider.overrideWith((ref) => Stream.value(counts)),
+
+          // Your Moment is half of the default screen, so these tests mount its list. Same
+          // reason as above: it watches a drift query stream, and cancelling one posts a timer
+          // that outlives the test.
+          capturedMomentsProvider.overrideWith(
+            (ref) => Stream.value(const <CapturedMoment>[]),
+          ),
 
           // These tests are about navigation, so the session is fixed as signed in. Without
           // this the router would correctly redirect every one of them to the sign-in screen.

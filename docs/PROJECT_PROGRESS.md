@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-11 (Phase 5, part 6).
+Last updated 2026-12-12 (Phase 5, part 7).
 
 ---
 
@@ -581,9 +581,10 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: in progress. The backend is complete and tested, and so is the device's data tier -
-a Moment can be captured, stored, queued, delivered, refused or deleted, all of it under test.
-What remains is the camera and the screens, and the two product questions that bound them.**
+**Status: in progress. The backend, the device's data tier, the camera and the capture and list
+screens are all built and tested - a Moment can now be taken on a phone, captioned, stored,
+queued, delivered, refused or deleted, all of it under test. What remains is the viewer, and the
+two product questions that bound the edges of the feature.**
 
 ### The domain tier, built 2026-12-02 (part 1)
 
@@ -1098,7 +1099,148 @@ the service to force a failure - and drift did not fail, so the capture succeede
 asserting cleanup that never ran. It now uses a store whose write throws. Worth recording because a
 test that passes for the wrong reason is worse than no test: it is a claim nobody will re-check.
 
-### Still to build
+### The camera and the screens, added 2026-12-12 (part 7)
+
+| Piece | What it does |
+|---|---|
+| `MomentCamera` | The camera behind an interface: open, preview, photo, record, stop |
+| `PluginMomentCamera` | The real one. The plugin's lifecycle and **no product decisions at all** |
+| `MomentCaptureController` | The place, the allowance, the shutter, the 15-second cap, the caption, the save |
+| `MomentCaptureScreen` | Capture: preview, retake, the grapheme counter, the sharing choice |
+| `MomentPanel` | Your Moment: this device's captures, each saying where it actually stands |
+| `Routes.momentCapture` | A child route of the Moment and Path branch, not a top-level push |
+| `camera: ^0.12.2` | The one new package, with `CAMERA` and `RECORD_AUDIO` declared in the app's own manifest |
+
+**59 new tests - 25 on the controller, 18 on the capture screen, 16 on the list. Flutter total:
+462**, 0 failures, `flutter analyze` clean. The backend is unchanged at 636, so the project now has
+**1,098 tests**.
+
+### The picker that is not there, and the test that keeps it that way
+
+M-01 is a camera-only rule and **the server cannot enforce it**: a photograph taken on this phone
+and one chosen from its gallery are the same JPEG, byte for byte. The only place that rule can be
+kept is the absence of a picker in the app, which makes it the one requirement in this project held
+by something *not* being written.
+
+So it is asserted rather than remembered. A test looks for a gallery button, a file button, a
+"Choose", an "Upload" and four plausible icons on the capture screen, and a second looks for an
+"import" on the list. They pass today by finding nothing, and the day somebody adds a picker they
+fail with the requirement's name on them. A comment would not have done that.
+
+### Two faults these screens had, and only one of them was in a test
+
+**The shutter was below the fold.** With the controls at the end of one long scroll, a preview tall
+enough to frame a photograph in put the shutter at **y = 1,376 on an 800x600 surface** - so the
+first thing a user had to do on the capture screen was scroll down to find out how to capture, and
+the caption and the save button were further down still. The controls are now pinned below the
+scroll view, where every camera puts them and where nothing above can push them anywhere, and the
+preview has a height ceiling so the picture and the caption are on screen together.
+
+Two things about how that was found are worth recording. The widget tests were **run on an
+800x600 surface, which is a shape no phone has** - wider than it is tall, which is exactly the
+shape that makes a full-width preview short enough to hide this. They now run on a phone-shaped
+surface, and a test asserts that the shutter and the save button are inside it without scrolling,
+with the old coordinate in its comment. And the fault was reported as eleven unrelated-looking
+failures - "could not find caption", "found 0 widgets with key save-moment" - because a `ListView`
+does not build what is off screen. **A missing widget and an unreachable widget look identical to
+a finder**, and the instinct to reach for a bigger test surface would have made all eleven pass
+while leaving the screen broken.
+
+**A cancelled drift stream stalled the whole suite.** Cancelling a drift query stream posts a
+zero-duration `Timer`. If the `ProviderScope` is only unmounted by the framework's own end-of-test
+frame, that timer is created with no pump left to run it: `flutter_test` fails the test for a
+pending timer and then **the rest of the file never runs** - sixteen tests reported as "did not
+complete" after a five-minute stall. The list tests now take their tree down inside the test and
+pump with a duration, because `pump()` with no argument schedules a frame without advancing the
+fake clock and leaves a zero-duration timer exactly as pending as it was.
+
+That one also reached backwards. `MomentPanel` watches a drift stream and Your Moment is half of
+the default screen, so **two pre-existing navigation tests started failing** the moment the panel
+replaced its placeholder - and `navigation_state_test.dart` already had the same override for the
+outbox stream, with a comment explaining this exact trap. The new stream is overridden the same
+way, for the reason already written in that file: a navigation test has no business depending on
+the database.
+
+Both of these are the reason the whole suite went from appearing to hang for twenty minutes to
+**passing 462 tests in 41 seconds**.
+
+### The camera is an interface because no test can open a camera
+
+`MomentCamera` exposes a preview *widget*, which is an odd shape for something called a service and
+is the honest one: the plugin's preview is a platform view only it can build, and an interface
+handing back a texture id would leak everything and hide nothing.
+
+The split is where the value is. `PluginMomentCamera` holds the plugin's lifecycle and decides
+nothing; the cap, the retake, the allowance and the stages live above it, where a fake camera that
+writes real files can drive all of them. Without that line, the capture screen would be a screen
+with no tests - and the things worth testing on it are the fifteen-second cap, the retake path and
+what happens when there is no camera at all, none of which are about the plugin.
+
+**Resolution is capped at `ResolutionPreset.medium`, and that is I-35 showing up as a product
+decision.** The ceilings are 12 MiB a photo and 64 MiB a video; a modern sensor at full resolution
+can exceed both, which would turn "take a photo" into "watch an upload fail" - after the moment has
+passed. A smaller frame also uploads on the connection a phone outdoors actually has.
+
+### Fifteen seconds is enforced by stopping, not by refusing
+
+The app stops the recording itself at the limit and shows a **countdown** rather than a stopwatch,
+because the limit is the thing the user has to plan around. The alternative - let it run and refuse
+the clip afterwards - throws away a recording of something that has already happened, and no retake
+brings that back. The server still reads the real length out of the file's own container (D-60) and
+its answer is the one M-03 is applied to; the app's figure is its own stopwatch, so the review
+screen says "about 7.4 seconds" rather than claiming a measurement it did not make.
+
+### The allowance is said before the shutter, including when it is not known
+
+Four states, because a truthful screen has to do something different in each: free uploads left,
+an ad needed, the place full, and **not known**. The last one matters most. The allowance is advice
+(D-66) and nothing in the capture path consults it, so when the request fails the screen says the
+figure is unconfirmed and invites the capture anyway - it does not assert a number nobody gave it,
+and it does not withhold the camera over a number that decides nothing.
+
+That catch was widened from `ApiFailure` to anything at all while these tests were being fixed, and
+the reason is the point: **nothing about a figure the screen only displays should be able to stop a
+capture.** A narrower catch meant a parse failure or a bug in that one call took the camera down
+with it and lost a Moment.
+
+The ad state is also where the prototype's honesty is tested. There is no rewarded-ad provider
+(I-12), so a third upload at a place cannot succeed, and the banner says exactly that: both free
+uploads are used, ads are not available in this build, a photo here will be refused - **and a
+written Moment will not.** Saying "watch an ad" with no ad to watch would have been worse than
+saying nothing.
+
+### A refused permission had no way out, and now has one
+
+A comment claimed the no-camera banner sent the user to settings. It did not: for a refused
+permission the screen offered no action at all, which on Android is a dead end, because the system
+does not ask twice once somebody has chosen "don't allow". The banner now offers the app's settings
+page - reusing the tracking tier's `openAppSettings`, which opens *the app's* page and is not
+specific to location - and a test taps it and asserts the call. The retry button stays where
+retrying can work: a camera another app had taken. A device with no camera will not grow one, and
+is offered text instead.
+
+### What a video costs is unreconciled, and today it does not matter
+
+**I-36 is still open and video capture is built anyway**, which needs justifying rather than
+assuming. The question is whether a video is an ordinary upload under D-49 or carries M-03's own
+three-ad entitlement. Both readings agree completely inside the free tier, and outside it **neither
+can be reached**: no ad provider exists, so no upload past the free two succeeds under either
+answer. The divergence becomes real on the day an ad provider is chosen (I-12), and not before, so
+the capture surface is built and the charging question stays open where it belongs.
+
+### Still to build in this phase
+
+**The viewer.** Opening a Moment to see the photograph at full size, and the edit path - rewrite the
+caption, swap the file, change who can see it - which the API has had since part 5 and the device
+has deliberately kept off the queue: an edit is refused once the user leaves the place (D-52), so a
+queued edit delivered later from somewhere else would manufacture a failure and report it late.
+That is interactive work against endpoints that already exist and are tested.
+
+Nothing else in this part is waiting on a decision. The three things owed from earlier parts stand
+unchanged: the orphan sweep, EXIF stripping before any Moment is readable by anybody but its owner
+(M-06), and the two open questions above.
+
+### What part 6 recorded as still to build
 
 The camera and the screens: a camera-only capture surface with preview and retake, the live
 grapheme counter wired to the counter that now exists, the allowance shown before the shutter, a

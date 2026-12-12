@@ -32,6 +32,17 @@ abstract final class Routes {
   /// The full path to the history screen, for navigation calls.
   static const String journeyHistoryPath = '$momentAndPath/$journeyHistory';
 
+  /// The capture screen, pushed *inside* the Moment and Path branch.
+  ///
+  /// A child route for the same reason the journey history is one: a top-level push covers the
+  /// shell and disposes the branch, which would reset Your Path and the recording state while
+  /// somebody takes a photograph. Recording a journey and capturing a Moment are meant to happen
+  /// at the same time.
+  static const String momentCapture = 'capture';
+
+  /// The full path to the capture screen, for navigation calls.
+  static const String momentCapturePath = '$momentAndPath/$momentCapture';
+
   /// The full path to one journey, for navigation calls.
   static String journeyDetailPath(String clientJourneyId) =>
       '$journeyHistoryPath/${Uri.encodeComponent(clientJourneyId)}';

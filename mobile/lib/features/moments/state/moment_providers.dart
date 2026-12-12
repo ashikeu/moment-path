@@ -6,6 +6,7 @@ import '../../../data/local/app_database.dart';
 import '../../../data/local/providers.dart';
 import '../data/moment_dao.dart';
 import '../data/moment_media_store.dart';
+import '../service/moment_camera.dart';
 import '../service/moment_capture_service.dart';
 
 /// The directory captured media is kept in.
@@ -27,6 +28,16 @@ final momentMediaDirectoryProvider = Provider<Directory>((ref) {
 
 final momentMediaStoreProvider = Provider<MomentMediaStore>(
   (ref) => MomentMediaStore(ref.watch(momentMediaDirectoryProvider)),
+);
+
+/// The camera.
+///
+/// A provider so a widget test can supply one that does not need hardware: no test can open a
+/// real camera, and a capture screen written directly against the plugin would be a screen with
+/// no tests - including no test of the 15-second cap or the retake path, which are the rules worth
+/// testing on it.
+final momentCameraProvider = Provider<MomentCamera>(
+  (ref) => PluginMomentCamera(),
 );
 
 final momentDaoProvider = Provider<MomentDao>(

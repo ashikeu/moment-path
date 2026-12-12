@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 403 tests. No external dependencies.
+# Flutter: 462 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -35,10 +35,10 @@ that passes while the database is down tests nothing.
 
 ## 3. Flutter test files
 
-From Phase 5, `test/features/moments/` holds the capture data tier: the text contract with the
+From Phase 5, `test/features/moments/` holds the capture data tier - the text contract with the
 server, the draft rules, the on-device store, the media store, the capture service and the two
-outbox handlers. There are no widget tests for Moments yet, because there are no Moment screens
-yet.
+outbox handlers - and, from part 7, the capture controller, the capture screen and Your Moment's
+list.
 
 
 | File | Scope |
@@ -57,6 +57,9 @@ yet.
 | `test/features/tracking/tracking_sync_handlers_test.dart` | Which failures are worth retrying and which are not, plus recording what the server refused |
 | `test/features/tracking/tracking_formats_test.dart` | Distance and duration formatting, including never rendering negative time |
 | `test/features/tracking/path_panel_test.dart` | Your Path in each permission state, and what it says in each |
+| `test/features/moments/moment_capture_controller_test.dart` | The capture rules: the fix, the allowance, the 15-second cap, retake, no camera at all, and what is on the disk after a save |
+| `test/features/moments/moment_capture_screen_test.dart` | The capture screen: **no picker**, the allowance before the shutter, the grapheme counter, the controls on screen without scrolling |
+| `test/features/moments/moment_panel_test.dart` | Your Moment's list: the three sync states told apart, an unknown refusal code shown rather than hidden, deletion confirmed first |
 | `test/services/sync/outbox_worker_test.dart` | Delivery: strict ordering with a halt on retryable failure, stepping over terminal entries, the attempt limit, crash recovery, single-flight runs |
 | `test/features/tracking/background_survival_test.dart` | Surviving a restart: the guard that stops a service started with no open journey, a journey resuming into itself with the lost time as a gap, a stopped journey never resuming, and the readiness checklist in each state including that it states its own limits |
 
@@ -162,6 +165,63 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-12 (Phase 5, part 7)
+
+```
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  462 tests (59 new), in 41s
+dotnet test                    → unchanged: 636, 0 failures
+                                 (291 domain, 186 application, 51 infrastructure, 108 API)
+```
+
+**1,098 tests across the project.** The 59 new ones are the camera and the screens:
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `moment_capture_controller_test.dart` | 25 | The rules: the cap stops itself, no camera is not fatal, no fix is |
+| `moment_capture_screen_test.dart` | 18 | **That there is no picker**, and that the controls are reachable |
+| `moment_panel_test.dart` | 16 | Never showing a queued Moment as saved |
+
+### Two testing traps this part walked into, both worth knowing before the next screen
+
+**1. The default widget-test surface is 800x600, which is a shape no phone has.** It is wider than
+it is tall, and that is exactly the shape that hides a layout fault on a screen built around a
+camera preview: a full-width 3:4 preview is short on a landscape surface and taller than the screen
+on a portrait one. The capture tests now set a phone-shaped surface (1080x2340 at 2.625) and reset
+it in teardown, and one test asserts that the shutter and the save button are inside it without
+scrolling.
+
+The *way* the fault presented is the lesson. A `ListView` does not build what is off screen, so
+eleven tests failed with "could not find caption" and "found 0 widgets with key save-moment" -
+**a missing widget and an unreachable widget look identical to a finder.** The quick fix, a bigger
+test surface, would have turned all eleven green and left the screen unusable on a phone.
+
+**2. Cancelling a drift query stream posts a zero-duration `Timer`, and it can take a whole file
+down.** If a `ProviderScope` watching a drift stream is only unmounted by the framework's own
+end-of-test frame, the timer is created with no pump left to run it: `flutter_test` fails that test
+for a pending timer and **every later test in the file reports "did not complete"** after a long
+stall. This is what made `flutter test` appear to hang for twenty minutes.
+
+Two ways out, both now in use:
+
+* **Override the provider** with a plain `Stream.value`, where the test has no business touching
+  the database. `navigation_state_test.dart` already did this for the outbox counts, with a comment
+  explaining the trap, and now does it for the captured Moments too - which is how two
+  **pre-existing** navigation tests came to fail the moment `MomentPanel` replaced its placeholder.
+* **Take the tree down inside the test**, where the list itself is the thing under test:
+  `pumpWidget(SizedBox.shrink())` then `pump(Duration(milliseconds: 1))`. The duration is required -
+  `pump()` with no argument schedules a frame without advancing the fake clock and leaves a
+  zero-duration timer exactly as pending as it was. In `moment_panel_test.dart` this is a wrapper
+  every test goes through rather than a line each one remembers, because a test that forgets it
+  does not just fail itself.
+
+**A third, smaller one:** `scrollUntilVisible` insists on exactly one `Scrollable` and a screen with
+a `TextField` has two, since the field carries its own. Name the one a user would drag.
+
+**And a real file read needs real time.** `Image.file` resolves its bytes off a real disk, so the
+widget has to be *built inside* `tester.runAsync` for the read to complete at all - otherwise the
+error builder never runs and the test asserts against a frame the user never sees.
 
 ### Results actually observed on 2026-12-11 (Phase 5, part 6)
 

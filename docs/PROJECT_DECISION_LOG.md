@@ -1,6 +1,6 @@
 # Moment Path — Decision Log
 
-Durable record of significant decisions. Last updated 2026-11-25.
+Durable record of significant decisions. Last updated 2026-12-12.
 
 **Approval states used in this file:**
 `USER-APPROVED` · `AWAITING APPROVAL` (assistant recommendation, not yet decided) ·
@@ -1484,3 +1484,86 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   database class rather than an error, and the first real signal was four unrelated "undefined
   name" errors.
 
+
+---
+
+### D-68 - The capture screen keeps M-01 by omission, pins its own controls, and says what an upload will cost
+- **Date:** 2026-12-12
+- **Status:** implemented and tested. The camera, the capture screen and Your Moment's list;
+  the viewer and the edit path are still to come
+- **The camera-only rule is kept by the absence of a picker, and that absence is asserted.** M-01
+  forbids gallery and file import, and **the server cannot enforce it**: a photograph taken on this
+  phone and one chosen from its gallery are the same JPEG, byte for byte. So this is the one
+  requirement in the project held by something not being written, which makes a comment the wrong
+  instrument. Two tests look for a gallery button, a file button, a "Choose", an "Upload", four
+  plausible icons and an "import", and pass by finding none of them. The day somebody adds a
+  picker, those fail with the requirement's name attached.
+- **The camera sits behind an interface, and the interface hands back a widget.** That is an odd
+  shape for something called a service and it is the honest one: the plugin's preview is a platform
+  view only it can build, and an interface returning a texture id would leak everything and hide
+  nothing. The reason for the seam is not test convenience - it is that **no test can open a real
+  camera**, so a screen written directly against the plugin would be a screen with no tests at all,
+  including no test of the fifteen-second cap, the retake path, or what happens when there is no
+  camera. `PluginMomentCamera` holds the lifecycle and decides nothing; every product rule lives
+  above it.
+- **Capture resolution is capped at `ResolutionPreset.medium`, which is I-35 arriving as a product
+  decision.** The ceilings are 12 MiB a photo and 64 MiB a video; a modern sensor at full resolution
+  can exceed both, and a user who discovers that after the moment has passed has lost it. A smaller
+  frame also uploads on the connection a phone outdoors actually has.
+- **The fifteen-second limit is enforced by stopping, not by refusing.** The app stops the recording
+  itself at the limit and shows a countdown rather than a stopwatch, because the limit is the thing
+  the user has to plan around. Letting it run and refusing the clip afterwards throws away a
+  recording of something that has already happened, and no retake brings that back. The server still
+  measures the file's own container (D-60) and its answer is the one M-03 is applied to; the app's
+  figure is its own stopwatch, so the review screen says "about 7.4 seconds" rather than claiming a
+  measurement it did not make.
+- **The allowance is shown before the shutter, in four states rather than two.** Free uploads left,
+  an ad needed, the place full, and **not known**. The last is the one that needed deciding: the
+  allowance is advice (D-66) and nothing in the capture path consults it, so a failed request leaves
+  the screen saying the figure is unconfirmed and inviting the capture anyway. It neither asserts a
+  number nobody gave it nor withholds the camera over a number that decides nothing. For the same
+  reason the failure is caught **broadly rather than as `ApiFailure`**: nothing about a figure the
+  screen only displays should be able to stop a capture, and a narrower catch meant a bug in that
+  one call took the camera down with it.
+- **The ad state tells the truth about the prototype.** There is no rewarded-ad provider (I-12), so
+  the banner says both free uploads are used, ads are not available in this build, a photo here will
+  be refused - **and a written Moment will not**. "Watch an ad" with no ad to watch would be worse
+  than saying nothing.
+- **A refused camera permission leads to app settings.** Android does not ask twice once somebody
+  has chosen "don't allow", so a screen whose only answer is a retry button is a screen with no
+  answer: it was a dead end, and a comment claimed otherwise. The banner now opens the app's
+  settings page, reusing the tracking tier's `openAppSettings` - which opens *the app's* page and is
+  not specific to location. The retry button stays where retrying can work, which is a camera
+  another app had taken; a device with no camera will not grow one and is offered text instead.
+- **No camera and no fix are not the same kind of failure, and the screen treats them differently.**
+  Without a camera, text alone is still a Moment (M-04) and the screen says what is missing and
+  keeps working. Without a location fix, **nothing can be saved at all** - a Moment records where it
+  happened, and storing one at 0,0 or at the last known place would be a fabrication. One is a
+  reduced screen; the other is a refusal.
+- **The controls are pinned below the scroll view, and that is a correction.** With them at the end
+  of one long `ListView`, a preview tall enough to frame a photograph in put the shutter at
+  y = 1,376 on an 800x600 surface: the first thing a user had to do on the capture screen was scroll
+  down to find out how to capture. Controls now sit outside the scroll view where nothing above can
+  move them, the preview has a height ceiling so the picture and the caption are visible together,
+  and a test asserts both controls are on a phone-shaped screen without scrolling.
+- **The list shows this device's captures, not the server's.** A Moment is the user's whether or not
+  the upload has happened, and a list of only what the server confirmed would make a Moment captured
+  on a train vanish until the train reached a city. Which obliges it to say where each one stands
+  (M-08), so three states are shown and told apart - confirmed, on this device and waiting, and
+  refused with a reason - and the save button reads **"Save on this device"**, because that is the
+  promise being made. **A refusal code this build does not recognise is shown with the code rather
+  than hidden**, since a Moment that did not upload and cannot say why is still something its owner
+  is entitled to see; swallowing it would leave a tile saying "waiting" for ever.
+- **Deletion asks first.** It is the one operation the rules allow from anywhere at any time (D-52),
+  which makes it the one operation a mis-tap can complete. A dialog is cheap; the photograph is not.
+- **Capture is a child route of the Moment and Path branch, not a top-level push.** A top-level push
+  covers the shell and disposes the branch, which would reset Your Path and its recording state
+  while somebody takes a photograph - and recording a journey while capturing a Moment is the
+  product's central case, not an edge one.
+- **Video capture is built while I-36 is still open, and the argument for that is specific.** The
+  unreconciled question is whether a video is an ordinary upload under D-49 or carries M-03's own
+  three-ad entitlement. The two readings **agree completely inside the free tier**, and outside it
+  **neither is reachable**, because no ad provider exists and so no upload past the free two
+  succeeds under either answer. The divergence becomes real the day an ad provider is chosen, and
+  not before. Building the capture surface therefore pre-empts nothing; the charging question stays
+  open where it belongs.

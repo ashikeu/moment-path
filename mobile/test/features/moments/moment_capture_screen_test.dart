@@ -1,0 +1,434 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moment_path/data/local/app_database.dart';
+import 'package:moment_path/data/local/providers.dart';
+import 'package:moment_path/features/moments/data/moments_api.dart';
+import 'package:moment_path/features/moments/domain/moment.dart';
+import 'package:moment_path/features/moments/domain/moment_limits.dart';
+import 'package:moment_path/features/moments/presentation/moment_capture_screen.dart';
+import 'package:moment_path/features/moments/service/moment_camera.dart';
+import 'package:moment_path/features/moments/state/moment_providers.dart';
+import 'package:moment_path/features/tracking/service/location_permissions.dart';
+import 'package:moment_path/features/tracking/state/tracking_providers.dart';
+
+import '../../support/moment_test_doubles.dart';
+import '../../support/tracking_test_doubles.dart';
+
+/// Tests for the capture screen.
+///
+/// Three things are worth a widget test here rather than a controller test, and they are the ones
+/// a user would notice first: that the allowance is stated before the shutter rather than after,
+/// that the caption counter counts graphemes, and that **there is no way to choose a file from the
+/// gallery**. The last is a product rule the server cannot enforce (M-01) and is kept only by this
+/// screen not offering it, which makes its absence worth asserting.
+void main() {
+  late Directory mediaRoot;
+  late Directory cameraRoot;
+  late AppDatabase database;
+  late FakeMomentCamera camera;
+  late FixedLocationSource location;
+  late StubMomentsApi api;
+  late FakeLocationPermissions permissions;
+
+  MomentAllowance allowanceWith({
+    required MediaUploadVerdict verdict,
+    int freeRemaining = 2,
+    int stored = 0,
+  }) =>
+      MomentAllowance(
+        locationId: 'loc-1',
+        nextUpload: verdict,
+        nextReplacement: MediaUploadVerdict.free,
+        freeUploadsRemaining: freeRemaining,
+        storedMediaCount: stored,
+        capacityRemaining: MomentLimits.maxStoredMediaPerLocation - stored,
+        radiusMeters: 100,
+      );
+
+  setUp(() {
+    mediaRoot = Directory.systemTemp.createTempSync('capture_screen_media');
+    cameraRoot = Directory.systemTemp.createTempSync('capture_screen_camera');
+    database = AppDatabase(NativeDatabase.memory());
+    camera = FakeMomentCamera(directory: cameraRoot);
+    location = FixedLocationSource(fix: testFix());
+    api = StubMomentsApi(allowanceResult: allowanceWith(
+      verdict: MediaUploadVerdict.free,
+    ));
+    permissions = FakeLocationPermissions();
+  });
+
+  tearDown(() async {
+    await database.close();
+
+    for (final directory in [mediaRoot, cameraRoot]) {
+      try {
+        if (directory.existsSync()) {
+          directory.deleteSync(recursive: true);
+        }
+      } on FileSystemException {
+        // The operating system owns the temporary directory.
+      }
+    }
+  });
+
+  /// Gives the test a phone-shaped screen instead of the default 800x600.
+  ///
+  /// Worth doing deliberately rather than accepting the default: 800x600 is a shape no phone has,
+  /// and a capture screen is the one place in this app where what fits on screen *is* the
+  /// requirement. The default surface is wider than it is tall, which makes a full-width camera
+  /// preview short enough to hide a layout fault that a real device would show immediately.
+  void usePhoneScreen(WidgetTester tester) {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 2.625;
+
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
+
+  /// Scrolls the screen until [finder] is on it.
+  ///
+  /// The caption and the sharing choice sit below the preview in a `ListView`, which does not
+  /// build what is off screen, so a finder for them legitimately finds nothing until they are
+  /// scrolled to - which is what a user does too. **The shutter and the save button need none of
+  /// this**, because they are pinned outside the scroll view, and a test here that suddenly had
+  /// to scroll to reach them would be reporting a regression rather than a layout preference.
+  Future<void> scrollTo(WidgetTester tester, Finder finder) async {
+    await tester.scrollUntilVisible(
+      finder,
+      150,
+      maxScrolls: 30,
+      // Named rather than left to the default, which insists on exactly one `Scrollable` and
+      // finds two: the caption's `TextField` carries its own. The first in tree order is the
+      // screen's list, which is the one a user drags.
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+  }
+
+  Future<void> pumpScreen(WidgetTester tester) async {
+    usePhoneScreen(tester);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(database),
+          momentMediaDirectoryProvider.overrideWithValue(mediaRoot),
+          momentCameraProvider.overrideWithValue(camera),
+          locationSourceProvider.overrideWithValue(location),
+          momentsApiProvider.overrideWithValue(api),
+          locationPermissionsProvider.overrideWithValue(permissions),
+        ],
+        child: const MaterialApp(home: MomentCaptureScreen()),
+      ),
+    );
+
+    // Two pumps: the first frame shows the preparing state, and the start-up that follows it
+    // resolves the fix, the camera and the allowance.
+    await tester.pump();
+    await tester.pump();
+  }
+
+  testWidgets('there is no way to pick an existing file', (tester) async {
+    await pumpScreen(tester);
+
+    // The rule is camera-only (M-01) and the server cannot tell a camera JPEG from a gallery
+    // JPEG. This is the assertion that keeps it: the day somebody adds a picker, this fails.
+    expect(find.textContaining('gallery', findRichText: true), findsNothing);
+    expect(find.textContaining('Gallery'), findsNothing);
+    expect(find.textContaining('Choose'), findsNothing);
+    expect(find.textContaining('Upload'), findsNothing);
+    expect(find.byIcon(Icons.photo_library), findsNothing);
+    expect(find.byIcon(Icons.photo_library_outlined), findsNothing);
+    expect(find.byIcon(Icons.attach_file), findsNothing);
+    expect(find.byIcon(Icons.folder_open), findsNothing);
+  });
+
+  testWidgets('the free allowance is stated before the shutter', (tester) async {
+    await pumpScreen(tester);
+
+    expect(find.byKey(const Key('allowance-free')), findsOneWidget);
+    expect(find.text('2 free uploads left at this place'), findsOneWidget);
+
+    // The part users are most likely to be surprised by, so it is said in the same breath.
+    expect(
+      find.textContaining('do not come back'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a place with both free uploads spent says an ad is needed, and that there is none',
+      (tester) async {
+    api.allowanceResult = allowanceWith(
+      verdict: MediaUploadVerdict.requiresAd,
+      freeRemaining: 0,
+      stored: 2,
+    );
+
+    await pumpScreen(tester);
+
+    expect(find.byKey(const Key('allowance-ad')), findsOneWidget);
+
+    // Honest about I-12. Telling somebody to watch an ad that does not exist would be worse
+    // than telling them the capture will be refused.
+    expect(find.textContaining('not available in this build'), findsOneWidget);
+  });
+
+  testWidgets('a full place says so and says no ad lifts it', (tester) async {
+    api.allowanceResult = allowanceWith(
+      verdict: MediaUploadVerdict.atCapacity,
+      freeRemaining: 0,
+      stored: MomentLimits.maxStoredMediaPerLocation,
+    );
+
+    await pumpScreen(tester);
+
+    expect(find.byKey(const Key('allowance-full')), findsOneWidget);
+    expect(find.textContaining('no ad lifts this'), findsOneWidget);
+  });
+
+  testWidgets('an allowance nobody could ask for is shown as unconfirmed', (tester) async {
+    api.allowanceFailure = Exception('offline');
+
+    await pumpScreen(tester);
+
+    expect(find.byKey(const Key('allowance-unknown')), findsOneWidget);
+    expect(find.textContaining('Capture anyway'), findsOneWidget);
+  });
+
+  testWidgets('the caption counter counts graphemes, not code units', (tester) async {
+    await pumpScreen(tester);
+
+    // "ক্ষ": one grapheme cluster, three UTF-16 code units. Flutter's own counter would say
+    // three, which is why this screen does not use it (D-51, D-57).
+    await scrollTo(tester, find.byKey(const Key('caption')));
+    await tester.enterText(find.byKey(const Key('caption')), 'ক্ষ');
+    await tester.pump();
+
+    expect(
+      find.text('${MomentLimits.maxTextGraphemes - 1} characters left'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a caption over the limit counts down past zero and blocks the save',
+      (tester) async {
+    await pumpScreen(tester);
+
+    await scrollTo(tester, find.byKey(const Key('caption')));
+    await tester.enterText(
+      find.byKey(const Key('caption')),
+      'a' * (MomentLimits.maxTextGraphemes + 3),
+    );
+    await tester.pump();
+
+    expect(find.text('3 characters over'), findsOneWidget);
+
+    final save = tester.widget<FilledButton>(find.byKey(const Key('save-moment')));
+
+    expect(save.onPressed, isNull);
+  });
+
+  testWidgets('the shutter and the save are on screen without scrolling', (tester) async {
+    await pumpScreen(tester);
+
+    final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+
+    for (final key in const [Key('shutter-photo'), Key('save-moment')]) {
+      final box = tester.getRect(find.byKey(key));
+
+      // The regression this pins down was real and was found by these tests: with the controls
+      // at the end of one long scroll, a preview tall enough to frame a photograph in put the
+      // shutter at y = 1376 on an 800x600 surface. The first thing a user had to do on the
+      // capture screen was scroll down to find out how to capture.
+      expect(
+        box.bottom,
+        lessThanOrEqualTo(screen.height),
+        reason: '$key is below the fold on a phone-sized screen',
+      );
+      expect(box.top, greaterThanOrEqualTo(0));
+    }
+  });
+
+  testWidgets('the save button says what it actually does', (tester) async {
+    await pumpScreen(tester);
+
+    // "Save on this device", because that is the promise being made. The upload happens when it
+    // can, and a button saying "Save" would be read as "uploaded" (M-08).
+    expect(find.text('Save on this device'), findsOneWidget);
+  });
+
+  testWidgets('nothing captured and nothing written means nothing to save', (tester) async {
+    await pumpScreen(tester);
+
+    final save = tester.widget<FilledButton>(find.byKey(const Key('save-moment')));
+
+    expect(save.onPressed, isNull);
+  });
+
+  testWidgets('a photo moves to review with a retake offered', (tester) async {
+    await pumpScreen(tester);
+
+    await tester.tap(find.byKey(const Key('shutter-photo')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('capture-preview-photo')), findsOneWidget);
+    expect(find.byKey(const Key('retake')), findsOneWidget);
+
+    // The mode toggle and shutter are gone while reviewing: a second shutter press at this point
+    // would silently throw away the photograph on screen.
+    expect(find.byKey(const Key('shutter-photo')), findsNothing);
+    expect(find.byKey(const Key('capture-mode')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('retake')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('shutter-photo')), findsOneWidget);
+  });
+
+  testWidgets('recording shows a countdown rather than a stopwatch', (tester) async {
+    await pumpScreen(tester);
+
+    await tester.tap(find.text('Video, 15s'));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('shutter-video')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('recording-countdown')), findsOneWidget);
+    expect(find.text('15s left'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.text('14s left'), findsOneWidget);
+
+    // Stop it here rather than letting the timer run into the next test.
+    await tester.tap(find.byKey(const Key('shutter-video')));
+    await tester.pump();
+  });
+
+  testWidgets('no camera still allows a written Moment, and says what is missing',
+      (tester) async {
+    camera.failure = const CameraFailure(CameraProblem.permissionDenied);
+
+    await pumpScreen(tester);
+
+    expect(find.byKey(const Key('camera-unavailable')), findsOneWidget);
+    expect(find.textContaining('You can still write a Moment'), findsOneWidget);
+
+    // No retry for a refused permission: a button that asks the same question again is a button
+    // that does nothing, because Android does not ask twice. What is offered instead is the one
+    // place the grant can be changed - a dead end here would mean a user who tapped "don't
+    // allow" once could never use the camera again without guessing.
+    expect(find.byKey(const Key('retry-camera')), findsNothing);
+    expect(find.byKey(const Key('open-app-settings')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('open-app-settings')));
+    await tester.pump();
+
+    expect(permissions.openAppSettingsCount, 1);
+
+    await scrollTo(tester, find.byKey(const Key('caption')));
+    await tester.enterText(find.byKey(const Key('caption')), 'I was here');
+    await tester.pump();
+
+    final save = tester.widget<FilledButton>(find.byKey(const Key('save-moment')));
+
+    expect(save.onPressed, isNotNull);
+  });
+
+  testWidgets('a camera that failed can be retried', (tester) async {
+    camera.failure = const CameraFailure(CameraProblem.failed, 'Busy');
+
+    await pumpScreen(tester);
+
+    expect(find.byKey(const Key('retry-camera')), findsOneWidget);
+
+    camera.failure = null;
+
+    await tester.tap(find.byKey(const Key('retry-camera')));
+    await tester.pump();
+
+    expect(find.byKey(const Key('shutter-photo')), findsOneWidget);
+  });
+
+  testWidgets('no fix means the screen says so and the save is blocked', (tester) async {
+    location.fix = null;
+
+    await pumpScreen(tester);
+
+    expect(find.text('Waiting for your place'), findsOneWidget);
+
+    await scrollTo(tester, find.byKey(const Key('caption')));
+    await tester.enterText(find.byKey(const Key('caption')), 'Somewhere');
+    await tester.pump();
+
+    final save = tester.widget<FilledButton>(find.byKey(const Key('save-moment')));
+
+    expect(save.onPressed, isNull);
+  });
+
+  testWidgets('a vague fix warns about losing the ability to edit', (tester) async {
+    location.fix = testFix(accuracyMeters: 400);
+
+    await pumpScreen(tester);
+
+    // The consequence, not the radius: a user has no reason to care about 100 m until it costs
+    // them the ability to fix a typo (D-52).
+    expect(find.textContaining('may not be able to edit it afterwards'), findsOneWidget);
+  });
+
+  testWidgets('the sharing levels are offered but not overpromised', (tester) async {
+    await pumpScreen(tester);
+    await scrollTo(tester, find.byKey(const Key('visibility')));
+
+    expect(find.byKey(const Key('visibility')), findsOneWidget);
+    expect(find.text('Only me'), findsOneWidget);
+    expect(find.text('Earth Mates'), findsOneWidget);
+    expect(find.text('Public'), findsOneWidget);
+
+    // There is no surface that shows anybody else's Moments yet, so a user choosing "Public"
+    // is told what that does and does not mean today.
+    expect(find.textContaining('still only visible to you'), findsOneWidget);
+  });
+
+  testWidgets('saving writes the Moment and closes the screen', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(database),
+          momentMediaDirectoryProvider.overrideWithValue(mediaRoot),
+          momentCameraProvider.overrideWithValue(camera),
+          locationSourceProvider.overrideWithValue(location),
+          momentsApiProvider.overrideWithValue(api),
+          locationPermissionsProvider.overrideWithValue(permissions),
+        ],
+        child: MaterialApp(
+          home: Navigator(
+            onGenerateRoute: (settings) => MaterialPageRoute<void>(
+              builder: (context) => const MomentCaptureScreen(),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump();
+
+    await scrollTo(tester, find.byKey(const Key('caption')));
+    await tester.enterText(find.byKey(const Key('caption')), 'The gate was open');
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('save-moment')));
+    await tester.pumpAndSettle();
+
+    final rows = await database.select(database.capturedMoments).get();
+
+    expect(rows, hasLength(1));
+    expect(rows.single.momentText, 'The gate was open');
+  });
+}

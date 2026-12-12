@@ -61,6 +61,11 @@ dependencies:
   flutter_foreground_task: ^11.0.3
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
+  # In-app capture only (M-01). The product rule is camera-only, with no gallery or file import,
+  # and the server cannot enforce it: a photograph taken on this phone and one chosen from its
+  # gallery are the same JPEG. The only place that rule can be kept is here - this package is in
+  # the app and no picker ever will be.
+  camera: ^0.12.2
 
 dev_dependencies:
   flutter_test:

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
-import '../../../design_system/components/state_views.dart';
+import '../../../app/router/routes.dart';
 import '../../../design_system/tokens.dart';
+import '../../moments/presentation/moment_panel.dart';
 import '../../shell/presentation/app_shell.dart';
 import '../../tracking/presentation/path_panel.dart';
 
@@ -71,11 +73,8 @@ class MomentPathScreen extends ConsumerWidget {
       ),
       body: switch (selected) {
         MomentPathView.path => const PathPanel(),
-        MomentPathView.moment => const EmptyView(
-            icon: Icons.camera_alt_outlined,
-            title: 'No Moments captured yet',
-            body: 'Capturing photos, videos and text at a real location arrives in Phase 5, '
-                'using the in-app camera.',
+        MomentPathView.moment => MomentPanel(
+            onCapture: () => context.push(Routes.momentCapturePath),
           ),
       },
     );

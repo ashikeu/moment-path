@@ -8,6 +8,7 @@ import '../../features/diagnostics/presentation/diagnostics_screen.dart';
 import '../../features/earth_mate/presentation/earth_mate_screen.dart';
 import '../../features/globe/presentation/globe_screen.dart';
 import '../../features/moment_path/presentation/moment_path_screen.dart';
+import '../../features/moments/presentation/moment_capture_screen.dart';
 import '../../features/moments/presentation/moments_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/settings/presentation/developer_settings_screen.dart';
@@ -118,6 +119,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                     ],
                   ),
                 ],
+              ),
+
+              // Capture, inside this branch: a photograph taken while a journey is recording
+              // must not reset the recording screen underneath it.
+              GoRoute(
+                path: Routes.momentCapture,
+                builder: (context, state) => const MomentCaptureScreen(),
               ),
             ],
           ),

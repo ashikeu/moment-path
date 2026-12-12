@@ -26,6 +26,25 @@
     <!-- The tracking notification is the user-visible proof that recording is on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!--
+      In-app capture (M-01). The camera plugin declares CAMERA in its own manifest and the merge
+      would supply it either way; it is declared here as well because a permission this app asks
+      a user for should be visible in this app's manifest, not inferred from a dependency.
+
+      RECORD_AUDIO is for the 15-second video: a clip of a place with the sound stripped out is
+      not the memory somebody recorded.
+    -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!--
+      required="false", deliberately. Capture is camera-only, but a text Moment needs no camera,
+      and marking the hardware required would hide the whole app from any device without one
+      rather than hiding the one feature that needs it. The app has to behave on a device with no
+      usable camera, and it does: the capture screen offers text alone and says why.
+    -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
     <application
         android:label="moment_path"
         android:name="${applicationName}"
