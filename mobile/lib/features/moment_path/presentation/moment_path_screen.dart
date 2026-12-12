@@ -75,6 +75,8 @@ class MomentPathScreen extends ConsumerWidget {
         MomentPathView.path => const PathPanel(),
         MomentPathView.moment => MomentPanel(
             onCapture: () => context.push(Routes.momentCapturePath),
+            onOpen: (clientMomentId) =>
+                context.push(Routes.momentDetailPath(clientMomentId)),
           ),
       },
     );

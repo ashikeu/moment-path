@@ -97,14 +97,22 @@ void main() {
     });
   }
 
-  Future<void> pumpPanel(WidgetTester tester, {VoidCallback? onCapture}) async {
+  Future<void> pumpPanel(
+    WidgetTester tester, {
+    VoidCallback? onCapture,
+    void Function(String clientMomentId)? onOpen,
+  }) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           databaseProvider.overrideWithValue(database),
           momentMediaDirectoryProvider.overrideWithValue(mediaRoot),
         ],
-        child: MaterialApp(home: Scaffold(body: MomentPanel(onCapture: onCapture))),
+        child: MaterialApp(
+          home: Scaffold(
+            body: MomentPanel(onCapture: onCapture, onOpen: onOpen),
+          ),
+        ),
       ),
     );
 
@@ -282,6 +290,18 @@ void main() {
     await pumpPanel(tester);
 
     expect(find.text('2026-12-11 14:05'), findsOneWidget);
+  });
+
+  panelTest('a tile opens that Moment, by its own identifier', (tester) async {
+    await insertMoment(id: 'm-20', text: 'Worth a second look');
+
+    final opened = <String>[];
+
+    await pumpPanel(tester, onOpen: opened.add);
+    await tester.tap(find.byKey(const Key('open-m-20')));
+    await tester.pump();
+
+    expect(opened, ['m-20']);
   });
 
   group('deleting', () {

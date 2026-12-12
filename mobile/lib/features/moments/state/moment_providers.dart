@@ -6,8 +6,10 @@ import '../../../data/local/app_database.dart';
 import '../../../data/local/providers.dart';
 import '../data/moment_dao.dart';
 import '../data/moment_media_store.dart';
+import '../data/moments_api.dart';
 import '../service/moment_camera.dart';
 import '../service/moment_capture_service.dart';
+import '../service/moment_edit_service.dart';
 
 /// The directory captured media is kept in.
 ///
@@ -44,6 +46,14 @@ final momentDaoProvider = Provider<MomentDao>(
   (ref) => MomentDao(ref.watch(databaseProvider), ref.watch(outboxDaoProvider)),
 );
 
+final momentEditServiceProvider = Provider<MomentEditService>(
+  (ref) => MomentEditService(
+    ref.watch(momentsApiProvider),
+    ref.watch(momentDaoProvider),
+    ref.watch(momentMediaStoreProvider),
+  ),
+);
+
 final momentCaptureServiceProvider = Provider<MomentCaptureService>(
   (ref) => MomentCaptureService(
     ref.watch(momentDaoProvider),
@@ -59,6 +69,17 @@ final momentCaptureServiceProvider = Provider<MomentCaptureService>(
 /// feature is built for.
 final capturedMomentsProvider = StreamProvider<List<CapturedMoment>>(
   (ref) => ref.watch(momentDaoProvider).watchRecent(),
+);
+
+/// One captured Moment, watched by its identifier.
+///
+/// Auto-disposed, because it exists for a screen that is open on one Moment. Keeping a stream per
+/// Moment the user has ever looked at would mean a live query for each, and a list of fifty would
+/// leave fifty behind.
+final capturedMomentProvider =
+    StreamProvider.autoDispose.family<CapturedMoment?, String>(
+  (ref, clientMomentId) =>
+      ref.watch(momentDaoProvider).watchOne(clientMomentId),
 );
 
 /// Moments this device is still holding: queued, refused, or never handed over.

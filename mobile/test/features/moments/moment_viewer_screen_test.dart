@@ -1,0 +1,558 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moment_path/data/local/app_database.dart';
+import 'package:moment_path/data/local/providers.dart';
+import 'package:moment_path/features/moments/data/moment_payloads.dart';
+import 'package:moment_path/features/moments/data/moments_api.dart';
+import 'package:moment_path/features/moments/domain/moment.dart';
+import 'package:moment_path/features/moments/domain/moment_limits.dart';
+import 'package:moment_path/features/moments/presentation/moment_viewer_screen.dart';
+import 'package:moment_path/features/moments/state/moment_providers.dart';
+import 'package:moment_path/features/tracking/domain/location_fix.dart';
+import 'package:moment_path/features/tracking/state/tracking_providers.dart';
+
+import '../../support/moment_test_doubles.dart';
+
+/// Tests for the viewer.
+///
+/// **Most of these are about D-52 being legible rather than merely enforced.** Editing a Moment is
+/// a function of standing where it happened, which is a rule no other app has, so the screen has
+/// to say where the user is, what that permits and why. The assertions below are mostly that the
+/// right things are live, the right things are not, and that the explanation is on screen - a
+/// greyed button with no reason reads as a bug, and that is the failure these guard against.
+void main() {
+  const momentLatitude = 23.8103;
+  const momentLongitude = 90.4125;
+
+  late Directory mediaRoot;
+  late AppDatabase database;
+  late StubMomentsApi api;
+  late FixedLocationSource location;
+  late FakeMomentCamera camera;
+  late Directory cameraRoot;
+
+  LocationFix at(double metresAway, {double accuracyMeters = 8}) => LocationFix(
+        recordedAt: DateTime.utc(2026, 12, 12, 11),
+        latitude: momentLatitude + metresAway / 111320,
+        longitude: momentLongitude,
+        accuracyMeters: accuracyMeters,
+      );
+
+  setUp(() {
+    mediaRoot = Directory.systemTemp.createTempSync('viewer_media');
+    cameraRoot = Directory.systemTemp.createTempSync('viewer_camera');
+    database = AppDatabase(NativeDatabase.memory());
+    api = StubMomentsApi();
+    location = FixedLocationSource(fix: at(0));
+    camera = FakeMomentCamera(directory: cameraRoot);
+  });
+
+  tearDown(() async {
+    await database.close();
+
+    for (final directory in [mediaRoot, cameraRoot]) {
+      try {
+        if (directory.existsSync()) {
+          directory.deleteSync(recursive: true);
+        }
+      } on FileSystemException {
+        // The operating system owns the temporary directory.
+      }
+    }
+  });
+
+  Future<void> seed({
+    String id = 'm-1',
+    String? text = 'The gate was open',
+    MomentMediaKind? mediaKind,
+    String? mediaPath,
+    int? mediaDurationMs,
+    MomentVisibility visibility = MomentVisibility.onlyMe,
+    DateTime? syncedAt,
+  }) async {
+    await database.into(database.capturedMoments).insert(
+          CapturedMomentsCompanion.insert(
+            clientMomentId: id,
+            capturedAt: DateTime.utc(2026, 12, 12, 10),
+            latitude: momentLatitude,
+            longitude: momentLongitude,
+            accuracyMeters: 8,
+            visibility: visibility,
+            momentText: Value(text),
+            mediaKind: Value(mediaKind),
+            mediaPath: Value(mediaPath),
+            mediaDurationMs: Value(mediaDurationMs),
+            isQueued: const Value(false),
+            syncedAt: Value(syncedAt ?? DateTime.utc(2026, 12, 12, 10, 1)),
+            createdAt: DateTime.utc(2026, 12, 12, 10),
+          ),
+        );
+  }
+
+  /// A test that takes its widget tree down before it ends.
+  ///
+  /// The viewer watches a drift query stream, and cancelling one posts a zero-duration `Timer`
+  /// that `flutter_test` reports as pending if the scope is unmounted only by the framework's own
+  /// end-of-test frame - which fails the test and then stalls the rest of the file. Same wrapper,
+  /// same reason, as `moment_panel_test.dart`.
+  void viewerTest(String description, Future<void> Function(WidgetTester) body) {
+    testWidgets(description, (tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 2.625;
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await body(tester);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+    });
+  }
+
+  Future<void> pumpViewer(WidgetTester tester, {String id = 'm-1'}) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(database),
+          momentMediaDirectoryProvider.overrideWithValue(mediaRoot),
+          momentsApiProvider.overrideWithValue(api),
+          locationSourceProvider.overrideWithValue(location),
+          momentCameraProvider.overrideWithValue(camera),
+        ],
+        child: MaterialApp(home: MomentViewerScreen(clientMomentId: id)),
+      ),
+    );
+
+    // The row arrives from a stream and the fix from a microtask.
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> scrollTo(WidgetTester tester, Finder finder) async {
+    await tester.scrollUntilVisible(
+      finder,
+      150,
+      maxScrolls: 30,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+  }
+
+  bool isEnabled(WidgetTester tester, Key key) {
+    final widget = tester.widget(find.byKey(key));
+
+    return switch (widget) {
+      OutlinedButton(:final onPressed) => onPressed != null,
+      FilledButton(:final onPressed) => onPressed != null,
+      TextButton(:final onPressed) => onPressed != null,
+      _ => fail('${widget.runtimeType} is not a button'),
+    };
+  }
+
+  group('standing at the place', () {
+    viewerTest('says so, and the two frozen controls are live', (tester) async {
+      await seed(mediaKind: MomentMediaKind.photo);
+      await pumpViewer(tester);
+
+      expect(find.byKey(const Key('verdict-permitted')), findsOneWidget);
+      expect(find.text('You are still here'), findsOneWidget);
+      expect(isEnabled(tester, const Key('replace-media')), isTrue);
+
+      await scrollTo(tester, find.byKey(const Key('edit-caption')));
+
+      expect(isEnabled(tester, const Key('edit-caption')), isTrue);
+    });
+
+    viewerTest('a fix as vague as the radius itself is still good enough', (tester) async {
+      location.fix = at(0, accuracyMeters: MomentLimits.sameLocationRadiusMeters);
+
+      await seed();
+      await pumpViewer(tester);
+
+      // The boundary is inclusive, and this is where ordinary urban fixes sit. Refusing it would
+      // make the rule enforceable only against users whose phones know exactly where they are.
+      expect(find.byKey(const Key('verdict-permitted')), findsOneWidget);
+    });
+  });
+
+  group('having walked away', () {
+    viewerTest('freezes rewriting, says how far, and offers no pointless retry', (tester) async {
+      location.fix = at(5000);
+
+      await seed(mediaKind: MomentMediaKind.photo);
+      await pumpViewer(tester);
+
+      expect(find.byKey(const Key('verdict-outsideRadius')), findsOneWidget);
+      expect(find.textContaining('5.0 km away'), findsOneWidget);
+      expect(find.textContaining('a record rather than a draft'), findsOneWidget);
+
+      // A better fix cannot help somebody who is 5 km away, and a "check again" button would be
+      // a small lie about that.
+      expect(find.byKey(const Key('refresh-location')), findsNothing);
+
+      expect(isEnabled(tester, const Key('replace-media')), isFalse);
+      expect(isEnabled(tester, const Key('remove-media')), isTrue);
+    });
+
+    viewerTest('leaves removal, sharing and deletion available from anywhere', (tester) async {
+      location.fix = at(5000);
+
+      await seed(mediaKind: MomentMediaKind.photo);
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('edit-caption')));
+
+      // The freeze protects the record from being rewritten. Removing is not rewriting (D-52),
+      // and a user who cannot unshare from where they are is trapped with a Moment they regret
+      // (I-34).
+      expect(isEnabled(tester, const Key('edit-caption')), isFalse);
+      expect(isEnabled(tester, const Key('remove-caption')), isTrue);
+
+      await scrollTo(tester, find.byKey(const Key('viewer-visibility')));
+
+      final picker = tester.widget<SegmentedButton<MomentVisibility>>(
+        find.byKey(const Key('viewer-visibility')),
+      );
+
+      expect(picker.onSelectionChanged, isNotNull);
+
+      await scrollTo(tester, find.byKey(const Key('delete-moment')));
+
+      expect(isEnabled(tester, const Key('delete-moment')), isTrue);
+    });
+  });
+
+  group('a location that cannot settle the question', () {
+    viewerTest('a rough fix explains itself and offers another look', (tester) async {
+      location.fix = at(0, accuracyMeters: 400);
+
+      await seed();
+      await pumpViewer(tester);
+
+      expect(find.byKey(const Key('verdict-fixTooInaccurate')), findsOneWidget);
+      expect(find.textContaining('Moving into the open'), findsOneWidget);
+
+      // Here a better fix genuinely can change the answer, so asking again is a real action.
+      expect(find.byKey(const Key('refresh-location')), findsOneWidget);
+    });
+
+    viewerTest('a better fix taken on demand unfreezes the Moment', (tester) async {
+      location.fix = at(0, accuracyMeters: 400);
+
+      await seed();
+      await pumpViewer(tester);
+
+      expect(find.byKey(const Key('verdict-fixTooInaccurate')), findsOneWidget);
+
+      location.fix = at(0);
+
+      await tester.tap(find.byKey(const Key('refresh-location')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('verdict-permitted')), findsOneWidget);
+    });
+
+    viewerTest('no fix at all reads as waiting, not as a refusal', (tester) async {
+      location.fix = null;
+
+      await seed();
+      await pumpViewer(tester);
+
+      expect(find.byKey(const Key('verdict-noFix')), findsOneWidget);
+      expect(find.textContaining('does not know where you are yet'), findsOneWidget);
+    });
+  });
+
+  group('the caption', () {
+    viewerTest('counts graphemes while it is being rewritten', (tester) async {
+      await seed(text: null);
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('edit-caption')));
+      await tester.tap(find.byKey(const Key('edit-caption')));
+      await tester.pump();
+
+      await tester.enterText(find.byKey(const Key('viewer-caption-field')), 'ক্ষ');
+      await tester.pump();
+
+      // One grapheme cluster, three UTF-16 code units. The same contract the capture screen
+      // keeps, on the screen where the text is corrected rather than written.
+      expect(
+        find.text('${MomentLimits.maxTextGraphemes - 1} characters left'),
+        findsOneWidget,
+      );
+    });
+
+    viewerTest('over the limit blocks the save rather than truncating', (tester) async {
+      await seed();
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('edit-caption')));
+      await tester.tap(find.byKey(const Key('edit-caption')));
+      await tester.pump();
+
+      await tester.enterText(
+        find.byKey(const Key('viewer-caption-field')),
+        'a' * (MomentLimits.maxTextGraphemes + 2),
+      );
+      await tester.pump();
+
+      expect(find.text('2 characters over'), findsOneWidget);
+      expect(isEnabled(tester, const Key('save-caption')), isFalse);
+    });
+
+    viewerTest('starts from what is already there, rather than empty', (tester) async {
+      await seed(text: 'As first written');
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('edit-caption')));
+      await tester.tap(find.byKey(const Key('edit-caption')));
+      await tester.pump();
+
+      // A rewrite that began blank would make correcting a typo mean retyping the sentence.
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('viewer-caption-field')),
+      );
+
+      expect(field.controller?.text, 'As first written');
+    });
+
+    viewerTest('saving sends it and the screen says what changed', (tester) async {
+      await seed(text: 'As first written');
+      api.momentResult = testMoment(text: 'Corrected on the spot');
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('edit-caption')));
+      await tester.tap(find.byKey(const Key('edit-caption')));
+      await tester.pump();
+
+      await tester.enterText(
+        find.byKey(const Key('viewer-caption-field')),
+        'Corrected on the spot',
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('save-caption')));
+      await tester.pumpAndSettle();
+
+      expect(api.editCalls, ['editText']);
+      expect(find.byKey(const Key('viewer-message')), findsOneWidget);
+
+      // And the row itself, which is what the screen is actually reading.
+      final row = await (database.select(database.capturedMoments)).getSingle();
+
+      expect(row.momentText, 'Corrected on the spot');
+    });
+
+    viewerTest('a refusal from the server is explained, not swallowed', (tester) async {
+      await seed();
+      api.editFailure = const UnexpectedFailure();
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('remove-caption')));
+      await tester.tap(find.byKey(const Key('remove-caption')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Not changed'), findsOneWidget);
+      expect(find.textContaining('needs a connection'), findsOneWidget);
+    });
+  });
+
+  group('the file', () {
+    viewerTest('removal is confirmed first, because a free upload is not refunded',
+        (tester) async {
+      await seed(mediaKind: MomentMediaKind.photo);
+      api.momentResult = testMoment(text: 'The gate was open');
+
+      await pumpViewer(tester);
+      await tester.tap(find.byKey(const Key('remove-media')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Remove this file?'), findsOneWidget);
+      expect(find.textContaining('does not give back a free upload'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('confirm-remove-media')));
+      await tester.pumpAndSettle();
+
+      expect(api.editCalls, ['removeMedia']);
+
+      final row = await (database.select(database.capturedMoments)).getSingle();
+
+      expect(row.mediaKind, isNull);
+    });
+
+    viewerTest('a row whose file has gone offers to fetch it rather than calling it missing',
+        (tester) async {
+      await seed(
+        mediaKind: MomentMediaKind.photo,
+        mediaPath: '${mediaRoot.path}${Platform.pathSeparator}gone.jpg',
+      );
+
+      await pumpViewer(tester);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pump();
+
+      // "Missing" would be wrong. The bytes are in the account; this device simply does not have
+      // them, which happens after clearing storage or restoring a backup.
+      expect(find.textContaining('still in your account'), findsOneWidget);
+      expect(find.byKey(const Key('download-media')), findsOneWidget);
+    });
+
+    viewerTest('a text Moment offers to add a photo while the user is still there',
+        (tester) async {
+      await seed();
+      await pumpViewer(tester);
+
+      expect(find.byKey(const Key('viewer-no-media')), findsOneWidget);
+      expect(isEnabled(tester, const Key('add-media')), isTrue);
+    });
+
+    viewerTest('a video says playback is not built rather than showing a broken player',
+        (tester) async {
+      await seed(mediaKind: MomentMediaKind.video, mediaDurationMs: 7400);
+
+      await pumpViewer(tester);
+
+      expect(find.textContaining('Playback arrives with the Moments feed'), findsOneWidget);
+
+      // The server's measurement, which is the figure the 15-second rule was applied to.
+      expect(find.text('Video, 7.4 seconds'), findsOneWidget);
+    });
+  });
+
+  group('replacing the file', () {
+    viewerTest('says what it costs before the shutter', (tester) async {
+      await seed(mediaKind: MomentMediaKind.photo);
+
+      await pumpViewer(tester);
+      await tester.tap(find.byKey(const Key('replace-media')));
+      await tester.pump();
+      await tester.pump();
+
+      // I-33's reading, said out loud: a replacement draws on the same allowance as a new upload,
+      // and the worst time to learn that is after the photograph has been taken.
+      expect(find.textContaining('charged like a new upload'), findsOneWidget);
+      expect(find.byKey(const Key('take-replacement')), findsOneWidget);
+    });
+
+    viewerTest('take, retake, then keep - and the row follows the server', (tester) async {
+      await seed(mediaKind: MomentMediaKind.photo);
+      api.momentResult = testMoment(
+        text: 'The gate was open',
+        mediaKind: MomentMediaKind.photo,
+        mediaByteSize: 4096,
+      );
+
+      await pumpViewer(tester);
+      await tester.tap(find.byKey(const Key('replace-media')));
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('take-replacement')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('viewer-replacement-preview')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('retake-replacement')));
+      await tester.pump();
+
+      // A retake discards the photograph before anything is sent, so it costs nothing from the
+      // allowance (D-50).
+      expect(find.byKey(const Key('take-replacement')), findsOneWidget);
+      expect(api.editCalls, isEmpty);
+
+      await tester.tap(find.byKey(const Key('take-replacement')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('keep-replacement')), findsOneWidget);
+
+      // Inside `runAsync`, because the upload path touches the real filesystem: it checks the
+      // file is there, measures it against the ceiling, and then adopts it. Those futures never
+      // complete under the fake clock, so without this the tap appears to do nothing at all -
+      // which is exactly how it presented the first time.
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('keep-replacement')));
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      });
+
+      await tester.pumpAndSettle();
+
+      expect(api.editCalls, ['setMedia']);
+      expect(camera.disposeCount, greaterThan(0));
+
+      final row = await (database.select(database.capturedMoments)).getSingle();
+
+      expect(row.mediaByteSize, 4096);
+    });
+
+    viewerTest('cancelling lets the camera go', (tester) async {
+      await seed(mediaKind: MomentMediaKind.photo);
+
+      await pumpViewer(tester);
+      await tester.tap(find.byKey(const Key('replace-media')));
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('cancel-replacement')));
+      await tester.pumpAndSettle();
+
+      // A plugin controller holds the hardware. One left open is a camera that stays busy until
+      // the app is killed.
+      expect(camera.disposeCount, 1);
+      expect(find.byKey(const Key('replace-media')), findsOneWidget);
+    });
+  });
+
+  group('deleting', () {
+    viewerTest('says deletion works offline, and queues it', (tester) async {
+      await seed();
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('delete-moment')));
+      await tester.tap(find.byKey(const Key('delete-moment')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Deleting works even with no connection'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('confirm-delete-moment')));
+      await tester.pumpAndSettle();
+
+      final queued = await database.select(database.outboxEntries).get();
+
+      expect(queued, hasLength(1));
+      expect(queued.single.operationType, MomentOperations.momentDelete);
+    });
+  });
+
+  viewerTest('a Moment that is gone says so rather than showing an empty one', (tester) async {
+    await pumpViewer(tester, id: 'never-existed');
+
+    expect(find.text('This Moment is gone'), findsOneWidget);
+  });
+
+  viewerTest('the coordinates are never shown as numbers', (tester) async {
+    await seed();
+    await pumpViewer(tester);
+    await scrollTo(tester, find.textContaining('never shown to anybody else'));
+
+    // A screenshot of this screen is a share, and the exact coordinates are the most sensitive
+    // thing on the row (A-01). Nothing a user can do with six decimal places is worth that.
+    expect(find.textContaining('23.81'), findsNothing);
+    expect(find.textContaining('90.41'), findsNothing);
+  });
+}
+
+/// Something that is not an `ApiFailure` at all, which the edit path must still survive.
+///
+/// Deliberately not an `ApiFailure`: the interceptors produce those, and a narrower catch in the
+/// service meant anything they did not produce became a red error page over somebody's
+/// photograph.
+class UnexpectedFailure implements Exception {
+  const UnexpectedFailure();
+}

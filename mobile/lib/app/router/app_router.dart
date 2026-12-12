@@ -9,6 +9,7 @@ import '../../features/earth_mate/presentation/earth_mate_screen.dart';
 import '../../features/globe/presentation/globe_screen.dart';
 import '../../features/moment_path/presentation/moment_path_screen.dart';
 import '../../features/moments/presentation/moment_capture_screen.dart';
+import '../../features/moments/presentation/moment_viewer_screen.dart';
 import '../../features/moments/presentation/moments_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/settings/presentation/developer_settings_screen.dart';
@@ -126,6 +127,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: Routes.momentCapture,
                 builder: (context, state) => const MomentCaptureScreen(),
+              ),
+
+              // One Moment, in the same branch: opening a Moment while a journey is recording
+              // must not reset the recording screen underneath it either.
+              GoRoute(
+                path: Routes.momentDetail,
+                builder: (context, state) => MomentViewerScreen(
+                  clientMomentId:
+                      state.pathParameters['clientMomentId'] ?? '',
+                ),
               ),
             ],
           ),

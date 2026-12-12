@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-12 (Phase 5, part 7).
+Last updated 2026-12-12 (Phase 5, part 8).
 
 ---
 
@@ -581,10 +581,12 @@ as working, and nothing may describe the map as verified.**
 
 ## Phase 5 - Your Moment: in-app capture
 
-**Status: in progress. The backend, the device's data tier, the camera and the capture and list
-screens are all built and tested - a Moment can now be taken on a phone, captioned, stored,
-queued, delivered, refused or deleted, all of it under test. What remains is the viewer, and the
-two product questions that bound the edges of the feature.**
+**Status: feature-complete and tested, with two product questions still open at the edges.** A
+Moment can be taken on a phone, captioned, stored, queued, delivered, refused, opened, rewritten
+while the user is still at the place, reshared, stripped back to words, and deleted from anywhere -
+all of it under test. What is not built is video playback, which belongs to the Moments feed in
+Phase 10, and the two decisions nothing yet depends on: what a video costs (I-36) and which ad
+provider verifies an ad (I-12).
 
 ### The domain tier, built 2026-12-02 (part 1)
 
@@ -1228,7 +1230,130 @@ can be reached**: no ad provider exists, so no upload past the free two succeeds
 answer. The divergence becomes real on the day an ad provider is chosen (I-12), and not before, so
 the capture surface is built and the charging question stays open where it belongs.
 
-### Still to build in this phase
+### The viewer and the edit path, added 2026-12-12 (part 8)
+
+| Piece | What it does |
+|---|---|
+| `MomentEditability` | D-52 on the device: five verdicts, mirroring the server's four |
+| `MomentEditService` | The five edits, interactive and never queued, with the local row kept true |
+| `MomentViewerController` | The fix, the verdict, the caption draft, and the replacement camera |
+| `MomentViewerScreen` | One Moment: the file, the words, who can see it, and what may still change |
+| `MomentDao.applyServerState` / `watchOne` | Writing a server answer onto a row; watching one row |
+| `NoticeBanner` | The capture screen's banner, moved into the design system on its second use |
+| `Routes.momentDetail` | A child route of the Moment and Path branch, like capture |
+
+**55 new tests - 14 on the rule, 18 on the service, 22 on the screen, 1 on the list. Flutter total:
+517**, 0 failures, `flutter analyze` clean. The backend is unchanged at 636, so the project now has
+**1,153 tests**.
+
+### The whole screen exists to make one unusual rule legible
+
+D-52 says a Moment may be rewritten only while the user is still inside its 100 m radius. No other
+app has that rule, which means **a greyed-out button would read as a bug rather than as a
+permission**. So the viewer states where the user is relative to the Moment, what that permits, and
+why, before anybody reaches for a control:
+
+| What the screen says | When |
+|---|---|
+| "You are still here" | inside the radius, with a fix good enough to say so |
+| "You are about 5.0 km away" | a good fix, somewhere else - frozen, with no retry offered |
+| "Your location is too rough to be sure" | a real fix, vaguer than the radius - **check again** offered |
+| "Where you are is not known yet" | no fix - a wait, not a refusal |
+| "Finding where you are" | the first fix is still being taken |
+
+Two of those distinctions are decisions rather than presentation. **"Check again" is offered on
+every refusal except having walked away**, because a better fix genuinely changes the answer when
+the fix is vague and cannot possibly change it when the user is 5 km away - a button suggesting
+otherwise is a small lie. And **"no fix" is a fifth verdict the server does not have.** The server
+refuses a missing fix one tier up, where the absence is visible in the request; on the device it is
+an ordinary state - indoors, a permission withdrawn since the capture - and it reads completely
+differently to a user than being told they are in the wrong place.
+
+The rule itself is a mirror, tested as one: `moment_editability_test.dart` uses **the same fixtures
+and the same expected verdicts as `MomentTests.EvaluateEditLocation_*` on the server**, including
+the two inclusive boundaries - exactly 100 m away is permitted, and a fix accurate to exactly 100 m
+is still good enough. That is the second cross-stack contract in this feature, after the grapheme
+counter, and for the same reason: if the two sides disagree, a user is shown a live button the
+server refuses, or a frozen screen the server would have accepted.
+
+### What is frozen is narrower than "editing", and the screen draws that line
+
+| Action | Needs you to be there |
+|---|---|
+| Rewrite the words | **yes** |
+| Replace the file | **yes** |
+| Remove the words | no |
+| Remove the file | no |
+| Change who can see it | no |
+| Delete the Moment | no - and it works with no connection at all |
+
+Only two controls are frozen. The rest stay live from anywhere, and each has its own reason:
+removing is not rewriting, so D-52 does not reach it; visibility is a privacy control and a user who
+cannot unshare from where they are is trapped with a Moment they regret (I-34, still a reading);
+deletion is never location-checked, because deleting is not rewriting.
+
+**Deletion is also the only action on this screen that works offline**, and the dialog says so.
+Every edit is interactive by decision (D-67), so with no connection none of them work - which is
+a real limitation and is stated rather than hidden behind a spinner.
+
+### The local row is written from the server's answer, nulls included
+
+An edit returns the Moment as the server now holds it, and that is what goes onto the row - not what
+was asked for. The nulls are the point: **a removed caption has to come back as absent**, and a
+column left alone by an "only write what changed" update is how a Moment keeps showing words its
+owner deleted. The same applies to the file, and the row can never hold a path with no media or
+media with no path, because both are derived from one answer in one place.
+
+Files follow the ordering D-63 settled on the server, for the reason D-63 gives: **the row is
+written first and the displaced file deleted after.** The other order can leave a Moment whose photo
+has been deleted - broken, visible to its owner, unfixable - while this one can leave a file nothing
+points at, which a sweep can find.
+
+Replacing a file inverts capture's ordering, and that is deliberate too. Capture secures the file
+*before* the row, because the device is the only place the photograph exists. A replacement uploads
+*first* and adopts the local copy afterwards, because the server has the bytes the moment the
+request succeeds: if adopting fails, the row simply has no local copy and the viewer offers to
+download it. **A row can outlive its file** anyway - clearing the app's storage does it, and so does
+restoring a backup - so the viewer says "this device no longer has the file, it is still in your
+account" rather than calling it missing, and offers to fetch it.
+
+### Two faults found by writing the tests, both in the code
+
+**An unexpected error on this screen was a red error page over somebody's photograph.** The edit
+path caught `ApiFailure`, which is what the interceptors produce - and nothing else. Anything they
+did not produce propagated into the widget tree. It now catches broadly and reports "this change
+did not happen, try again", which is the one thing the screen always needs to be able to say. This
+is the same lesson as part 7's allowance: **a narrow catch around something the user is looking at
+is a decision to crash on the unanticipated.**
+
+**The caption field moved the cursor to the end of the text on every keystroke.** A
+`TextEditingController` built in `build` from the controller's state is a new controller per frame,
+and setting its selection to the end each time means anybody correcting the middle of a sentence is
+thrown to the end of it. The field now owns its controller and the state owns the value the counter
+reads.
+
+### A third trap for the testing notes
+
+**Real file I/O never completes under the fake clock.** The replacement upload checks the file is
+there, measures it against the ceiling and then adopts it - all real filesystem calls - and under
+`flutter_test`'s fake async those futures simply never finish. The symptom is the worst kind:
+**the tap appeared to do nothing**, with no error, no exception and a passing-looking screen. It
+needs `tester.runAsync`, the same answer as `Image.file` in part 7, and the general rule is now
+written down: if the code under test touches the disk, the pump has to happen inside `runAsync`.
+
+### Still not built, and deliberately
+
+**Video playback.** The viewer says "playback arrives with the Moments feed" and shows the clip's
+length as the *server* measured it, which is the figure M-03 was applied to. A half-built player
+here would be a worse answer than a straight one, and the Image Viewer and Video Player are Phase
+10's work.
+
+**The exact coordinates are never shown as numbers**, and a test asserts it. A screenshot of this
+screen is a share, the coordinates are the most sensitive field on the row (A-01), and nothing a
+user can do with six decimal places is worth that. The screen says where it happened is stored with
+the Moment and never shown to anybody else at that precision.
+
+### What part 7 recorded as still to build
 
 **The viewer.** Opening a Moment to see the photograph at full size, and the edit path - rewrite the
 caption, swap the file, change who can see it - which the API has had since part 5 and the device

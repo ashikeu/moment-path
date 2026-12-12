@@ -101,8 +101,14 @@ class MomentMediaStore {
   ///
   /// Deterministic on purpose: a retried capture writes over its own file rather than leaving a
   /// second copy of the same photo behind, and a row can find its bytes without a second column
-  /// to keep in step. A Moment's file is replaced by a *new* Moment, never by a second file under
-  /// the same name, so there is no case where overwriting loses something.
+  /// to keep in step.
+  ///
+  /// **Overwriting is now a real case and not only a retry**, since a Moment's file can be
+  /// replaced in the viewer (D-69). It is still safe, and the reason is narrower than it was: the
+  /// bytes being overwritten are the ones the user has just chosen to discard, and the server has
+  /// already accepted the replacement before this is called. A replacement of a *different* kind
+  /// lands under a different name, which is why the edit path compares the new path with the old
+  /// one and removes the old file when they differ.
   String _pathFor(String clientMomentId, MomentMediaKind kind) =>
       '${_root.path}${Platform.pathSeparator}$clientMomentId.${kind.fileExtension}';
 }

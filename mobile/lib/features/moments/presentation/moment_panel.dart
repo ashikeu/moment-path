@@ -21,11 +21,14 @@ import '../state/moment_providers.dart';
 /// three are shown: on this device and confirmed, on this device and waiting, and refused with a
 /// reason the user can act on.
 class MomentPanel extends ConsumerWidget {
-  const MomentPanel({super.key, this.onCapture});
+  const MomentPanel({super.key, this.onCapture, this.onOpen});
 
   /// Opens the capture screen. Passed in rather than navigated to from here, because this panel
   /// is one half of a shell branch and the route it pushes belongs to the branch, not the panel.
   final VoidCallback? onCapture;
+
+  /// Opens one Moment, by its device identifier. Passed in for the same reason.
+  final void Function(String clientMomentId)? onOpen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -56,20 +59,16 @@ class MomentPanel extends ConsumerWidget {
                 ? const EmptyView(
                     icon: Icons.camera_alt_outlined,
                     title: 'No Moments captured yet',
-                    body: 'A Moment is a photo, a 15-second video or a few words, recorded where '
+                    body:
+                        'A Moment is a photo, a 15-second video or a few words, recorded where '
                         'you are. Capture one and it is stored on this device straight away.',
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(
-                      Spacing.md,
-                      0,
-                      Spacing.md,
-                      Spacing.md,
-                    ),
+                    padding: const EdgeInsets.fromLTRB(Spacing.md, 0, Spacing.md, Spacing.md),
                     itemCount: rows.length,
-                    separatorBuilder: (context, index) =>
-                        const SizedBox(height: Spacing.sm),
-                    itemBuilder: (context, index) => _MomentTile(moment: rows[index]),
+                    separatorBuilder: (context, index) => const SizedBox(height: Spacing.sm),
+                    itemBuilder: (context, index) =>
+                        _MomentTile(moment: rows[index], onOpen: onOpen),
                   ),
           ),
         ),
@@ -79,9 +78,10 @@ class MomentPanel extends ConsumerWidget {
 }
 
 class _MomentTile extends ConsumerWidget {
-  const _MomentTile({required this.moment});
+  const _MomentTile({required this.moment, this.onOpen});
 
   final CapturedMoment moment;
+  final void Function(String clientMomentId)? onOpen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -90,49 +90,49 @@ class _MomentTile extends ConsumerWidget {
 
     return Card(
       margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(Spacing.md),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _Thumbnail(moment: moment),
-            const SizedBox(width: Spacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _caption(moment),
-                    style: theme.textTheme.bodyMedium,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: Spacing.xs),
-                  Text(
-                    _when(moment.capturedAt),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: Spacing.sm),
-                  _StatusChip(status: status),
-                  if (status.detail != null) ...[
-                    const SizedBox(height: Spacing.xs),
+      child: InkWell(
+        key: Key('open-${moment.clientMomentId}'),
+        borderRadius: Radii.cardRadius,
+        onTap: onOpen == null ? null : () => onOpen!(moment.clientMomentId),
+        child: Padding(
+          padding: const EdgeInsets.all(Spacing.md),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _Thumbnail(moment: moment),
+              const SizedBox(width: Spacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      status.detail!,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.error,
-                      ),
+                      _caption(moment),
+                      style: theme.textTheme.bodyMedium,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
+                    const SizedBox(height: Spacing.xs),
+                    Text(_when(moment.capturedAt), style: theme.textTheme.bodySmall),
+                    const SizedBox(height: Spacing.sm),
+                    _StatusChip(status: status),
+                    if (status.detail != null) ...[
+                      const SizedBox(height: Spacing.xs),
+                      Text(
+                        status.detail!,
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            IconButton(
-              key: Key('delete-${moment.clientMomentId}'),
-              icon: const Icon(Icons.delete_outline),
-              tooltip: 'Delete this Moment',
-              onPressed: () => _confirmDelete(context, ref),
-            ),
-          ],
+              IconButton(
+                key: Key('delete-${moment.clientMomentId}'),
+                icon: const Icon(Icons.delete_outline),
+                tooltip: 'Delete this Moment',
+                onPressed: () => _confirmDelete(context, ref),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -151,10 +151,7 @@ class _MomentTile extends ConsumerWidget {
           'It will be removed from this device and from your account. This cannot be undone.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Keep'),
-          ),
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Keep')),
           FilledButton(
             key: const Key('confirm-delete'),
             onPressed: () => Navigator.of(context).pop(true),
@@ -165,9 +162,7 @@ class _MomentTile extends ConsumerWidget {
     );
 
     if (confirmed ?? false) {
-      await ref
-          .read(momentCaptureServiceProvider)
-          .delete(moment.clientMomentId);
+      await ref.read(momentCaptureServiceProvider).delete(moment.clientMomentId);
     }
   }
 
@@ -213,14 +208,14 @@ class _Thumbnail extends StatelessWidget {
     const size = 64.0;
 
     Widget placeholder(IconData icon) => Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(Radii.sm),
-          ),
-          child: Icon(icon, color: theme.colorScheme.onSurfaceVariant),
-        );
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(Radii.sm),
+      ),
+      child: Icon(icon, color: theme.colorScheme.onSurfaceVariant),
+    );
 
     if (path == null) {
       return placeholder(Icons.notes_outlined);
@@ -249,12 +244,7 @@ class _Thumbnail extends StatelessWidget {
 
 /// Where a captured Moment stands, in the three states that actually exist.
 class _MomentStatus {
-  const _MomentStatus({
-    required this.label,
-    required this.icon,
-    required this.tone,
-    this.detail,
-  });
+  const _MomentStatus({required this.label, required this.icon, required this.tone, this.detail});
 
   final String label;
   final IconData icon;
@@ -313,16 +303,13 @@ class _MomentStatus {
         'This change needs you to be at the place the Moment records.',
       MomentRefusal.currentLocationUnknown =>
         'Your place could not be established accurately enough to accept this.',
-      MomentRefusal.unsupportedMediaType =>
-        'That file is not a kind this product stores.',
+      MomentRefusal.unsupportedMediaType => 'That file is not a kind this product stores.',
       MomentRefusal.mediaTooLarge => 'That file is larger than this product stores.',
       MomentRefusal.mediaUnreadable =>
         'The file could not be read as the kind it was sent as. Capture it again.',
       MomentRefusal.videoTooLong => 'That video is longer than 15 seconds.',
-      MomentRefusal.duplicateCapture =>
-        'A Moment already exists at this place at that exact time.',
-      MomentRefusal.other =>
-        'The server did not accept this Moment, and gave the reason "$code".',
+      MomentRefusal.duplicateCapture => 'A Moment already exists at this place at that exact time.',
+      MomentRefusal.other => 'The server did not accept this Moment, and gave the reason "$code".',
     };
   }
 }
@@ -350,10 +337,7 @@ class _StatusChip extends StatelessWidget {
         Icon(status.icon, size: Sizes.iconSm, color: colour),
         const SizedBox(width: Spacing.xs),
         Flexible(
-          child: Text(
-            status.label,
-            style: theme.textTheme.labelMedium?.copyWith(color: colour),
-          ),
+          child: Text(status.label, style: theme.textTheme.labelMedium?.copyWith(color: colour)),
         ),
       ],
     );

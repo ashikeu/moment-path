@@ -185,6 +185,22 @@ class StubMomentsApi extends MomentsApi {
 
   int allowanceCalls = 0;
 
+  /// What every edit call returns, unless [editFailure] is set.
+  Moment? momentResult;
+
+  /// Set to make every edit call throw. An `ApiFailure` carrying a product code (D-66) is how a
+  /// refusal the user must act on is simulated; anything else stands for the connection.
+  Object? editFailure;
+
+  /// What was asked for, in order, so a test can assert the request and not only the answer.
+  final List<String> editCalls = [];
+
+  String? sentText;
+  DeviceFix? sentFix;
+  String? sentMediaPath;
+  MomentMediaKind? sentMediaKind;
+  MomentVisibility? sentVisibility;
+
   @override
   Future<MomentAllowance> allowance({
     required double latitude,
@@ -200,4 +216,104 @@ class StubMomentsApi extends MomentsApi {
 
     return allowanceResult ?? MomentAllowance.unknown;
   }
+
+  Future<Moment> _answer(String call) async {
+    editCalls.add(call);
+
+    final problem = editFailure;
+
+    if (problem != null) {
+      throw problem;
+    }
+
+    final moment = momentResult;
+
+    if (moment == null) {
+      throw StateError('StubMomentsApi.momentResult was not set for "$call".');
+    }
+
+    return moment;
+  }
+
+  @override
+  Future<Moment> editText({
+    required String clientMomentId,
+    required String? text,
+    required DeviceFix currentFix,
+  }) {
+    sentText = text;
+    sentFix = currentFix;
+
+    return _answer('editText');
+  }
+
+  @override
+  Future<Moment> removeText(String clientMomentId) => _answer('removeText');
+
+  @override
+  Future<Moment> setMedia({
+    required String clientMomentId,
+    required String mediaPath,
+    required MomentMediaKind mediaKind,
+    required DeviceFix currentFix,
+  }) {
+    sentMediaPath = mediaPath;
+    sentMediaKind = mediaKind;
+    sentFix = currentFix;
+
+    return _answer('setMedia');
+  }
+
+  @override
+  Future<Moment> removeMedia(String clientMomentId) => _answer('removeMedia');
+
+  @override
+  Future<Moment> changeVisibility({
+    required String clientMomentId,
+    required MomentVisibility visibility,
+  }) {
+    sentVisibility = visibility;
+
+    return _answer('changeVisibility');
+  }
+}
+
+/// A Moment as the server would describe it, for tests that need one back.
+Moment testMoment({
+  String clientMomentId = 'm-1',
+  double latitude = 23.8103,
+  double longitude = 90.4125,
+  String? text,
+  MomentMediaKind? mediaKind,
+  int mediaByteSize = 2048,
+  Duration? mediaDuration,
+  MomentVisibility visibility = MomentVisibility.onlyMe,
+}) {
+  final now = DateTime.utc(2026, 12, 12, 10);
+
+  return Moment(
+    clientMomentId: clientMomentId,
+    capturedAt: now,
+    receivedAt: now,
+    latitude: latitude,
+    longitude: longitude,
+    accuracyMeters: 8,
+    isMocked: false,
+    visibility: visibility,
+    text: text,
+    textGraphemeLength: text == null ? 0 : text.characters.length,
+    media: mediaKind == null
+        ? null
+        : MomentMedia(
+            kind: mediaKind,
+            contentType: mediaKind.contentType,
+            byteSize: mediaByteSize,
+            duration: mediaDuration,
+            uploadTier: MediaUploadTier.free,
+            storedAt: now,
+            updatedAt: now,
+          ),
+    createdAt: now,
+    updatedAt: now,
+  );
 }

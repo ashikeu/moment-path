@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 462 tests. No external dependencies.
+# Flutter: 517 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -60,6 +60,9 @@ list.
 | `test/features/moments/moment_capture_controller_test.dart` | The capture rules: the fix, the allowance, the 15-second cap, retake, no camera at all, and what is on the disk after a save |
 | `test/features/moments/moment_capture_screen_test.dart` | The capture screen: **no picker**, the allowance before the shutter, the grapheme counter, the controls on screen without scrolling |
 | `test/features/moments/moment_panel_test.dart` | Your Moment's list: the three sync states told apart, an unknown refusal code shown rather than hidden, deletion confirmed first |
+| `test/features/moments/moment_editability_test.dart` | **D-52 on the device**, against the server's own fixtures and verdicts |
+| `test/features/moments/moment_edit_service_test.dart` | The edit path: refused before sending, the row written from the server's answer, no file left pointing nowhere |
+| `test/features/moments/moment_viewer_screen_test.dart` | The viewer: what each verdict says, which controls are frozen, the replacement camera, deletion from anywhere |
 | `test/services/sync/outbox_worker_test.dart` | Delivery: strict ordering with a halt on retryable failure, stepping over terminal entries, the attempt limit, crash recovery, single-flight runs |
 | `test/features/tracking/background_survival_test.dart` | Surviving a restart: the guard that stops a service started with no open journey, a journey resuming into itself with the lost time as a gap, a stopped journey never resuming, and the readiness checklist in each state including that it states its own limits |
 
@@ -166,6 +169,41 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
 
+### Results actually observed on 2026-12-12 (Phase 5, part 8)
+
+```
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  517 tests (55 new), in 50s
+dotnet test                    → unchanged: 636, 0 failures
+```
+
+**1,153 tests across the project.** The 55 new ones are the viewer and the edit path:
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `moment_editability_test.dart` | 14 | **The second cross-stack contract**, after the grapheme counter |
+| `moment_edit_service_test.dart` | 18 | A refused edit leaving nothing half-applied |
+| `moment_viewer_screen_test.dart` | 22 | That a frozen control is explained rather than merely dead |
+| `moment_panel_test.dart` | +1 | A tile opening its own Moment |
+
+`moment_editability_test.dart` is the one to read first, for the same reason `moment_text_test.dart`
+was: it is half of an agreement rather than a test of one file. It uses **the same coordinates, the
+same northward offsets and the same expected verdicts as `MomentTests.EvaluateEditLocation_*` on the
+server**, including both inclusive boundaries - exactly 100 m away is permitted, and a fix accurate
+to exactly 100 m is still good enough. If either side moves, the other fails.
+
+### A third trap: real file I/O never completes under the fake clock
+
+The replacement-upload test tapped its button and **nothing happened** - no error, no exception, no
+failed expectation except the one at the end. The upload path checks the file exists, measures it
+against the size ceiling and then adopts it, which is three real filesystem calls, and under
+`flutter_test`'s fake async those futures never complete.
+
+The rule, now stated generally: **if the code under test touches the disk, the pump has to happen
+inside `tester.runAsync`.** Part 7 hit the same thing with `Image.file` and wrote it down as a note
+about images; it is not about images. It is about real I/O, and the symptom - a tap that silently
+does nothing - is far harder to read than a failure.
+
 ### Results actually observed on 2026-12-12 (Phase 5, part 7)
 
 ```
@@ -221,7 +259,9 @@ a `TextField` has two, since the field carries its own. Name the one a user woul
 
 **And a real file read needs real time.** `Image.file` resolves its bytes off a real disk, so the
 widget has to be *built inside* `tester.runAsync` for the read to complete at all - otherwise the
-error builder never runs and the test asserts against a frame the user never sees.
+error builder never runs and the test asserts against a frame the user never sees. **This turned
+out to be narrower than the real rule**, which part 8 found the hard way: it is not about images, it
+is about any code under test that touches the disk.
 
 ### Results actually observed on 2026-12-11 (Phase 5, part 6)
 

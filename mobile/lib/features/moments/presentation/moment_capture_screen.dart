@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../design_system/components/notice_banner.dart';
 import '../../../design_system/tokens.dart';
 import '../domain/moment.dart';
 import '../domain/moment_draft.dart';
@@ -163,9 +164,9 @@ class _PlaceBanner extends StatelessWidget {
     final fix = state.fix;
 
     if (fix == null) {
-      return _Banner(
+      return NoticeBanner(
         icon: Icons.location_disabled,
-        tone: _BannerTone.warning,
+        tone: NoticeTone.warning,
         title: 'Waiting for your place',
         body:
             'A Moment records where it happened, so it cannot be saved until this device '
@@ -176,9 +177,9 @@ class _PlaceBanner extends StatelessWidget {
     final accuracy = fix.accuracyMeters.round();
     final isVague = fix.accuracyMeters > MomentLimits.sameLocationRadiusMeters;
 
-    return _Banner(
+    return NoticeBanner(
       icon: isVague ? Icons.my_location_outlined : Icons.my_location,
-      tone: isVague ? _BannerTone.warning : _BannerTone.neutral,
+      tone: isVague ? NoticeTone.warning : NoticeTone.neutral,
       title: isVague
           ? 'Your place is only known to about $accuracy m'
           : 'Your place is known to about $accuracy m',
@@ -188,7 +189,7 @@ class _PlaceBanner extends StatelessWidget {
           ? 'The Moment will be saved here, but you may not be able to edit it afterwards until '
                 'the signal improves.'
           : null,
-      textStyle: theme.textTheme.bodySmall,
+      titleStyle: theme.textTheme.bodySmall,
     );
   }
 }
@@ -206,10 +207,10 @@ class _AllowanceBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!state.isAllowanceKnown) {
-      return _Banner(
+      return NoticeBanner(
         key: const Key('allowance-unknown'),
         icon: Icons.cloud_off_outlined,
-        tone: _BannerTone.neutral,
+        tone: NoticeTone.neutral,
         title: 'Free uploads here are not confirmed yet',
         body:
             'Capture anyway. The server checks the allowance when this Moment reaches it, and '
@@ -220,10 +221,10 @@ class _AllowanceBanner extends StatelessWidget {
     final allowance = state.allowance;
 
     if (state.isPlaceFull) {
-      return _Banner(
+      return NoticeBanner(
         key: const Key('allowance-full'),
         icon: Icons.block,
-        tone: _BannerTone.warning,
+        tone: NoticeTone.warning,
         title: 'This place is full',
         body:
             'It already holds ${MomentLimits.maxStoredMediaPerLocation} files, which is the '
@@ -233,10 +234,10 @@ class _AllowanceBanner extends StatelessWidget {
     }
 
     if (state.needsAd) {
-      return _Banner(
+      return NoticeBanner(
         key: const Key('allowance-ad'),
         icon: Icons.ondemand_video_outlined,
-        tone: _BannerTone.warning,
+        tone: NoticeTone.warning,
         title: 'A rewarded ad is needed for a file here',
         // Honest about I-12: there is no ad provider yet, so this upload will be refused. Saying
         // "watch an ad" with no ad to watch would be worse than saying nothing.
@@ -248,10 +249,10 @@ class _AllowanceBanner extends StatelessWidget {
 
     final remaining = allowance.freeUploadsRemaining;
 
-    return _Banner(
+    return NoticeBanner(
       key: const Key('allowance-free'),
       icon: Icons.check_circle_outline,
-      tone: _BannerTone.good,
+      tone: NoticeTone.good,
       title: remaining == 1
           ? '1 free upload left at this place'
           : '$remaining free uploads left at this place',
@@ -279,10 +280,10 @@ class _CaptureSurface extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Banner(
+          NoticeBanner(
             key: const Key('camera-unavailable'),
             icon: Icons.no_photography_outlined,
-            tone: _BannerTone.warning,
+            tone: NoticeTone.warning,
             title: 'No camera',
             body: failure.userMessage,
           ),
@@ -625,10 +626,10 @@ class _ProblemBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final message = state.saveFailureMessage ?? _describe(state.draftProblem!);
 
-    return _Banner(
+    return NoticeBanner(
       key: const Key('capture-problem'),
       icon: Icons.error_outline,
-      tone: _BannerTone.error,
+      tone: NoticeTone.error,
       title: 'Not saved',
       body: message,
     );
@@ -681,65 +682,6 @@ class _SaveButton extends ConsumerWidget {
       // "Save on this device" rather than "Save", because that is what the button does. The
       // upload happens when it can, and the list says what is still waiting (M-08).
       label: Text(isSaving ? 'Saving' : 'Save on this device'),
-    );
-  }
-}
-
-enum _BannerTone { neutral, good, warning, error }
-
-class _Banner extends StatelessWidget {
-  const _Banner({
-    super.key,
-    required this.icon,
-    required this.tone,
-    required this.title,
-    this.body,
-    this.textStyle,
-  });
-
-  final IconData icon;
-  final _BannerTone tone;
-  final String title;
-  final String? body;
-  final TextStyle? textStyle;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    final (background, foreground) = switch (tone) {
-      _BannerTone.neutral => (scheme.surfaceContainerHighest, scheme.onSurface),
-      _BannerTone.good => (scheme.secondaryContainer, scheme.onSecondaryContainer),
-      _BannerTone.warning => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
-      _BannerTone.error => (scheme.errorContainer, scheme.onErrorContainer),
-    };
-
-    return Container(
-      padding: const EdgeInsets.all(Spacing.md),
-      decoration: BoxDecoration(color: background, borderRadius: Radii.cardRadius),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: foreground, size: Sizes.iconMd),
-          const SizedBox(width: Spacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: (textStyle ?? theme.textTheme.titleSmall)?.copyWith(color: foreground),
-                ),
-                if (body != null) ...[
-                  const SizedBox(height: Spacing.xs),
-                  Text(body!, style: theme.textTheme.bodySmall?.copyWith(color: foreground)),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

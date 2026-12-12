@@ -43,6 +43,17 @@ abstract final class Routes {
   /// The full path to the capture screen, for navigation calls.
   static const String momentCapturePath = '$momentAndPath/$momentCapture';
 
+  /// One Moment, pushed inside the Moment and Path branch for the same reason capture is.
+  static const String momentDetail = 'moment/:clientMomentId';
+
+  /// The full path to one Moment, for navigation calls.
+  ///
+  /// The identifier is percent-encoded, as the journey detail path encodes its own: it is
+  /// generated on the device and will not contain a slash, and a path builder that relies on that
+  /// is a path builder that breaks the day the generator changes.
+  static String momentDetailPath(String clientMomentId) =>
+      '$momentAndPath/moment/${Uri.encodeComponent(clientMomentId)}';
+
   /// The full path to one journey, for navigation calls.
   static String journeyDetailPath(String clientJourneyId) =>
       '$journeyHistoryPath/${Uri.encodeComponent(clientJourneyId)}';

@@ -1567,3 +1567,72 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   succeeds under either answer. The divergence becomes real the day an ad provider is chosen, and
   not before. Building the capture surface therefore pre-empts nothing; the charging question stays
   open where it belongs.
+
+---
+
+### D-69 - The viewer makes D-52 legible, and an edit is written from the server's answer
+- **Date:** 2026-12-12
+- **Status:** implemented and tested. The viewer, the edit path, and the replacement camera
+- **The device mirrors the server's edit verdict rather than guessing from a boolean.**
+  `MomentEditability` repeats `Moment.EvaluateEditLocation` step for step - invalid numbers, then a
+  fix vaguer than the radius, then the distance, with both boundaries inclusive at 100 m - and the
+  device's tests use the server's own fixtures and expected verdicts. It decides nothing: the server
+  re-decides on the request. It exists because **a control that is live when the edit will be
+  refused is a control that lies**, and "the button does nothing" is the worst available explanation
+  of a rule this unusual.
+- **There is a fifth verdict the server does not have: no fix at all.** The server refuses a missing
+  fix one tier up, where the absence is visible in the request. On the device it is an ordinary
+  state - indoors, or a permission withdrawn since the capture - and it reads completely differently
+  to a user than being told they are in the wrong place. One is a wait; the other is a refusal.
+- **"Check again" is offered on every refusal except having walked away.** A fresh fix can change
+  the answer when the current one is vague or absent, and cannot possibly change it for somebody
+  5 km away. Offering it there would be a small lie, and the screen would be inviting the user to
+  tap something that can only fail.
+- **Only two controls are frozen, and the screen draws that line explicitly.** Rewriting the words
+  and replacing the file need the user to be there. Removing the words, removing the file, changing
+  who can see it, and deleting all stay available from anywhere - because removing is not rewriting
+  (D-52), visibility is a privacy control rather than part of the record (D-59, I-34), and deletion
+  is never location-checked. A single "frozen" state covering all six would have been simpler and
+  would have trapped users with content they regret.
+- **Deletion is the only action on this screen that works with no connection, and it says so.**
+  Every edit is interactive by decision (D-67), so offline none of them work. That is a real
+  limitation of the design and the dialog states it, rather than leaving a user to discover it as a
+  spinner that never ends.
+- **An edit writes the row from the server's answer, nulls included.** The response is the Moment as
+  the server now holds it, and `applyServerState` sets every field from it - text, visibility, media
+  kind, size, duration - rather than only what was asked for. **The nulls are the reason the method
+  exists:** a removed caption must come back as absent, and a column left alone by an "only write
+  what changed" update is how a Moment keeps showing words its owner deleted. The row can never
+  carry a path with no media or media with no path, because both are derived from one answer in one
+  place.
+- **The displaced file is deleted after the row is written** - D-63's ordering, for D-63's reason.
+  The other order can leave a Moment whose photo has been deleted: broken, visible to its owner and
+  unfixable. This order can leave a file nothing points at, which a sweep can find.
+- **A replacement uploads first and adopts the local file afterwards, which is the opposite of
+  capture and right for the opposite reason.** In capture the device is the only place the
+  photograph exists, so the file is secured before the row is written. In a replacement the server
+  has the bytes as soon as the request succeeds, so the local copy is a cache: if adopting it fails,
+  the row has no local copy and the viewer offers to download it.
+- **A row can outlive its file, and the viewer says so precisely.** Clearing the app's storage does
+  it; so does restoring a backup. "Missing" would be wrong - the bytes are in the account - so the
+  screen says this device no longer has the file and offers to fetch it.
+- **The local checks before a replacement reuse `MomentDraftRules`.** A replacement really is a
+  draft taken here and now: same coordinates, same text limit, same video limit. A second set of
+  local checks would be a second place for those limits to be wrong. The file's size is measured
+  **before** the upload rather than after, because the server's refusal arrives at the end of
+  however long the upload took, on a connection the user is standing outdoors with.
+- **A failure that is not an `ApiFailure` is caught too, and that is a correction.** The edit path
+  originally caught only the failure shape the interceptors produce, so anything else propagated
+  into the widget tree - a red error page over somebody's photograph. It now reports "this change
+  did not happen, try again" for anything at all. Same lesson as D-68's allowance catch: **a narrow
+  catch around something the user is looking at is a decision to crash on the unanticipated.**
+- **The exact coordinates are never rendered as numbers**, and a test asserts their absence. A
+  screenshot of this screen is a share, the coordinates are the most sensitive field on the row
+  (A-01), and nothing a user does with six decimal places is worth that. The screen says where it
+  happened is stored with the Moment and shown to nobody else at that precision.
+- **Video playback is not built here.** The viewer states that playback arrives with the Moments
+  feed (Phase 10) and shows the clip's length as the *server* measured it, which is the figure M-03
+  was applied to. A half-built player would be a worse answer than a straight one.
+- **`NoticeBanner` moved into the design system on its second use**, not its first. Two screens now
+  explain the same kinds of rule, and a second copy of the banner is how two screens come to
+  explain one rule in two shapes.

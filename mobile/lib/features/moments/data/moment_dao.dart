@@ -120,6 +120,17 @@ class MomentDao {
         .getSingleOrNull();
   }
 
+  /// One Moment, watched, so a screen showing it follows an edit without being told.
+  ///
+  /// Emits null once the row is gone, which is a state the viewer has to handle rather than an
+  /// error: a confirmed deletion removes the row, and a screen still open on it must close rather
+  /// than keep showing a Moment that no longer exists anywhere.
+  Stream<CapturedMoment?> watchOne(String clientMomentId) {
+    return (_db.select(_db.capturedMoments)
+          ..where((row) => row.clientMomentId.equals(clientMomentId)))
+        .watchSingleOrNull();
+  }
+
   /// This device's Moments, newest capture first.
   ///
   /// Ordered by capture time rather than by when a row was written, so a Moment that waited two
@@ -165,6 +176,48 @@ class MomentDao {
       mediaDurationMs: mediaDuration == null
           ? const Value.absent()
           : Value(mediaDuration.inMilliseconds),
+    ));
+  }
+
+  /// Writes a server-confirmed state onto the local row, after an interactive edit.
+  ///
+  /// **Everything here is set from the server's answer rather than from what was asked for**,
+  /// including the nulls: a removed caption and a removed file have to come back as absent, and a
+  /// column left alone by an "only write what changed" update is how a Moment keeps showing a
+  /// caption its owner deleted. The one exception is [mediaPath], which is this device's own file
+  /// and is passed separately - the service owns the filesystem, because a path written inside a
+  /// transaction that then rolls back would point at bytes nobody deleted.
+  ///
+  /// [syncedAt] is set because an edit is interactive (D-67): the response *is* the confirmation,
+  /// so there is no window in which the device holds a change the server has not seen. Any earlier
+  /// refusal is cleared for the same reason it is cleared on a successful upload - a refusal that
+  /// has since been overtaken is not something to keep telling the user about.
+  Future<void> applyServerState({
+    required String clientMomentId,
+    required MomentVisibility visibility,
+    required DateTime syncedAt,
+    String? text,
+    MomentMediaKind? mediaKind,
+    int? mediaByteSize,
+    Duration? mediaDuration,
+    String? mediaPath,
+  }) {
+    final normalised = MomentText.normalise(text);
+    final storedText = normalised.isEmpty ? null : normalised;
+
+    return (_db.update(_db.capturedMoments)
+          ..where((row) => row.clientMomentId.equals(clientMomentId)))
+        .write(CapturedMomentsCompanion(
+      visibility: Value(visibility),
+      momentText: Value(storedText),
+      textGraphemeLength: Value(MomentText.countGraphemes(storedText)),
+      mediaKind: Value(mediaKind),
+      mediaPath: Value(mediaPath),
+      mediaByteSize: Value(mediaByteSize),
+      mediaDurationMs: Value(mediaDuration?.inMilliseconds),
+      isQueued: const Value(false),
+      syncedAt: Value(syncedAt),
+      serverRefusalCode: const Value(null),
     ));
   }
 
