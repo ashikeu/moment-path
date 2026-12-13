@@ -198,6 +198,8 @@ Moment at it, because the free tier is spent once per place and never refills.
 | GridCellKey | nvarchar(32) | a search hint, never a membership rule |
 | FreeUploadsUsed | int | rises on the first 2 uploads here. **Never falls** |
 | StoredMediaCount | int | rises on every upload, falls on every delete |
+| PublicLatitude, PublicLongitude | decimal(6,3) | null until something here is made public. The approximated point Globe may show (A-02, D-72) |
+| PublicLocationPublishedAt | datetimeoffset | null, or when the public point was computed |
 | CreatedAt, UpdatedAt | datetimeoffset | server clock |
 
 Index: IX_MomentLocations_UserId_GridCellKey.
@@ -208,6 +210,23 @@ Index: IX_MomentLocations_UserId_GridCellKey.
   (D-49), and the cell only narrows the search to nine rows.
 - **Coordinates are float** for the reason the raw tier gives (D-35): this is a recorded coordinate,
   and it is the centre of the circle that decides what a free upload is worth.
+- **The public columns are `decimal(6,3)`, and the narrow type is a privacy control rather than a
+  storage decision.** The value is approximate by construction and rounded to three places before
+  it is stored, so a column that can hold a fourth place can only hold a mistake. Narrowed to
+  exactly the scale the value has, an exact coordinate written here by some future mapping is
+  rounded away by SQL Server instead of published: the wrong code still runs, and still does not
+  leak. This is also A-03's division holding - `float` where a coordinate was recorded, fixed
+  precision where it was derived.
+- **Null means this place has never published, and that is load-bearing.** No default, and no
+  backfill, ever: a point here is derived from the server secret, so backfilling would publish an
+  approximation of every place the product has ever recorded, private ones included. Places get a
+  public point one at a time, when something at them is made public.
+- **The public point belongs to the place, not to the Moment** (D-72). Every Moment at one anchor
+  publishes the same point, which is what stops an observer averaging many published points back to
+  the true one. It is why these columns are on this table rather than beside each Moment.
+- **No index on them yet, and no `geography` column** (A-04). Globe's bounding-box query is being
+  built in this phase and does not exist yet; an index chosen before the query it serves is a tuning
+  decision taken blind, which is the reasoning Phases 3 and 4 used to decline the same thing.
 - **The anchor does not move.** A re-centring anchor would let a sequence of captures each within
   100 m of the last walk one allowance down a street.
 

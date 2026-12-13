@@ -1798,3 +1798,53 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   passes by hand, which left the background service's own loop never executed - an inverted
   `Enabled` check or a first tick that threw would have shipped looking tested. One host starts with
   the schedule live and no startup delay, plants a backdated orphan, and waits for it to disappear.
+
+### D-72 - The public point belongs to the place, because a point per Moment averages away
+
+**Status: decided and implemented, 2026-12-13 (Phase 8, part 1). Corrects A-02 as written.**
+
+A-02 specifies the published coordinate as a deterministic offset derived from
+`HMAC(serverSecret, momentId)`, placing it within about a kilometre of the truth, computed at
+publish time and stored immutably. Everything in that sentence is kept except the key.
+
+**Keyed on the Moment, the scheme leaks the place it is protecting.** Each Moment at one place gets
+its own independent offset around the same true point, and the mean of n independent offsets
+converges on that point with the error falling as the radius over the square root of n. Twenty
+public Moments captured at home locate it to about 220 m; a hundred to about 100 m. That is a home
+address, arrived at with arithmetic a spreadsheet can do.
+
+The attack needs no privileged access and no cleverness, because publishing those points *is*
+Globe's purpose - and worse, **Globe's clustering performs the averaging on the observer's behalf**.
+A cluster of a user's Moments at one place renders at its centroid, which is the mean this
+paragraph is about. R-04 already named "cluster centroids at high zoom" as a leakage surface
+without anyone connecting it to the coordinate scheme that would feed it.
+
+**Keyed on the location anchor, there is nothing to average.** Every Moment at one place publishes
+the identical point, so the thousandth read tells an observer exactly what the first did: somewhere
+within a kilometre of here. The product already had the right object - the anchor is its own notion
+of a place (D-49) and commonly carries several Moments - so this is a smaller change than it sounds,
+and it is also why the column lives on `MomentLocations` rather than in the `MomentPublicLocation`
+table A-02 names.
+
+**What was considered and rejected.** Snapping to a published grid would also defeat averaging, and
+would hand an observer the cell boundaries, so the true point is somewhere in a *known* box rather
+than somewhere in an unknown disc. Re-randomising per request is strictly worse than per Moment and
+was already rejected by A-02 for this same reason, one step short of the conclusion.
+
+**What this does not fix, stated rather than discovered later:**
+
+- If the server secret leaks, every published point reverses to its true one. That is what makes it
+  a secret rather than a parameter, and it is why the publish date is stored: it is the only record
+  of which key a given point came from, and therefore the only basis for a future rotation.
+- Anchors belong to a user, so two people capturing at one place publish two different points. That
+  keeps the public surface from cross-linking them, at the cost of one real place appearing twice
+  on the map. The privacy reading wins.
+- A place visited once still publishes a point within a kilometre of it. That is the protection the
+  approved rules ask for; sensitive-location handling beyond it remains I-09 and S-06.
+
+**Two engineering figures, not product ones** (as with the media ceilings, I-35): the radius is
+1,000 m, read literally from "approximately one kilometre", and the stored precision is three
+decimal places. Six places - what A-03 names for the public tier - would state a precision of about
+0.11 m for a value that is a kilometre out. The column is `decimal(6,3)` so that the database
+itself cannot hold a fourth place, which means an exact coordinate written there by some future
+mapping is rounded away rather than published.

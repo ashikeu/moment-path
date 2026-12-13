@@ -169,6 +169,64 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
 
+### Results actually observed on 2026-12-13 (Phase 8, part 1)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed:   372  (Domain.UnitTests)
+                                 Passed:   204  (Application.UnitTests)
+                                 Passed:   125  (Infrastructure.UnitTests)
+                                 Passed:   120  (Api.IntegrationTests)
+                                 821 total, 0 failures (39 new)
+flutter test                   → unchanged: 531, 0 failures (the device is untouched)
+```
+
+**1,352 tests across the project.** The new ones are the public coordinate (A-02, D-72):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `PublicLocationProjectorTests.cs` | 24 | Mostly what an observer cannot learn from the output |
+| `PublicCoordinateTests.cs` | 9 | That there is no way to make one that keeps full precision |
+| `MomentLocationTests.cs` | +6 | Computed once, frozen, and the allowance untouched |
+
+**The test to read first is `ManyMomentsAtOnePlacePublishOneUnchangingPoint`.** It is the only one
+here that would have failed against the design as written, and the failure it prevents is a home
+address. Every other test in the file - the radius, the determinism, the validation, the
+antimeridian, the poles - passes just as happily when the offset is keyed on the Moment instead of
+the place, which is the version that averages back to the truth (D-72).
+
+### A test that asserts a statistical property, and why it earns its place
+
+`ThePublishedPointIsNotHuddledAroundTheTruth` samples four thousand places and asserts that between
+20% and 31% of published points land inside half the radius, with the median between 600 m and
+810 m. Distributional assertions are usually a bad idea in a unit suite - they are slow, they are
+approximate, and they fail for reasons unrelated to the change in front of you.
+
+This one is kept because the bug it catches is otherwise invisible. Offsetting uniformly over a disc
+requires scaling the radius by the **square root** of the derived value; scaling by the value itself
+is the natural thing to write, it is one character shorter, and it produces points that are all
+still inside the radius, still deterministic, still unbiased in direction. Every other test in the
+file passes. The only visible symptom is that the published point has quietly become a much better
+estimate of the true one - half the points inside half the radius instead of a quarter - which is to
+say the privacy guarantee is weaker than the number it advertises. The thresholds were checked
+against the broken form: it yields 0.50 and 500 m, failing both assertions decisively rather than
+marginally.
+
+The sample counts are chosen so the whole file runs in under 100 ms. Nothing here touches I/O.
+
+### What the suite caught before a human did, in this part
+
+Adding three mapped properties to `MomentLocation` without a migration broke **117 of the 120
+integration tests at once**, every one of them with
+`PendingModelChangesWarning: The model for context 'MomentPathDbContext' has pending changes`.
+Including the ones that never touch the database - `Liveness_ReportsHealthyWithoutTouchingTheDatabase`
+fails too, because the test host migrates on start-up and the host never starts.
+
+That is the guard doing exactly what it was configured to do (O-03), and it is worth recording how
+*loud* it is: the failure is not a subtle wrong answer in the one test that reads the new column, it
+is the entire integration suite refusing to run. A schema drift cannot reach a deployed database
+through this suite, because nothing downstream of the drift gets to pass.
+
 ### Results actually observed on 2026-12-13 (Phase 5, part 10)
 
 ```

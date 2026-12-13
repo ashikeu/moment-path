@@ -1,4 +1,4 @@
-using MomentPath.Domain.Common;
+﻿using MomentPath.Domain.Common;
 using MomentPath.Domain.Moments;
 
 namespace MomentPath.Domain.UnitTests.Moments;
@@ -387,5 +387,100 @@ public sealed class MomentLocationTests
 
         Assert.Equal(0, location.FreeUploadsRemaining);
         Assert.Equal(MediaUploadVerdict.RequiresAd, location.NextReplacementVerdict());
+    }
+    /// <summary>A key long enough for the projector to accept.</summary>
+    private static readonly byte[] Secret = Enumerable.Range(0, 32)
+        .Select(index => (byte)(index * 7))
+        .ToArray();
+
+    [Fact]
+    public void APlaceHasNoPublicLocationUntilItPublishes()
+    {
+        var location = Create();
+
+        // Null because nothing here is public. A place that has only ever been private leaves no
+        // approximated trace at all, rather than one that exists and happens not to be read - which
+        // is the same reasoning that kept the column out of the Phase 5 schema (D-58).
+        Assert.False(location.HasPublicLocation);
+        Assert.Null(location.PublicLatitude);
+        Assert.Null(location.PublicLongitude);
+        Assert.Null(location.PublicLocationPublishedAt);
+    }
+
+    [Fact]
+    public void PublishingRecordsAnApproximatedPointAndWhenItWasComputed()
+    {
+        var location = Create();
+
+        var published = location.PublishPublicLocation(Secret, Now);
+
+        Assert.True(location.HasPublicLocation);
+        Assert.Equal(published.Latitude, location.PublicLatitude);
+        Assert.Equal(published.Longitude, location.PublicLongitude);
+        Assert.Equal(Now, location.PublicLocationPublishedAt);
+
+        // Approximated, not exact. If these were ever equal, the offset would not have been applied.
+        Assert.NotEqual(Latitude, published.Latitude);
+        Assert.NotEqual(Longitude, published.Longitude);
+    }
+
+    [Fact]
+    public void PublishingTwiceReturnsTheSamePointAndNeverRecomputesIt()
+    {
+        var location = Create();
+
+        var first = location.PublishPublicLocation(Secret, Now);
+        var second = location.PublishPublicLocation(Secret, Now.AddYears(1));
+
+        // **Recomputing would be the leak.** A second Moment made public here must land on the
+        // first one's point: a fresh sample of the same truth each time is what lets an observer
+        // average them back to the centre. So the stamp does not move either.
+        Assert.Equal(first, second);
+        Assert.Equal(Now, location.PublicLocationPublishedAt);
+    }
+
+    [Fact]
+    public void PublishingWithADifferentSecretStillReturnsTheStoredPoint()
+    {
+        var location = Create();
+
+        var first = location.PublishPublicLocation(Secret, Now);
+
+        var rotated = Enumerable.Range(0, 32).Select(index => (byte)(index * 11)).ToArray();
+
+        // The point is stored, not derived on read, so rotating the secret cannot move a place that
+        // has already published. That is the property that keeps tiles, clusters and caches
+        // agreeing with each other - and it is why the publish date is kept, because it is the only
+        // record of which key a stored point came from.
+        Assert.Equal(first, location.PublishPublicLocation(rotated, Now.AddYears(1)));
+    }
+
+    [Fact]
+    public void PublishingDoesNotTouchTheAllowanceOrItsTimestamp()
+    {
+        var location = WithFreeTierSpent();
+
+        var before = location.UpdatedAt;
+
+        location.PublishPublicLocation(Secret, Now.AddDays(1));
+
+        // UpdatedAt tracks what has been spent here. A place becoming public spends nothing, and a
+        // surface comparing against it to decide whether its counters are stale should not be woken.
+        Assert.Equal(before, location.UpdatedAt);
+        Assert.Equal(MomentLimits.FreeMediaUploadsPerLocation, location.FreeUploadsUsed);
+    }
+
+    [Fact]
+    public void TwoPlacesAtTheSameCoordinatePublishDifferentPoints()
+    {
+        // Anchors belong to a user, so two people capturing at one place publish two points. That
+        // keeps the public surface from cross-linking them, at the cost of one real place appearing
+        // twice on the map - which is the trade, stated rather than discovered.
+        var mine = MomentLocation.Create(UserId, Latitude, Longitude, Now);
+        var theirs = MomentLocation.Create(Guid.CreateVersion7(), Latitude, Longitude, Now);
+
+        Assert.NotEqual(
+            mine.PublishPublicLocation(Secret, Now),
+            theirs.PublishPublicLocation(Secret, Now));
     }
 }

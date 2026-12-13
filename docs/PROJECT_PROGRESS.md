@@ -1725,3 +1725,76 @@ justifies writing blind.
 
 **A video's own rotation is still untouched**, by design: it lives in the track matrix rather than in
 metadata, so stripping neither removes it nor needs to.
+
+## Phase 8 - Globe: the public map
+
+Phase 7 (Moment Map) is folded into this one (A-06), so this phase owns both the map of a user's own
+Moments and the public discovery surface. It is the first phase in which the product shows one
+person's data to another, which is why it begins with the coordinate rather than with the map.
+
+### The public coordinate, added 2026-12-13 (part 1)
+
+**Status: the domain and its column. Nothing publishes yet, and nothing can** - see I-38.
+
+A place now has somewhere to keep the approximated point Globe may show, and exactly one way to
+compute it. `PublicLocationProjector` derives a deterministic offset from `HMAC(serverSecret,
+locationId)`, scatters it uniformly over a disc of 1 km, and `MomentLocation.PublishPublicLocation`
+stores it the first time and returns the stored value every time after.
+
+**The design as written would have leaked the thing it protects, and the correction is the whole of
+this part** (D-72). A-02 keyed the offset on the Moment. One place, many Moments, each with its own
+independent offset around the same true point - and the mean of n independent offsets converges on
+that point, the error falling as the radius over the root of n. Twenty public Moments captured at
+home locate it to about 220 m; a hundred to about 100 m. No privileged access is needed, because
+publishing those points is what Globe is *for*, and **the clustering computes the mean on the
+observer's behalf**: a cluster renders at its centroid, which is the average in question. R-04 had
+already written down "cluster centroids at high zoom" as a leakage surface without anyone joining it
+to the coordinate scheme that would supply it.
+
+Keyed on the place, there is nothing to average. A thousand Moments at one anchor publish one point,
+so the thousandth read tells an observer precisely what the first did. The product already had the
+right object: the anchor is its own notion of a place (D-49), and it commonly carries several
+Moments - which is the fact that makes the per-Moment version dangerous and the per-place version
+free.
+
+### Three smaller decisions in the same part
+
+**`PublicCoordinate` is a type, not a pair of doubles.** Privacy by type (A-01) keeps exact
+coordinates out of any contract a public endpoint can reach, and bare doubles defeat that the first
+time somebody assigns the wrong pair to the right field. Its only constructor rounds, so no instance
+can carry a coordinate at full precision even if one is handed in. A compiler error is the only
+review that happens every time.
+
+**The column is `decimal(6,3)` and the narrowness is deliberate.** A-03 names `decimal(9,6)` for the
+public tier, which is about 0.11 m - a precision this value does not have and should not advertise.
+At three places the database itself cannot hold a fourth, so an exact coordinate written there by
+some future mapping is rounded away rather than published. The wrong code still runs; it still does
+not leak.
+
+**Computed once and frozen, and the freezing is the privacy property rather than a cache.** A point
+recomputed per publish, per request or per tile hands an observer a fresh sample of the same truth
+each time, and enough samples average to the truth. Returning the stored point to the second caller
+is therefore not an optimisation - recomputing would be the leak. The caller is given no way to ask
+for a new one.
+
+### Still owed after this part
+
+**No key, so no publishing** (I-38). The projector takes the secret as a parameter and refuses one
+shorter than 32 bytes, which is as far as the domain can go. Nothing reads a key from configuration,
+validates it on start-up, keeps it away from the database holding the points it protects, or defines
+what a rotation means. That is the next part, and it is a prerequisite for every part after it.
+
+**Nothing reads the columns**, so there is no index on them and no `geography` column either (A-04).
+Globe's bounding-box query is this phase's work and does not exist yet; choosing an index before the
+query it serves is a tuning decision taken blind, which is the reasoning Phases 3 and 4 used twice to
+decline the same thing.
+
+**Nothing has been published, so nothing has been backfilled - and nothing ever will be.** A point
+here is derived from the secret, so a backfill would publish an approximation of every place the
+product has recorded, the private ones included. Places get a public point one at a time, when
+something at them is made public.
+
+**The remaining Phase 8 blockers are untouched and are decisions rather than code:** the home-radius
+default (I-16), sensitive locations beyond a radius (I-09, S-06), and the moderation policy that
+G-02's Report and Block are enforced against (I-14). None of them blocks the coordinate; all of them
+block a public surface.

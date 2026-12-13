@@ -75,13 +75,27 @@ appear anywhere in the payload.
 
 ### 2.3 Public coordinates computed once — `PROPOSED` (A-02)
 
-A deterministic offset derived from `HMAC(serverSecret, momentId)` places the public point
+A deterministic offset derived from `HMAC(serverSecret, locationId)` places the public point
 within approximately one kilometre of the real one. It is computed at publish time and
-**stored immutably** in `MomentPublicLocation`.
+**stored immutably**.
 
 Rationale: re-randomising per request would let an observer average repeated reads and
 recover the true centre. A stored value also keeps map tiles, clusters, caches and any CDN
 consistent with each other.
+
+**Built in Phase 8 part 1, with one correction (D-72).** This section originally keyed the offset
+on `momentId` and stored it in a `MomentPublicLocation` table. Keyed on the Moment, every Moment
+at one place gets an independent offset around the same true point, and the mean of n of them
+converges on that point - twenty public Moments at home locate it to about 220 m. Globe's own
+clustering computes that mean on the observer's behalf, which is the surface R-04 names as
+"cluster centroids at high zoom". Keyed on the **location anchor**, every Moment at a place
+publishes the same point and repetition reveals nothing, which is also why the columns live on
+`MomentLocations` rather than in a table of their own.
+
+Offset uniformly over the disc (the radius scaled by the *square root* of the derived value, not
+by the value itself), stored to three decimal places in a `decimal(6,3)` column so that nothing
+can later write a coordinate more precise than the value deserves. See
+`PublicLocationProjector`.
 
 ### 2.4 Three-tier location data — `PROPOSED` (A-03)
 

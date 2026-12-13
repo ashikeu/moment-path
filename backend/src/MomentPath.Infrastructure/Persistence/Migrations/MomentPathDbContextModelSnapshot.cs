@@ -162,6 +162,15 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                     b.Property<double>("Longitude")
                         .HasColumnType("float");
 
+                    b.Property<decimal?>("PublicLatitude")
+                        .HasColumnType("decimal(6,3)");
+
+                    b.Property<DateTimeOffset?>("PublicLocationPublishedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<decimal?>("PublicLongitude")
+                        .HasColumnType("decimal(6,3)");
+
                     b.Property<int>("StoredMediaCount")
                         .HasColumnType("int");
 

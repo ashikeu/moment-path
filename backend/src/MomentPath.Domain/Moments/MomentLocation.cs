@@ -1,4 +1,5 @@
-using MomentPath.Domain.Common;
+﻿using MomentPath.Domain.Common;
+using MomentPath.Domain.Privacy;
 using MomentPath.Domain.Tracking;
 
 namespace MomentPath.Domain.Moments;
@@ -110,9 +111,34 @@ public sealed class MomentLocation
     /// <summary>Media currently stored here. Decreases when media is deleted.</summary>
     public int StoredMediaCount { get; private set; }
 
+    /// <summary>
+    /// The approximated latitude Globe may show for this place, or null if it has never published.
+    /// </summary>
+    /// <remarks>
+    /// Null is meaningful: this place has no public Moment, so no point for it has ever been
+    /// computed and none should be. A place that has only ever been private leaves no approximated
+    /// trace at all, rather than one that exists and happens not to be read - which is the same
+    /// reasoning that kept this column out of the Phase 5 schema entirely (D-58).
+    /// </remarks>
+    public double? PublicLatitude { get; private set; }
+
+    /// <summary>The approximated longitude, or null. Set and frozen with the latitude.</summary>
+    public double? PublicLongitude { get; private set; }
+
+    /// <summary>When the public point was computed, or null if it never was.</summary>
+    /// <remarks>
+    /// Kept because "has this place published?" and "when did it start?" are different questions,
+    /// and the second one is what a future secret rotation would have to work from: every point
+    /// published before the rotation was derived from the old key.
+    /// </remarks>
+    public DateTimeOffset? PublicLocationPublishedAt { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     public DateTimeOffset UpdatedAt { get; private set; }
+
+    /// <summary>Whether a public point has been computed for this place.</summary>
+    public bool HasPublicLocation => PublicLocationPublishedAt is not null;
 
     /// <summary>Free uploads still available here, which is zero once the tier is spent.</summary>
     public int FreeUploadsRemaining =>
@@ -145,6 +171,53 @@ public sealed class MomentLocation
             longitude,
             GeoGrid.CellKey(latitude, longitude),
             now);
+    }
+
+    /// <summary>
+    /// Computes this place's public point if it has none, and returns the point either way.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>Computed once and then frozen (A-02), and the freezing is the privacy property
+    /// rather than a caching decision.</strong> A point recomputed per publish, per request or per
+    /// tile would give an observer a fresh sample of the same truth each time, and the mean of
+    /// enough samples is the truth. Returning the stored point to the second caller is therefore
+    /// not an optimisation; recomputing would be a leak.
+    /// </para>
+    /// <para>
+    /// It follows that this is safe to call on every publish, and is meant to be: the second
+    /// Moment made public at a place must get the same point as the first, and the way to guarantee
+    /// that is for the caller to have no way of asking for a new one.
+    /// </para>
+    /// <para>
+    /// Called when a Moment here first becomes public, rather than when the place is created. A
+    /// place nobody has published from has no business having an approximated location, because the
+    /// safest value for a point nothing can read is one that does not exist.
+    /// </para>
+    /// </remarks>
+    public PublicCoordinate PublishPublicLocation(
+        ReadOnlySpan<byte> serverSecret,
+        DateTimeOffset now)
+    {
+        if (PublicLatitude is { } latitude && PublicLongitude is { } longitude)
+        {
+            return PublicCoordinate.Round(latitude, longitude);
+        }
+
+        var published = PublicLocationProjector.Project(
+            serverSecret,
+            Id,
+            Latitude,
+            Longitude);
+
+        PublicLatitude = published.Latitude;
+        PublicLongitude = published.Longitude;
+        PublicLocationPublishedAt = now;
+
+        // UpdatedAt deliberately does not move. It tracks the allowance - what has been spent here
+        // - and a surface comparing against it to decide whether its counters are stale should not
+        // be woken by a place publishing for the first time.
+        return published;
     }
 
     /// <summary>Whether a coordinate counts as this same place.</summary>
