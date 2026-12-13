@@ -105,6 +105,11 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("MomentId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("Orientation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("StorageKey")
                         .IsRequired()
                         .HasMaxLength(256)

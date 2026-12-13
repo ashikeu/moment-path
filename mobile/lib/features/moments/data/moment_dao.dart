@@ -163,6 +163,7 @@ class MomentDao {
     required DateTime syncedAt,
     int? mediaByteSize,
     Duration? mediaDuration,
+    MediaOrientation? mediaOrientation,
   }) {
     return (_db.update(_db.capturedMoments)
           ..where((row) => row.clientMomentId.equals(clientMomentId)))
@@ -176,6 +177,13 @@ class MomentDao {
       mediaDurationMs: mediaDuration == null
           ? const Value.absent()
           : Value(mediaDuration.inMilliseconds),
+
+      // Absent rather than null when the server did not say, following the rule the two above
+      // keep: this writes what the upload confirmed, and a text-only Moment confirmed nothing
+      // about a file.
+      mediaOrientation: mediaOrientation == null
+          ? const Value.absent()
+          : Value(mediaOrientation.index),
     ));
   }
 
@@ -201,6 +209,7 @@ class MomentDao {
     int? mediaByteSize,
     Duration? mediaDuration,
     String? mediaPath,
+    MediaOrientation? mediaOrientation,
   }) {
     final normalised = MomentText.normalise(text);
     final storedText = normalised.isEmpty ? null : normalised;
@@ -215,6 +224,7 @@ class MomentDao {
       mediaPath: Value(mediaPath),
       mediaByteSize: Value(mediaByteSize),
       mediaDurationMs: Value(mediaDuration?.inMilliseconds),
+      mediaOrientation: Value(mediaOrientation?.index),
       isQueued: const Value(false),
       syncedAt: Value(syncedAt),
       serverRefusalCode: const Value(null),

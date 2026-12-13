@@ -1,4 +1,4 @@
-using MomentPath.Domain.Common;
+﻿using MomentPath.Domain.Common;
 
 namespace MomentPath.Domain.Moments;
 
@@ -53,6 +53,7 @@ public sealed class MomentAsset
         long byteSize,
         TimeSpan? duration,
         MediaUploadVerdict uploadTier,
+        MediaOrientation orientation,
         DateTimeOffset now)
     {
         Id = id;
@@ -62,6 +63,7 @@ public sealed class MomentAsset
         ByteSize = byteSize;
         DurationMilliseconds = duration is { } value ? (int)value.TotalMilliseconds : null;
         UploadTier = uploadTier;
+        Orientation = orientation;
         StoredAt = now;
         UpdatedAt = now;
     }
@@ -106,6 +108,18 @@ public sealed class MomentAsset
     /// </remarks>
     public MediaUploadVerdict UploadTier { get; private set; }
 
+    /// <summary>
+    /// Which way up the stored pixels are (M-06).
+    /// </summary>
+    /// <remarks>
+    /// <strong>This column is the price of stripping metadata, and it is worth paying.</strong> The
+    /// bytes on disk carry no EXIF at all, so they no longer carry the orientation tag either - and
+    /// a phone camera does not rotate its pixels, it records which way up it was held. Read out of
+    /// the EXIF before the EXIF was destroyed. Null is not a state: a file that said nothing is
+    /// <see cref="MediaOrientation.Normal"/>, which is what any decoder would assume.
+    /// </remarks>
+    public MediaOrientation Orientation { get; private set; }
+
     /// <summary>When the server stored the first bytes for this asset.</summary>
     public DateTimeOffset StoredAt { get; private set; }
 
@@ -130,6 +144,7 @@ public sealed class MomentAsset
         long byteSize,
         TimeSpan? duration,
         MediaUploadVerdict uploadTier,
+        MediaOrientation orientation,
         DateTimeOffset now)
     {
         if (momentId == Guid.Empty)
@@ -152,6 +167,7 @@ public sealed class MomentAsset
             byteSize,
             duration,
             uploadTier,
+            ValidateOrientation(kind, orientation),
             now);
     }
 
@@ -171,6 +187,7 @@ public sealed class MomentAsset
         long byteSize,
         TimeSpan? duration,
         MediaUploadVerdict uploadTier,
+        MediaOrientation orientation,
         DateTimeOffset now)
     {
         var key = ValidateStorageKey(storageKey);
@@ -192,6 +209,7 @@ public sealed class MomentAsset
         ByteSize = byteSize;
         DurationMilliseconds = duration is { } value ? (int)value.TotalMilliseconds : null;
         UploadTier = uploadTier;
+        Orientation = ValidateOrientation(kind, orientation);
         UpdatedAt = now;
 
         return displaced;
@@ -229,6 +247,40 @@ public sealed class MomentAsset
                     ? "That photo is larger than the server accepts."
                     : "That video is larger than the server accepts.");
         }
+    }
+
+    /// <summary>
+    /// Checks an orientation is one the format can carry, and refuses one on a video.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A video's rotation is not the same kind of fact as a photograph's. It lives in the track's
+    /// transformation matrix inside <c>moov/trak/tkhd</c>, which is part of how the video is
+    /// decoded rather than a metadata tag - so stripping metadata never removes it, and nothing
+    /// needs to carry it here. Storing one anyway would create two places a video's rotation could
+    /// be stated, which is one more than can be kept in agreement.
+    /// </para>
+    /// <para>
+    /// Refused rather than quietly ignored, because a caller passing one has misunderstood
+    /// something, and the misunderstanding is cheaper to find here than in a sideways video.
+    /// </para>
+    /// </remarks>
+    private static MediaOrientation ValidateOrientation(
+        MomentMediaKind kind,
+        MediaOrientation orientation)
+    {
+        if (!Enum.IsDefined(orientation))
+        {
+            throw new DomainException("That is not an orientation.");
+        }
+
+        if (kind == MomentMediaKind.Video && orientation != MediaOrientation.Normal)
+        {
+            throw new DomainException(
+                "A video's rotation is part of its track, not a stored orientation.");
+        }
+
+        return orientation;
     }
 
     /// <remarks>

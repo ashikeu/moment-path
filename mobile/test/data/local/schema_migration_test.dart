@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/data/local/dao/outbox_dao.dart';
+import 'package:moment_path/features/moments/data/captured_moment_media.dart';
 import 'package:moment_path/features/moments/data/moment_dao.dart';
 import 'package:moment_path/features/moments/domain/moment.dart';
 import 'package:moment_path/features/tracking/data/tracking_dao.dart';
@@ -21,6 +22,13 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 /// Schema 3 adds Moment capture. Its upgrade is tested from schema 1 as well as from schema 2,
 /// because a device that has not been opened since Phase 1 runs both steps in one go, and "each
 /// step works" is not the same statement as "the sequence works".
+///
+/// Schema 4 adds a photograph's orientation, and it is the case that proves the point above.
+/// `createTable` builds a table from the class as it stands today, so the schema-3 step hands a
+/// device arriving from schema 1 or 2 a table that *already* has the new column - and the schema-4
+/// step then tried to add it a second time, which SQLite refuses and which failed the whole
+/// upgrade. Every one of the older paths broke; the schema-4 path alone passed. That is exactly
+/// the shape of bug a per-step test cannot see.
 void main() {
   late Directory directory;
   late File file;
@@ -140,6 +148,37 @@ void main() {
     database.execute('DROP INDEX IF EXISTS idx_captured_moments_unsynced');
     database.execute('DROP TABLE IF EXISTS captured_moments');
     database.execute('PRAGMA user_version = 2');
+    database.close();
+  }
+
+  /// Builds a database in the state schema 3 would have left it, with a Moment already captured.
+  ///
+  /// Built the same way as the schema-2 fixture and for the same reason: the current code creates
+  /// everything, a Moment is captured through the real DAO, and then the one column schema 4 added
+  /// is dropped again. What is left is a schema-3 database holding a real row, which is the state
+  /// of every device that has captured anything since Phase 5.
+  Future<void> createSchemaThreeDatabase() async {
+    final seeded = AppDatabase(NativeDatabase(file));
+    final moments = MomentDao(seeded, OutboxDao(seeded));
+
+    await moments.enqueueCapture(
+      clientMomentId: 'legacy-moment',
+      capturedAt: DateTime.utc(2026, 12, 11, 9),
+      latitude: 23.8103,
+      longitude: 90.4125,
+      accuracyMeters: 8,
+      isMocked: false,
+      visibility: MomentVisibility.onlyMe,
+      now: DateTime.utc(2026, 12, 11, 9, 0, 30),
+      text: 'Captured under schema 3.',
+    );
+
+    await seeded.close();
+
+    final database = sqlite.sqlite3.open(file.path);
+
+    database.execute('ALTER TABLE captured_moments DROP COLUMN media_orientation');
+    database.execute('PRAGMA user_version = 3');
     database.close();
   }
 
@@ -276,6 +315,35 @@ void main() {
     );
 
     expect((await moments.find('m1'))!.visibility, MomentVisibility.public);
+
+    await upgraded.close();
+  });
+
+  test('upgrading from schema 3 adds the orientation and keeps captured Moments', () async {
+    // The step every device that has used Phase 5 takes.
+    await createSchemaThreeDatabase();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    final moments = MomentDao(upgraded, OutboxDao(upgraded));
+
+    final legacy = await moments.find('legacy-moment');
+
+    // The Moment captured under schema 3 is still there, text and all.
+    expect(legacy?.momentText, 'Captured under schema 3.');
+
+    // And its orientation reads as no rotation rather than as an error. No server answer has ever
+    // been applied to this row, so there is nothing for the column to hold - which is a value,
+    // not a gap, and is why the column is nullable and there is no backfill.
+    expect(legacy!.orientation, MediaOrientation.normal);
+
+    // The column is really there and really writable, which `find` alone would not prove.
+    await moments.markSynced(
+      clientMomentId: 'legacy-moment',
+      syncedAt: DateTime.utc(2026, 12, 12, 10),
+      mediaOrientation: MediaOrientation.rotate90,
+    );
+
+    expect((await moments.find('legacy-moment'))!.orientation, MediaOrientation.rotate90);
 
     await upgraded.close();
   });

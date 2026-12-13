@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 import 'dart:io';
 
@@ -195,6 +196,22 @@ class StubMomentsApi extends MomentsApi {
   /// What was asked for, in order, so a test can assert the request and not only the answer.
   final List<String> editCalls = [];
 
+  /// The bytes a download hands back, standing for the copy held in the account.
+  ///
+  /// Not a real JPEG, and it does not need to be: what the viewer does with downloaded bytes is
+  /// decide which way to turn them, and that decision comes from the row rather than from the
+  /// file - precisely because the file has had its metadata destroyed (M-06).
+  Uint8List? downloadedBytes;
+
+  int mediaCalls = 0;
+
+  @override
+  Future<Uint8List> mediaBytes(String clientMomentId) async {
+    mediaCalls++;
+
+    return downloadedBytes ?? Uint8List(0);
+  }
+
   String? sentText;
   DeviceFix? sentFix;
   String? sentMediaPath;
@@ -287,6 +304,7 @@ Moment testMoment({
   MomentMediaKind? mediaKind,
   int mediaByteSize = 2048,
   Duration? mediaDuration,
+  MediaOrientation orientation = MediaOrientation.normal,
   MomentVisibility visibility = MomentVisibility.onlyMe,
 }) {
   final now = DateTime.utc(2026, 12, 12, 10);
@@ -310,6 +328,7 @@ Moment testMoment({
             byteSize: mediaByteSize,
             duration: mediaDuration,
             uploadTier: MediaUploadTier.free,
+            orientation: orientation,
             storedAt: now,
             updatedAt: now,
           ),
@@ -317,3 +336,12 @@ Moment testMoment({
     updatedAt: now,
   );
 }
+
+/// A real two-by-one PNG, for a test that needs bytes a decoder will accept.
+///
+/// `Image.memory` resolves its bytes through the platform codec, so filler throws "Invalid image
+/// data" while the widget is being built - and a *malformed* PNG gets further still, failing only
+/// when a frame is actually painted, which is the harder version of the same mistake. This one is
+/// generated rather than copied, with real CRCs, and it is two pixels wide so that a rotation has
+/// something to do.
+final Uint8List tinyImage = Uint8List.fromList(const [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 0, 0, 0, 0, 209, 73, 32, 86, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 80, 120, 0, 0, 1, 35, 1, 1, 240, 187, 171, 115, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);

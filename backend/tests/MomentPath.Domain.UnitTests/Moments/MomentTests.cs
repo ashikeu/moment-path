@@ -31,8 +31,10 @@ public sealed class MomentTests
     private static MomentText Text(string value = "A quiet afternoon by the lake.") =>
         MomentText.Create(value);
 
-    private static MomentMediaDraft Photo(string key = "2026/12/moment/a.jpg") =>
-        new(MomentMediaKind.Photo, key, 1_024, null, MediaUploadVerdict.Free);
+    private static MomentMediaDraft Photo(
+        string key = "2026/12/moment/a.jpg",
+        MediaOrientation orientation = MediaOrientation.Normal) =>
+        new(MomentMediaKind.Photo, key, 1_024, null, MediaUploadVerdict.Free, orientation);
 
     private static MomentMediaDraft Video(string key = "2026/12/moment/a.mp4") =>
         new(
@@ -40,7 +42,8 @@ public sealed class MomentTests
             key,
             4_096,
             TimeSpan.FromSeconds(12),
-            MediaUploadVerdict.RequiresAd);
+            MediaUploadVerdict.RequiresAd,
+            MediaOrientation.Normal);
 
     private static Moment Create(
         MomentText? text = null,

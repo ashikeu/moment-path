@@ -1,4 +1,4 @@
-using System.Buffers;
+﻿using System.Buffers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MomentPath.Application.Moments;
@@ -80,12 +80,20 @@ public sealed class FileSystemMediaStore : IMediaStore
 
             var duration = await InspectAsync(kind, path, cancellationToken);
 
-            _logger.LogInformation(
-                "Stored {Kind} of {ByteSize} bytes.",
-                kind,
-                byteSize);
+            // M-06, and the order matters: the format and the duration are read from the file
+            // exactly as it arrived, and only a file that has already been accepted is worth
+            // cleaning. Nothing can reach these bytes yet - no row points at them until the
+            // caller commits one - so this is the last moment at which the file is private and
+            // the only moment at which stripping is free of a race.
+            var cleaned = await StripMetadataAsync(kind, path, byteSize, cancellationToken);
 
-            return new StoredMedia(key, byteSize, duration);
+            _logger.LogInformation(
+                "Stored {Kind} of {ByteSize} bytes, {Removed} bytes of metadata removed.",
+                kind,
+                cleaned.ByteSize,
+                byteSize - cleaned.ByteSize);
+
+            return new StoredMedia(key, cleaned.ByteSize, duration, cleaned.Orientation);
         }
         catch (Exception exception)
             when (exception is MediaTooLargeException or MediaUnreadableException or
@@ -272,6 +280,104 @@ public sealed class FileSystemMediaStore : IMediaStore
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// Destroys the file's metadata in place, and reports what it cost and what it found.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>This is where M-06 stops being a policy and becomes a property of the disk.</strong>
+    /// Every byte of media in this product passes through here on its way in, so after this runs
+    /// there is no stored file with EXIF in it and therefore no endpoint, cache, CDN, thumbnailer
+    /// or future feature that can serve one by forgetting to ask. Stripping on the way out would
+    /// have left the original on disk and put the obligation on every reader instead.
+    /// </para>
+    /// <para>
+    /// The two formats are handled completely differently, because their constraints are opposite.
+    /// A JPEG is rewritten into a new file and moved over the original: the metadata segments are
+    /// simply not copied, so the file gets smaller and the compressed image is untouched. An MP4
+    /// cannot be rewritten that cheaply - its sample tables locate every frame by absolute file
+    /// offset - so its metadata boxes are overwritten in place at exactly the length they were.
+    /// See <see cref="JpegMetadata"/> and <see cref="Mp4Metadata"/>.
+    /// </para>
+    /// <para>
+    /// A photograph is read whole into memory, which is bounded by the photo ceiling already
+    /// enforced above it (12 MiB, I-35) and is what makes the parser index arithmetic over a span
+    /// rather than pushback over a stream. A video never is: it is patched through the file handle,
+    /// however large it is.
+    /// </para>
+    /// <para>
+    /// A file this cannot take apart is refused, and the refusal deletes it like any other - see
+    /// the caller. That is deliberate and it is the strict reading of M-06: a file whose metadata
+    /// nobody could read is a file nobody can promise to have cleaned, and storing it on the
+    /// grounds that it is probably fine is how the guarantee becomes a hope.
+    /// </para>
+    /// </remarks>
+    private async Task<(long ByteSize, MediaOrientation Orientation)> StripMetadataAsync(
+        MomentMediaKind kind,
+        string path,
+        long byteSize,
+        CancellationToken cancellationToken)
+    {
+        if (kind == MomentMediaKind.Video)
+        {
+            await using var file = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.ReadWrite,
+                FileShare.None,
+                CopyBufferSize,
+                useAsync: false);
+
+            var cleared = Mp4Metadata.Neutralise(file);
+
+            if (cleared > 0)
+            {
+                _logger.LogInformation(
+                    "Neutralised {Count} metadata boxes in a video.",
+                    cleared);
+            }
+
+            // Unchanged by design: not one byte moved, so the size counted while writing is still
+            // the size on disk. A video's rotation lives in its track matrix rather than in
+            // metadata, so there is nothing to rescue.
+            return (byteSize, MediaOrientation.Normal);
+        }
+
+        var source = await File.ReadAllBytesAsync(path, cancellationToken);
+        var temporary = path + ".clean";
+
+        try
+        {
+            MediaOrientation orientation;
+            long written;
+
+            await using (var destination = new FileStream(
+                temporary,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                CopyBufferSize,
+                useAsync: false))
+            {
+                orientation = JpegMetadata.Strip(source, destination, out written);
+            }
+
+            // Written beside the original and moved over it, rather than rewritten in place. A
+            // process that dies mid-strip then leaves the original intact and a stray `.clean`
+            // file for a sweep to find, instead of a half-written photograph that is neither the
+            // file that arrived nor the file that was wanted.
+            File.Move(temporary, path, overwrite: true);
+
+            return (written, orientation);
+        }
+        catch
+        {
+            TryDelete(temporary);
+
+            throw;
         }
     }
 

@@ -204,8 +204,24 @@ public sealed class MediaUnreadableException(string message) : Exception(message
 /// <see cref="Duration"/> is read from the file's own container rather than from the request.
 /// Both are the server's own measurements, which is what makes M-03 a server-side limit (D-60).
 /// </para>
+/// <para>
+/// <see cref="ByteSize"/> is the size of the file **after its metadata was stripped** (M-06), not
+/// the number of bytes the client sent. For a photograph those differ by however much EXIF the
+/// camera wrote, which is routinely tens of kilobytes and can be far more when a thumbnail is
+/// embedded. The stored size is the one that matters: it is what a client will download and what
+/// the disk actually holds.
+/// </para>
+/// <para>
+/// <see cref="Orientation"/> is the one piece of metadata that survives stripping, and it survives
+/// as a value here rather than as bytes in the file. See <see cref="MediaOrientation"/> for why
+/// dropping it instead would leave every portrait photograph lying on its side.
+/// </para>
 /// </remarks>
-public sealed record StoredMedia(string StorageKey, long ByteSize, TimeSpan? Duration);
+public sealed record StoredMedia(
+    string StorageKey,
+    long ByteSize,
+    TimeSpan? Duration,
+    MediaOrientation Orientation);
 
 /// <summary>
 /// Where media bytes live. The one seam between this product and its storage (D-53).
@@ -229,9 +245,19 @@ public interface IMediaStore
     /// Writes an upload and reports what was written.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Required to enforce <see cref="MomentAsset.MaxBytesFor"/> while copying, to read a video's
     /// duration from its container, and to leave nothing behind if it refuses. The key it returns
     /// is new on every call, so a replacement never lands on the file it replaces.
+    /// </para>
+    /// <para>
+    /// <strong>Also required to strip the file's metadata before it returns (M-06), and to report
+    /// the orientation it found while doing so.</strong> This obligation is on the store rather
+    /// than on its callers because the store is the only code that holds the bytes - which means
+    /// it is the only place the guarantee can be made once instead of remembered everywhere. An
+    /// implementation that cannot strip a format must refuse that format: storing a file whose
+    /// metadata nobody has read is how a coordinate reaches a stranger.
+    /// </para>
     /// </remarks>
     Task<StoredMedia> SaveAsync(
         MomentMediaKind kind,

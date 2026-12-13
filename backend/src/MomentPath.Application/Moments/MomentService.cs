@@ -798,7 +798,13 @@ public sealed class MomentService(
         }
 
         return new Charge(
-            new MomentMediaDraft(kind, stored.StorageKey, stored.ByteSize, stored.Duration, tier),
+            new MomentMediaDraft(
+                kind,
+                stored.StorageKey,
+                stored.ByteSize,
+                stored.Duration,
+                tier,
+                stored.Orientation),
             null);
     }
 

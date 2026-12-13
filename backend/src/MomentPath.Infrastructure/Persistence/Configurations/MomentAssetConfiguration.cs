@@ -34,6 +34,15 @@ public sealed class MomentAssetConfiguration : IEntityTypeConfiguration<MomentAs
             .HasConversion<int>()
             .IsRequired();
 
+        // Stored as the EXIF number it came from (1-8), with a default of 1 so that the rows
+        // written before M-06 existed read as "no rotation" rather than as zero, which is not an
+        // orientation at all. Every one of those rows is a photograph that still has its EXIF in
+        // it, which is what the backfill in this migration's notes is for.
+        builder.Property(asset => asset.Orientation)
+            .HasConversion<int>()
+            .HasDefaultValue(MediaOrientation.Normal)
+            .IsRequired();
+
         builder.Property(asset => asset.StoredAt).IsRequired();
         builder.Property(asset => asset.UpdatedAt).IsRequired();
 

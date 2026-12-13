@@ -1,6 +1,6 @@
 # Moment Path — Database
 
-Last updated 2026-12-11 (Phase 5).
+Last updated 2026-12-13 (Phase 5).
 
 ## 1. Server and connection
 
@@ -264,6 +264,7 @@ Where a Moment's photo or video is. **The bytes are never in SQL Server.**
 | ByteSize | bigint | counted by the server while writing, never read from a header |
 | DurationMilliseconds | int | null for a photo; read from the MP4 container (D-60) |
 | UploadTier | int | Free = 1 or RequiresAd = 2: which tier paid for this file |
+| Orientation | int | EXIF's own numbering, 1-8, default 1 ("no rotation"); read out of the file's metadata before that metadata was destroyed (M-06) |
 | StoredAt, UpdatedAt | datetimeoffset | `UpdatedAt` moves when the file is replaced |
 
 Index: **UX_MomentAssets_MomentId (unique)**.
@@ -276,6 +277,22 @@ Index: **UX_MomentAssets_MomentId (unique)**.
 - **The cascade deletes the row, not the file.** A cascade cannot delete a file; the service deletes
   the bytes itself, after the commit (D-63). Arranging the code so that it looks as though the
   database might is how orphaned media accumulates.
+- **Orientation is a column because the file no longer carries it.** Every stored photograph has
+  had its metadata stripped on arrival (M-06, D-70), which takes the EXIF orientation tag out along
+  with the GPS coordinate it sat beside. A phone camera does not rotate its pixels - it writes them
+  in sensor order and records which way up it was held - so without this column every portrait
+  photograph in the product would be served lying on its side. The numbers are EXIF's own 1-8 so the
+  column can be compared against any original tag without a mapping table, and they are persisted
+  and may never be renumbered.
+- **It is always 1 for a video**, and the domain refuses anything else. A video's rotation lives in
+  its track matrix inside `moov/trak/tkhd`, which is part of how the video decodes rather than a
+  metadata tag, so stripping never removes it and storing it here would create a second place a
+  video's rotation could be stated.
+- **The default of 1 is for the rows that already existed.** Every asset written before stripping
+  existed still has its EXIF inside the file, so its real orientation is in there rather than in
+  this column. Those files need a one-off pass that strips them and writes what it finds; the
+  migration deliberately does not do it, because a migration should not be rewriting megabytes of
+  media inside a transaction.
 
 ### Not in this schema yet
 

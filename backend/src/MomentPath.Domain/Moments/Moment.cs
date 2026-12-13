@@ -1,4 +1,4 @@
-using MomentPath.Domain.Common;
+﻿using MomentPath.Domain.Common;
 using MomentPath.Domain.Tracking;
 
 namespace MomentPath.Domain.Moments;
@@ -7,17 +7,26 @@ namespace MomentPath.Domain.Moments;
 /// Newly stored bytes, waiting to be hung on a Moment.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Exists so that a Moment and its asset can be created in one call, which is what makes "a
 /// Moment carries text or media" an invariant checked at creation rather than a rule someone has
 /// to remember to check afterwards. The asset itself needs the Moment's identifier, which does
 /// not exist until the Moment does, so the bytes arrive as a draft and the Moment builds the row.
+/// </para>
+/// <para>
+/// <strong><see cref="Orientation"/> has deliberately no default.</strong> It had one for about an
+/// hour, and in that hour the service dropped it: the call site simply did not pass it, compiled
+/// cleanly, and stored every photograph as "no rotation". A sideways photograph is not an error
+/// anything can detect, so the only moment this is catchable is at compile time.
+/// </para>
 /// </remarks>
 public sealed record MomentMediaDraft(
     MomentMediaKind Kind,
     string StorageKey,
     long ByteSize,
     TimeSpan? Duration,
-    MediaUploadVerdict UploadTier);
+    MediaUploadVerdict UploadTier,
+    MediaOrientation Orientation);
 
 /// <summary>Whether where the user is now permits editing a Moment, and if not, why not.</summary>
 /// <remarks>
@@ -296,6 +305,7 @@ public sealed class Moment
                 media.ByteSize,
                 media.Duration,
                 media.UploadTier,
+                media.Orientation,
                 receivedAt);
         }
 
@@ -429,6 +439,7 @@ public sealed class Moment
                 media.ByteSize,
                 media.Duration,
                 media.UploadTier,
+                media.Orientation,
                 now);
 
             return null;
@@ -440,6 +451,7 @@ public sealed class Moment
             media.ByteSize,
             media.Duration,
             media.UploadTier,
+            media.Orientation,
             now);
     }
 

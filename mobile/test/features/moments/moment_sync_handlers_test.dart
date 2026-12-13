@@ -8,6 +8,7 @@ import 'package:moment_path/data/local/dao/outbox_dao.dart';
 import 'package:moment_path/features/moments/data/moment_dao.dart';
 import 'package:moment_path/features/moments/data/moment_sync_handlers.dart';
 import 'package:moment_path/features/moments/data/moments_api.dart';
+import 'package:moment_path/features/moments/data/captured_moment_media.dart';
 import 'package:moment_path/features/moments/domain/moment.dart';
 import 'package:moment_path/services/sync/outbox_worker.dart';
 
@@ -105,6 +106,22 @@ void main() {
       expect(stored.isQueued, isFalse);
       expect(stored.mediaByteSize, 9001);
       expect(stored.mediaDurationMs, 14500);
+    });
+
+    test('records the orientation the server rescued from the metadata it destroyed', () async {
+      await store(mediaKind: MomentMediaKind.photo, mediaPath: '/media/m1.jpg');
+
+      api.nextOrientation = MediaOrientation.rotate90;
+
+      await capture.handle(payload());
+
+      final stored = (await dao.find('m1'))!;
+
+      // The device keeps the camera's own file, EXIF and all, so this is not about showing the
+      // local copy. It is about the copy in the account: the server stripped that one (M-06), so
+      // if this device ever has to download it back, the row is the only thing that knows which
+      // way up it goes.
+      expect(stored.orientation, MediaOrientation.rotate90);
     });
 
     test('a Moment deleted on the device before it uploaded is not an error', () async {
@@ -288,6 +305,13 @@ class _FakeMomentsApi extends MomentsApi {
 
   ApiFailure? failWith;
   int captureCalls = 0;
+
+  /// The orientation the server reports for the next upload.
+  ///
+  /// The server strips a photograph's metadata on arrival (M-06) and reports the orientation it
+  /// found instead, so this is the only place the device can learn which way to turn the copy it
+  /// may later download.
+  MediaOrientation nextOrientation = MediaOrientation.normal;
   String? sentText;
   int? mediaByteSize;
   Duration? mediaDuration;
@@ -335,6 +359,7 @@ class _FakeMomentsApi extends MomentsApi {
                 byteSize: mediaByteSize ?? 0,
                 duration: mediaDuration,
                 uploadTier: MediaUploadTier.free,
+                orientation: nextOrientation,
                 storedAt: capturedAt,
                 updatedAt: capturedAt,
               ),

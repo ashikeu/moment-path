@@ -27,6 +27,7 @@ public sealed class MomentAssetTests
             2_048,
             null,
             MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
             Now);
 
     private static MomentAsset Video(TimeSpan? duration = null) =>
@@ -37,6 +38,7 @@ public sealed class MomentAssetTests
             2_048,
             duration ?? TimeSpan.FromSeconds(10),
             MediaUploadVerdict.RequiresAd,
+            MediaOrientation.Normal,
             Now);
 
     [Fact]
@@ -67,6 +69,7 @@ public sealed class MomentAssetTests
             2_048,
             null,
             MediaUploadVerdict.AtCapacity,
+            MediaOrientation.Normal,
             Now));
     }
 
@@ -80,6 +83,7 @@ public sealed class MomentAssetTests
             2_048,
             TimeSpan.FromSeconds(3),
             MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
             Now));
     }
 
@@ -95,6 +99,7 @@ public sealed class MomentAssetTests
             2_048,
             null,
             MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
             Now));
     }
 
@@ -140,6 +145,7 @@ public sealed class MomentAssetTests
             0,
             null,
             MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
             Now));
     }
 
@@ -157,6 +163,7 @@ public sealed class MomentAssetTests
             MomentLimits.MaxPhotoBytes + 1,
             null,
             MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
             Now));
     }
 
@@ -185,10 +192,15 @@ public sealed class MomentAssetTests
             4_096,
             null,
             MediaUploadVerdict.RequiresAd,
+            MediaOrientation.Rotate90,
             later);
 
         Assert.Equal("2026/12/abc/one.jpg", displaced);
         Assert.Equal("2026/12/abc/two.jpg", asset.StorageKey);
+
+        // The replacement's own orientation, not the one it displaced. A swapped photograph was
+        // taken with the phone held however it was held this time.
+        Assert.Equal(MediaOrientation.Rotate90, asset.Orientation);
         Assert.Equal(4_096, asset.ByteSize);
         Assert.Equal(MediaUploadVerdict.RequiresAd, asset.UploadTier);
         Assert.Equal(later, asset.UpdatedAt);
@@ -207,6 +219,7 @@ public sealed class MomentAssetTests
             4_096,
             null,
             MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
             Now);
 
         // The row is mutated rather than swapped, which is what keeps "one asset per Moment" true
@@ -227,6 +240,7 @@ public sealed class MomentAssetTests
             4_096,
             null,
             MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
             Now));
 
         Assert.Contains("new key", exception.Message, StringComparison.Ordinal);
@@ -243,8 +257,56 @@ public sealed class MomentAssetTests
             4_096,
             TimeSpan.FromMinutes(1),
             MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
             Now));
 
         Assert.Equal(MomentMediaKind.Photo, asset.Kind);
+    }
+
+    [Fact]
+    public void Create_KeepsAPhotographsOrientation()
+    {
+        var asset = MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            2_048,
+            null,
+            MediaUploadVerdict.Free,
+            MediaOrientation.Rotate270,
+            Now);
+
+        Assert.Equal(MediaOrientation.Rotate270, asset.Orientation);
+    }
+
+    [Fact]
+    public void Create_RefusesAnOrientationOnAVideo()
+    {
+        // A video's rotation lives in its track's transformation matrix, which stripping metadata
+        // never touches. Storing one here as well would create two places a video's rotation is
+        // stated - one more than can be kept in agreement.
+        Assert.Throws<DomainException>(() => MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Video,
+            "2026/12/abc/one.mp4",
+            2_048,
+            TimeSpan.FromSeconds(8),
+            MediaUploadVerdict.Free,
+            MediaOrientation.Rotate90,
+            Now));
+    }
+
+    [Fact]
+    public void Create_RefusesSomethingThatIsNotAnOrientation()
+    {
+        Assert.Throws<DomainException>(() => MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            2_048,
+            null,
+            MediaUploadVerdict.Free,
+            (MediaOrientation)42,
+            Now));
     }
 }

@@ -7,6 +7,7 @@ import '../../../data/local/app_database.dart';
 import '../../../design_system/components/notice_banner.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
+import '../data/captured_moment_media.dart';
 import '../domain/moment.dart';
 import '../domain/moment_editability.dart';
 import '../domain/moment_limits.dart';
@@ -237,10 +238,21 @@ class _MediaSurface extends StatelessWidget {
         );
 
     if (state.serverMedia case final bytes?) {
-      return Image.memory(
-        bytes,
-        key: const Key('viewer-media-downloaded'),
-        fit: BoxFit.cover,
+      // Turned here, because the file cannot say which way up it is any more. The server destroys
+      // a photograph's metadata as it arrives (M-06), and the EXIF orientation tag goes with the
+      // coordinate it sat beside - so these bytes are the pixels in the order the sensor recorded
+      // them, and a phone held upright records them on their side. The server reports the
+      // orientation instead, and this is where it is spent.
+      //
+      // The locally captured file below needs none of this: it is the camera's own file with its
+      // EXIF intact, which `Image.file` reads for itself.
+      return _Oriented(
+        orientation: moment.orientation,
+        child: Image.memory(
+          bytes,
+          key: const Key('viewer-media-downloaded'),
+          fit: BoxFit.cover,
+        ),
       );
     }
 
@@ -487,6 +499,41 @@ class _Caption extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// Turns and mirrors a downloaded photograph into the way up it was taken.
+///
+/// Quarter turns rather than an arbitrary angle, because EXIF only ever states quarter turns, and
+/// `RotatedBox` turns during layout - so a portrait photograph is laid out as a portrait rather
+/// than as a landscape rotated inside a landscape-shaped hole, which is what `Transform` would
+/// give.
+///
+/// The four mirrored orientations are honoured too. They come from a front camera with its mirror
+/// setting on, and flattening them to a plain rotation would show somebody's selfie reversed.
+class _Oriented extends StatelessWidget {
+  const _Oriented({required this.orientation, required this.child});
+
+  final MediaOrientation orientation;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (orientation == MediaOrientation.normal) {
+      return child;
+    }
+
+    final turned = RotatedBox(quarterTurns: orientation.quarterTurns, child: child);
+
+    if (!orientation.isMirrored) {
+      return turned;
+    }
+
+    return Transform(
+      alignment: Alignment.center,
+      transform: Matrix4.identity()..scaleByDouble(-1.0, 1.0, 1.0, 1.0),
+      child: turned,
     );
   }
 }

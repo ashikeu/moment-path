@@ -77,8 +77,24 @@ public sealed class FakeMediaStore : IMediaStore
         return new StoredMedia(
             key,
             bytes.Length,
-            kind == MomentMediaKind.Video ? NextVideoDuration : null);
+            kind == MomentMediaKind.Video ? NextVideoDuration : null,
+            kind == MomentMediaKind.Video ? MediaOrientation.Normal : NextOrientation);
     }
+
+    /// <summary>
+    /// The orientation the next stored photograph reports, as the real store would have read it
+    /// out of the EXIF it was about to destroy (M-06).
+    /// </summary>
+    /// <remarks>
+    /// <strong>This fake does not actually strip anything, and that is a real limitation worth
+    /// knowing about.</strong> The stripping is a property of the bytes, so it is tested against
+    /// the real implementation in <c>JpegMetadataTests</c> and <c>Mp4MetadataTests</c>; what the
+    /// application tier can be tested for is that it carries the orientation the store reports
+    /// through to the row, which is what this knob is for. A fake that silently returned
+    /// <see cref="MediaOrientation.Normal"/> for everything would have let a broken hand-off
+    /// through unnoticed.
+    /// </remarks>
+    public MediaOrientation NextOrientation { get; set; } = MediaOrientation.Normal;
 
     public Task<Stream?> OpenReadAsync(string storageKey, CancellationToken cancellationToken)
     {

@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-11 (Phase 5, part 6).
+Last updated 2026-12-13 (Phase 5, part 9).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,12 +9,12 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 636 tests. Requires the local SQL Server instance to be running.
+# Backend: 737 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 517 tests. No external dependencies.
+# Flutter: 531 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -26,7 +26,7 @@ flutter test
 |---|---|
 | `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection; the journey state machine, raw-point validation, gap rules and the distance arithmetic; and from Phase 4, route segmentation (where a line breaks and where it must not), the authoritative statistics, and the simplifier including its cost bound; and from Phase 5, the Moment aggregate and the allowance anchor - the counters, the nine-cell invariant, grapheme counting against measured Dart fixtures, and the still-at-the-place rule |
 | `MomentPath.Application.UnitTests` | The log redaction policy, the full session lifecycle (sign-in, rotation, replay, expiry, sign-out), journey ingestion (idempotency, partial batch acceptance, ownership scoping), and from Phase 5 the Moment service: the allowance end to end, retried captures, what a refused upload leaves behind, and the editing rule |
-| `MomentPath.Infrastructure.UnitTests` | New in Phase 5. The media store against a real temporary directory - the size ceiling applied mid-copy, format verification, path containment, what is on disk after a refusal - and the MP4 duration reader, which is mostly malformed files it must refuse |
+| `MomentPath.Infrastructure.UnitTests` | New in Phase 5. The media store against a real temporary directory - the size ceiling applied mid-copy, format verification, path containment, what is on disk after a refusal - the MP4 duration reader, which is mostly malformed files it must refuse, and from part 9 the two metadata strippers: that a JPEG comes out without its EXIF and with its compressed image untouched, that an MP4's location atom is zeroed without one byte moving, and that both refuse a file they cannot take apart rather than storing it half-cleaned |
 | `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, the exception handler, and the journey endpoints end to end against real SQL Server including the idempotency indexes; and from Phase 4, the route endpoint - ownership scoping enforced by the query, ordering when points come back out of the database rather than a list, and the published OpenAPI document; and from Phase 5, the eleven Moment endpoints - the allowance over HTTP, multipart capture and its idempotency, the authorised media read, the editing rule, ownership scoping against a second real account, and the published multipart contract |
 
 Integration tests run against the **real SQL Server instance**, with nothing stubbed. If the
@@ -168,6 +168,65 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-13 (Phase 5, part 9)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed:   326  (Domain.UnitTests)
+                                 Passed:   188  (Application.UnitTests)
+                                 Passed:   110  (Infrastructure.UnitTests)
+                                 Passed:   113  (Api.IntegrationTests)
+                                 737 total, 0 failures (101 new)
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  531 tests (14 new), in 53s
+```
+
+**1,268 tests across the project.** The new ones are metadata stripping (M-06, D-70):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `JpegMetadataTests.cs` | 35 | That the picture survives exactly and the metadata does not; 6 of the 23 methods are files it must refuse |
+| `Mp4MetadataTests.cs` | 17 | That not one byte moves, and that `mdat` is never walked into |
+| `MediaOrientationTests.cs` | 32 | That the numbers are EXIF's numbers, and nonsense reads as silence |
+| `FileSystemMediaStoreTests.cs` | +7 | What is actually on disk afterwards, and what a refusal leaves behind |
+| `MomentAssetTests.cs` | +3 | That a video may not carry an orientation |
+| `MomentServiceTests.cs` | +2 | That the service does not drop the value on its way to the row |
+| `MomentEndpointTests.cs` | +5 | Including the one end-to-end test: a coordinate goes in, and the served bytes come back without it |
+| `media_orientation_test.dart` | 10 | The wire, the row, and a stored number no enum has |
+| `moment_viewer_screen_test.dart` | +2 | That a downloaded photograph is turned, and an unrotated one is not wrapped |
+| `moment_sync_handlers_test.dart` | +1 | That the row records what the server rescued |
+| `schema_migration_test.dart` | +1 | The schema-3 upgrade, which is the test the next item is about |
+
+`Media_IsServedWithoutTheMetadataItArrivedWith` is the one to read first. It is the only test that
+covers the whole path - upload, strip, store, serve, through the real endpoint against real SQL
+Server and a real disk - and it is the one that fails if any later feature starts serving the bytes
+from somewhere else.
+
+### The migration bug that only the *old* paths could catch
+
+Four tests failed at once, and all four were migrations the change had nothing to do with: schema 1
+to current, schema 2 to current, and the two upgrades that run both steps. The schema-4 path - the
+new one - passed.
+
+Drift's `createTable` builds a table from the class as it stands *today*, so the schema-3 step hands
+a device arriving from schema 1 or 2 a `captured_moments` that already has `media_orientation` in
+it. The schema-4 step then tried to add the column again, SQLite refused with "duplicate column
+name", and the whole upgrade failed - which on a real device means the app does not open.
+
+**This is the entire argument for testing each upgrade path rather than each upgrade step.** "Each
+step works" and "the sequence works" are different statements, and this bug lived only in the gap
+between them. A schema-3 fixture and a 3-to-4 upgrade test now exist beside the schema-1 and
+schema-2 ones, built the same way: create everything with the current code, capture a real Moment
+through the real DAO, then drop the one column the newer schema added.
+
+### Real JPEG bytes are needed sooner than expected
+
+`Image.memory` resolves its bytes through the platform codec, so a test that hands it filler throws
+"Invalid image data" **while the widget is being built**, and a *malformed* PNG gets further still,
+failing only when a frame is painted - the harder version of the same mistake. The viewer tests
+therefore use a real two-by-one PNG, generated with correct CRCs rather than copied, and two pixels
+wide so that a rotation has something to do.
 
 ### Results actually observed on 2026-12-12 (Phase 5, part 8)
 

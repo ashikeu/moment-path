@@ -30,17 +30,31 @@ public sealed class FileSystemMediaStoreTests : IDisposable
             Options.Create(new MediaStorageOptions { RootPath = _root }),
             NullLogger<FileSystemMediaStore>.Instance);
 
-    /// <summary>The first three bytes of every JPEG, which is what the store checks for.</summary>
-    private static byte[] Jpeg(int length = 64)
-    {
-        var bytes = new byte[length];
+    /// <summary>
+    /// A complete JPEG of a given length, carrying no metadata.
+    /// </summary>
+    /// <remarks>
+    /// <strong>This used to be three bytes and a buffer of zeroes, and that stopped being enough
+    /// when the store started stripping metadata (M-06).</strong> A signature check only reads the
+    /// first three bytes; a stripper has to take the whole file apart, and it refuses one it cannot
+    /// - deliberately, because a file nobody could parse is a file nobody can promise to have
+    /// cleaned. So the fixture is now a real marker sequence. It carries no metadata, which is what
+    /// lets these tests go on asserting that the bytes written are the bytes that arrived.
+    /// </remarks>
+    private static byte[] Jpeg(int length = 64) => JpegBuilder.Whole(length);
 
-        bytes[0] = 0xFF;
-        bytes[1] = 0xD8;
-        bytes[2] = 0xFF;
-
-        return bytes;
-    }
+    /// <summary>
+    /// Asserts a byte run is nowhere in a file.
+    /// </summary>
+    /// <remarks>
+    /// Stronger than checking that a named tag was cleared, and that is the point: it shows the
+    /// whole segment went, including the parts nobody enumerated - the embedded thumbnail, the
+    /// serial number, the second copy of the timestamp.
+    /// </remarks>
+    private static void AssertAbsent(byte[] file, byte[] run) =>
+        Assert.True(
+            file.AsSpan().IndexOf(run) < 0,
+            "Those bytes were still in the stored file.");
 
     private string PathFor(string storageKey) =>
         Path.Combine(_root, storageKey.Replace('/', Path.DirectorySeparatorChar));
@@ -435,5 +449,154 @@ public sealed class FileSystemMediaStoreTests : IDisposable
 
         public override void Write(byte[] buffer, int offset, int count) =>
             throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Save_StripsAPhotographsMetadataBeforeItIsReachable()
+    {
+        var store = CreateStore();
+        var withExif = JpegBuilder.Whole(0, JpegBuilder.Exif(6));
+
+        using var content = new MemoryStream(withExif);
+
+        var stored = await store.SaveAsync(
+            MomentMediaKind.Photo,
+            content,
+            ReceivedAt,
+            CancellationToken.None);
+
+        var onDisk = await File.ReadAllBytesAsync(PathFor(stored.StorageKey));
+
+        // The end-to-end property of M-06, asserted against the disk rather than against a return
+        // value: by the time anything can point at this file, the coordinate is not in it.
+        AssertAbsent(onDisk, JpegBuilder.PrivateMarker);
+
+        Assert.True(onDisk.Length < withExif.Length);
+    }
+
+    [Fact]
+    public async Task Save_ReportsTheStrippedSizeRatherThanWhatArrived()
+    {
+        var store = CreateStore();
+        var withExif = JpegBuilder.Whole(0, JpegBuilder.Exif(6));
+
+        using var content = new MemoryStream(withExif);
+
+        var stored = await store.SaveAsync(
+            MomentMediaKind.Photo,
+            content,
+            ReceivedAt,
+            CancellationToken.None);
+
+        // The size that matters is the one on the disk and on the wire, not the one the client
+        // sent. A row holding the pre-strip size would be wrong about every photograph.
+        Assert.Equal(new FileInfo(PathFor(stored.StorageKey)).Length, stored.ByteSize);
+        Assert.True(stored.ByteSize < withExif.Length);
+    }
+
+    [Fact]
+    public async Task Save_RescuesTheOrientationOutOfTheMetadataItDestroys()
+    {
+        var store = CreateStore();
+
+        using var content = new MemoryStream(JpegBuilder.Whole(0, JpegBuilder.Exif(6)));
+
+        var stored = await store.SaveAsync(
+            MomentMediaKind.Photo,
+            content,
+            ReceivedAt,
+            CancellationToken.None);
+
+        // Without this the stripping would be correct and every portrait photograph in the
+        // product would be displayed on its side.
+        Assert.Equal(MediaOrientation.Rotate90, stored.Orientation);
+    }
+
+    [Fact]
+    public async Task Save_ReportsNoRotationForAPhotographThatSaidNothing()
+    {
+        var store = CreateStore();
+
+        using var content = new MemoryStream(Jpeg());
+
+        var stored = await store.SaveAsync(
+            MomentMediaKind.Photo,
+            content,
+            ReceivedAt,
+            CancellationToken.None);
+
+        Assert.Equal(MediaOrientation.Normal, stored.Orientation);
+    }
+
+    [Fact]
+    public async Task Save_StripsAVideosLocationWithoutMovingAByte()
+    {
+        var store = CreateStore();
+        var withLocation = Mp4Builder.Concat(
+            Mp4Builder.Ftyp(),
+            Mp4Builder.Box(
+                "moov",
+                Mp4Builder.Concat(
+                    Mp4Builder.MovieHeaderVersion0(1_000, 10_000),
+                    Mp4Builder.UserData())));
+
+        using var content = new MemoryStream(withLocation);
+
+        var stored = await store.SaveAsync(
+            MomentMediaKind.Video,
+            content,
+            ReceivedAt,
+            CancellationToken.None);
+
+        var onDisk = await File.ReadAllBytesAsync(PathFor(stored.StorageKey));
+
+        // A video carries the coordinate too, in a user-data atom most people do not know is
+        // there. And the length is unchanged on purpose: the sample tables locate frames by
+        // absolute offset, so shortening the file would produce a video that plays nothing.
+        AssertAbsent(onDisk, Mp4Builder.PrivateMarker);
+
+        Assert.Equal(withLocation.Length, onDisk.Length);
+        Assert.Equal(withLocation.Length, stored.ByteSize);
+        Assert.Equal(TimeSpan.FromSeconds(10), stored.Duration);
+    }
+
+    [Fact]
+    public async Task Save_RefusesAPhotographItCannotTakeApart()
+    {
+        var store = CreateStore();
+
+        // A JPEG signature and then nothing that parses. It passes the signature check and fails
+        // the strip, which is the strict reading of M-06: a file whose metadata nobody could read
+        // is not a file we can promise to have cleaned.
+        using var content = new MemoryStream([0xFF, 0xD8, 0xFF, 0x11, 0x22, 0x33]);
+
+        await Assert.ThrowsAsync<MediaUnreadableException>(() => store.SaveAsync(
+            MomentMediaKind.Photo,
+            content,
+            ReceivedAt,
+            CancellationToken.None));
+
+        // And it leaves nothing behind - neither the rejected upload nor the half-written clean
+        // copy beside it.
+        Assert.Empty(EveryStoredFile());
+    }
+
+    [Fact]
+    public async Task Save_LeavesNoTemporaryFileBesideAPhotographItAccepted()
+    {
+        var store = CreateStore();
+
+        using var content = new MemoryStream(JpegBuilder.Whole(0, JpegBuilder.Exif(3)));
+
+        await store.SaveAsync(
+            MomentMediaKind.Photo,
+            content,
+            ReceivedAt,
+            CancellationToken.None);
+
+        // The strip writes beside the original and moves over it, so a leftover `.clean` file
+        // would be an orphan created by a success - the worst kind, because nothing reports it.
+        Assert.Single(EveryStoredFile());
+        Assert.DoesNotContain(EveryStoredFile(), path => path.EndsWith(".clean", StringComparison.Ordinal));
     }
 }

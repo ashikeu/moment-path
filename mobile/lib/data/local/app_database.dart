@@ -245,6 +245,18 @@ class CapturedMoments extends Table {
 
   IntColumn get mediaDurationMs => integer().nullable()();
 
+  /// Which way to turn the *server's* copy of a photograph, as the server reported it.
+  ///
+  /// Null until a server answer has been applied, and null for a text-only Moment. It matters only
+  /// for a file this device has to download: the server strips every photograph's metadata as it
+  /// arrives (M-06), so a downloaded JPEG has no orientation tag and `Image.file` shows the pixels
+  /// the way the sensor recorded them - sideways, for a phone held upright.
+  ///
+  /// A locally captured file needs none of this, because it is the camera's own file with its EXIF
+  /// still in it. So this column is about one case: showing a Moment whose bytes came back from
+  /// the account rather than from this phone's camera.
+  IntColumn get mediaOrientation => integer().nullable()();
+
   /// True once this Moment has been handed to the outbox.
   BoolColumn get isQueued => boolean().withDefault(const Constant(false))();
 
@@ -279,7 +291,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'moment_path'));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   /// Timestamps are stored as ISO-8601 text, not as unix timestamps.
   ///
@@ -328,6 +340,22 @@ class AppDatabase extends _$AppDatabase {
           if (from < 3) {
             await migrator.createTable(capturedMoments);
             await _createMomentIndexes(migrator);
+          }
+
+          // Schema 4 adds the orientation of the server's copy of a photograph, which the server
+          // started removing from the file itself (M-06). Additive and nullable, so a device
+          // arriving with Moments already captured keeps every one of them; the column fills in
+          // the next time each Moment's server answer is applied, and until then a downloaded
+          // photograph may show rotated. Nothing is lost by that - the bytes are intact and the
+          // row is intact - which is why there is no backfill here.
+          //
+          // **The lower bound is not decoration.** `createTable` above builds the table from the
+          // class as it is *today*, which already declares this column - so a device coming from
+          // schema 1 or 2 has just been given it, and adding it again is a duplicate-column error
+          // that fails the whole upgrade. Only a device that already had the table from schema 3
+          // is missing the column. The tests for the two older paths are what caught this.
+          if (from >= 3 && from < 4) {
+            await migrator.addColumn(capturedMoments, capturedMoments.mediaOrientation);
           }
         },
         beforeOpen: (details) async {

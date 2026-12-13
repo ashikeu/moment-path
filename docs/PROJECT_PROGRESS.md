@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-12 (Phase 5, part 8).
+Last updated 2026-12-13 (Phase 5, part 9).
 
 ---
 
@@ -584,9 +584,11 @@ as working, and nothing may describe the map as verified.**
 **Status: feature-complete and tested, with two product questions still open at the edges.** A
 Moment can be taken on a phone, captioned, stored, queued, delivered, refused, opened, rewritten
 while the user is still at the place, reshared, stripped back to words, and deleted from anywhere -
-all of it under test. What is not built is video playback, which belongs to the Moments feed in
-Phase 10, and the two decisions nothing yet depends on: what a video costs (I-36) and which ad
-provider verifies an ad (I-12).
+all of it under test. **Its metadata is destroyed as it arrives** (M-06, D-70), so no stored byte in
+the product carries a coordinate. What is not built is video playback, which belongs to the Moments
+feed in Phase 10, and the two decisions nothing yet depends on: what a video costs (I-36) and which
+ad provider verifies an ad (I-12). One piece of engineering is owed rather than open: the files
+stored before stripping existed still hold their EXIF and need a one-off pass (I-37).
 
 ### The domain tier, built 2026-12-02 (part 1)
 
@@ -1453,3 +1455,129 @@ asked for, and it is the strongest thing in this set:
   bulk downloading and prefetch, which matters here because this project is offline-first and a
   tile cache is an obvious next feature - tracked as **I-31** so nobody adds one believing it
   harmless.
+
+### Metadata stripping, added 2026-12-13 (part 9)
+
+| Piece | What it does |
+|---|---|
+| `JpegMetadata.Strip` | Copies a JPEG without its metadata segments, and reads the orientation out of the EXIF before dropping it |
+| `Mp4Metadata.Neutralise` | Renames `udta`, `meta` and `uuid` to `free` and zeroes them, in place, without moving a byte |
+| `MediaOrientation` + extensions | EXIF's own 1-8, with the quarter turns, the mirroring and the dimension swap derived in one place |
+| `MomentAssets.Orientation` | The column the orientation tag became, defaulting to 1 for the rows that predate it |
+| `MediaOrientationDto` / `orientation` | The field on the media response, named for what the client must do rather than for the EXIF number |
+| `MediaOrientation` (Dart), `_Oriented` | The device's half: read off the wire, kept on the row, spent as a `RotatedBox` in the viewer |
+| Device schema 4 | `media_orientation`, nullable, additive |
+
+**101 new backend test cases, from 62 test methods - 35 on the JPEG stripper, 17 on the MP4 one,
+32 on the enum, 7 on the store, 3 on the asset, 2 on the service and 5 over HTTP. Backend total:
+737** (326 domain, 188 application, 110 infrastructure, 113 integration), 0 failures, build clean
+with 0 warnings.
+**14 new Flutter tests - 10 on the orientation, 2 on the viewer, 1 on the sync handler, 1 on the
+schema-3 upgrade. Flutter total: 531**, 0 failures, `flutter analyze` clean. The project now has
+**1,268 tests**.
+
+**M-06 is now implemented**, and its traceability row says where and how. It had been the oldest
+owed item in the phase.
+
+### Stripping on the way in is the decision, and it is not what the requirement says
+
+M-06 says metadata is stripped "before public distribution", which reads as something done on the
+way out. It is done on the way in instead (D-70). Distribution-time stripping keeps the original on
+disk for ever and makes every reader responsible: a cache, a CDN, a thumbnailer, a debug endpoint
+or a feature nobody has written yet can each serve the unstripped bytes by forgetting to ask.
+Ingest-time stripping means **no stored byte in this product has ever had metadata in it**, so no
+code path can leak it, including the ones that do not exist yet.
+
+The cost is the owner's own EXIF, and it is nothing: the capture time, the coordinate, the accuracy
+and the duration are already columns, taken from the request and from the container rather than
+from the file's headers. The EXIF was never this product's source for any of them.
+
+### The orientation had to be rescued, or the privacy measure would have looked like a bug
+
+A phone camera does not rotate its pixels. It writes them in the sensor's order and records a tag
+saying which way up the phone was. Strip the tag and **every portrait photograph in the product is
+displayed on its side** - and a privacy measure that visibly breaks photographs is a privacy
+measure that gets reverted.
+
+So the orientation is read out of the EXIF before the EXIF is destroyed, and stored as a column.
+That is strictly better than keeping the tag: the one piece of metadata the product needs travels
+as a typed value every surface can reason about, and the file keeps no APP1 segment at all. "We
+strip everything except the bit we need" is a sentence that invites the next exception.
+
+The numbers are EXIF's own 1-8 so the column can be compared against an original tag without a
+mapping table, and the four mirrored values are carried rather than flattened - a mirror selfie
+shown unmirrored is wrong in a way its owner can see. The wire uses names instead, because
+`rotate90` is an instruction and `6` is a number from a specification the client has no other
+reason to know.
+
+### The two formats are handled in opposite ways, for one reason
+
+A JPEG is rewritten: the metadata segments are simply not copied, the compressed image data is
+copied verbatim, and the file gets smaller. **Nothing is re-encoded and no image decoder runs over
+an uploaded file** - which matters more than the file size, because the alternative is pointing a
+decoder at attacker-controlled bytes to remove a tag.
+
+An MP4 cannot be rewritten that cheaply. Its sample tables locate every frame by absolute offset
+from the start of the file, so deleting bytes anywhere before the media data yields a file of
+plausible length and correct structure **that plays nothing**. Each metadata box therefore keeps
+its size and position, is renamed `free` - the format's own word for ignorable padding - and is
+zeroed. The coordinate is gone from the disk rather than merely unreferenced, every offset stays
+true, and the price is a few hundred bytes of padding. Rewriting the offset tables is what a real
+remuxer does; it is also far more machinery to get wrong, and getting it wrong destroys a video.
+
+`mdat` is never descended into. The four bytes `udta` occur inside compressed video by coincidence
+constantly, and a walker that treated media data as a box tree would eventually "neutralise" a run
+of frames - the one outcome worse than leaving the metadata in place.
+
+### A file that cannot be taken apart is refused, and that is a real behaviour change
+
+This is the strict reading of M-06: a file whose structure nobody could walk is a file nobody can
+promise to have cleaned. The refusal deletes the bytes like any other refusal and spends no ad.
+The consequence is named rather than hidden - **a JPEG with a valid signature and an unparseable
+body was accepted before this and is refused now** - and there is a test whose only job is to say
+so. A signature check reads three bytes; this reads the whole structure.
+
+Both parsers treat the file as hostile, the way `Mp4Duration` already did: every offset checked
+against what remains, no length in the file sizing an allocation, the box walk depth-limited and
+box-count-capped, and a file that cannot be parsed reported rather than half-written. The MP4 pass
+reads before it writes, so a video it ends up refusing is still byte-for-byte as it arrived.
+
+### Three faults found while building this, and two of them were in the code
+
+**The missing default that the compiler was asked to catch.** `MomentMediaDraft.Orientation` had a
+default value for about an hour, and in that hour the service dropped it: the call site did not
+pass it, compiled cleanly, and stored every photograph as "no rotation". A sideways photograph is
+not an error anything can detect at runtime, so the default was removed. Compile time was the only
+place this was catchable.
+
+**The migration that broke every upgrade path except its own.** Drift's `createTable` builds a
+table from the class as it stands *today*, so the schema-3 step hands a device arriving from
+schema 1 or 2 a table that already has `media_orientation` - and the schema-4 step then tried to
+add it again, which SQLite refuses, failing the whole upgrade. The schema-4 path alone passed.
+**All four older migration tests failed at once**, which is the entire argument for having tests
+per path rather than per step: "each step works" and "the sequence works" are different statements,
+and this bug lived in the gap between them. The fix is a lower bound on the step, and a schema-3
+fixture and upgrade test now exist alongside the schema-1 and schema-2 ones.
+
+**Two doc comments ended up attached to the wrong method**, because the new methods were inserted
+between an existing comment and the method it described. Harmless to run and invisible to the
+compiler - which is why it is worth writing down: the remarks on `InspectAsync` and
+`ValidateDuration` had silently become remarks on metadata stripping.
+
+### Still owed, and said plainly
+
+**The rows written before this existed still have their EXIF inside the file (I-37).** The
+migration's default of 1 states that rather than implying it. They need a one-off pass that strips each stored
+file and writes the orientation it finds; until it runs, a photograph captured before this part may
+display rotated, and its bytes still carry whatever the camera wrote. It is deliberately not in the
+migration, because a migration should not be reading and rewriting megabytes of media inside a
+transaction. Nothing leaks today - a Moment is still readable only by its owner - but this is the
+remaining half of M-06 and it must run before any Moment is readable by anybody else.
+
+**A video's own rotation is not handled anywhere.** It lives in the track matrix, survives stripping
+by design, and nothing yet plays a video back (Phase 10).
+
+**The orphan sweep is still owed**, unchanged from part 4, and it now has a second thing to sweep: a
+`.clean` file left beside a photograph by a process that died mid-strip. The strip is written beside
+the original and moved over it precisely so that such a death leaves the original intact and a
+stray file for a sweep to find, rather than a half-written photograph.

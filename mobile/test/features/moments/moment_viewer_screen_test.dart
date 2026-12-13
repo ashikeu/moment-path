@@ -72,6 +72,7 @@ void main() {
     MomentMediaKind? mediaKind,
     String? mediaPath,
     int? mediaDurationMs,
+    MediaOrientation? orientation,
     MomentVisibility visibility = MomentVisibility.onlyMe,
     DateTime? syncedAt,
   }) async {
@@ -87,6 +88,7 @@ void main() {
             mediaKind: Value(mediaKind),
             mediaPath: Value(mediaPath),
             mediaDurationMs: Value(mediaDurationMs),
+            mediaOrientation: Value(orientation?.index),
             isQueued: const Value(false),
             syncedAt: Value(syncedAt ?? DateTime.utc(2026, 12, 12, 10, 1)),
             createdAt: DateTime.utc(2026, 12, 12, 10),
@@ -400,6 +402,74 @@ void main() {
       // them, which happens after clearing storage or restoring a backup.
       expect(find.textContaining('still in your account'), findsOneWidget);
       expect(find.byKey(const Key('download-media')), findsOneWidget);
+    });
+
+    viewerTest('a downloaded photograph is turned the way it was taken', (tester) async {
+      await seed(
+        mediaKind: MomentMediaKind.photo,
+        mediaPath: '${mediaRoot.path}${Platform.pathSeparator}gone.jpg',
+        orientation: MediaOrientation.rotate90,
+      );
+
+      api.downloadedBytes = tinyImage;
+
+      await pumpViewer(tester);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pump();
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('download-media')));
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+
+      await tester.pump();
+
+      expect(find.byKey(const Key('viewer-media-downloaded')), findsOneWidget);
+
+      // The bytes came from the server, so they have had their metadata destroyed (M-06) and no
+      // longer say which way up they are. Without this the photograph is shown in sensor order,
+      // which for a phone held upright is on its side - and `Image.memory` has nothing to read
+      // that would tell it otherwise.
+      final rotated = tester.widget<RotatedBox>(
+        find.ancestor(
+          of: find.byKey(const Key('viewer-media-downloaded')),
+          matching: find.byType(RotatedBox),
+        ),
+      );
+
+      expect(rotated.quarterTurns, 1);
+    });
+
+    viewerTest('a downloaded photograph that needs no turn is not wrapped in one',
+        (tester) async {
+      await seed(
+        mediaKind: MomentMediaKind.photo,
+        mediaPath: '${mediaRoot.path}${Platform.pathSeparator}gone.jpg',
+      );
+
+      api.downloadedBytes = tinyImage;
+
+      await pumpViewer(tester);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pump();
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const Key('download-media')));
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+
+      await tester.pump();
+
+      expect(find.byKey(const Key('viewer-media-downloaded')), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byKey(const Key('viewer-media-downloaded')),
+          matching: find.byType(RotatedBox),
+        ),
+        findsNothing,
+      );
     });
 
     viewerTest('a text Moment offers to add a photo while the user is still there',

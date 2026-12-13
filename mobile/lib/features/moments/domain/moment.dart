@@ -81,6 +81,63 @@ enum MediaUploadTier {
       value == 'rewardedAd' ? MediaUploadTier.rewardedAd : MediaUploadTier.free;
 }
 
+/// Which way a stored photograph has to be turned to be shown the right way up.
+///
+/// **This exists on the device because the file no longer says it.** The server destroys a
+/// photograph's metadata as it arrives (M-06), which takes the EXIF orientation tag with it - so
+/// `Image.file` on a *downloaded* photograph has nothing to read and shows the pixels the way the
+/// sensor recorded them. For a phone held upright that is on its side.
+///
+/// A locally captured file is a different case and needs none of this: it is the camera's own file,
+/// with its EXIF intact, and the server's copy is the one that was cleaned.
+///
+/// Named for the action rather than for the EXIF number, matching the wire contract.
+enum MediaOrientation {
+  normal,
+  flipHorizontal,
+  rotate180,
+  flipVertical,
+  transpose,
+  rotate90,
+  transverse,
+  rotate270;
+
+  static MediaOrientation fromWire(Object? value) => switch (value) {
+        'flipHorizontal' => MediaOrientation.flipHorizontal,
+        'rotate180' => MediaOrientation.rotate180,
+        'flipVertical' => MediaOrientation.flipVertical,
+        'transpose' => MediaOrientation.transpose,
+        'rotate90' => MediaOrientation.rotate90,
+        'transverse' => MediaOrientation.transverse,
+        'rotate270' => MediaOrientation.rotate270,
+
+        // Anything unrecognised reads as no rotation, which is what a decoder assumes about a file
+        // that says nothing. Guessing would turn correct photographs sideways.
+        _ => MediaOrientation.normal,
+      };
+
+  /// The clockwise quarter turns to apply, which is what `RotatedBox` wants.
+  int get quarterTurns => switch (this) {
+        MediaOrientation.rotate90 || MediaOrientation.transpose => 1,
+        MediaOrientation.rotate180 || MediaOrientation.flipVertical => 2,
+        MediaOrientation.rotate270 || MediaOrientation.transverse => 3,
+        _ => 0,
+      };
+
+  /// Whether the pixels are mirrored as well as turned.
+  bool get isMirrored => switch (this) {
+        MediaOrientation.flipHorizontal ||
+        MediaOrientation.flipVertical ||
+        MediaOrientation.transpose ||
+        MediaOrientation.transverse =>
+          true,
+        _ => false,
+      };
+
+  /// Whether showing this correctly exchanges width and height.
+  bool get swapsDimensions => quarterTurns.isOdd;
+}
+
 /// What the next upload at a place would cost, as the server reported it.
 ///
 /// Advice for a screen, never a permission. The server re-decides every limit on the request that
@@ -153,18 +210,26 @@ class MomentMedia {
     required this.byteSize,
     required this.duration,
     required this.uploadTier,
+    required this.orientation,
     required this.storedAt,
     required this.updatedAt,
   });
 
   final MomentMediaKind kind;
   final String contentType;
+
+  /// The size of the file **after** the server stripped its metadata, which is what a download
+  /// will actually be. Smaller than what the device sent, by however much EXIF the camera wrote.
   final int byteSize;
 
   /// Null for a photo. Measured by the server from the file itself, never declared by the device.
   final Duration? duration;
 
   final MediaUploadTier uploadTier;
+
+  /// Which way to turn a *downloaded* photograph. Always [MediaOrientation.normal] for a video,
+  /// whose rotation is part of its track rather than metadata.
+  final MediaOrientation orientation;
   final DateTime storedAt;
   final DateTime updatedAt;
 
@@ -190,6 +255,7 @@ class MomentMedia {
           ? Duration(milliseconds: (seconds * 1000).round())
           : null,
       uploadTier: MediaUploadTier.fromWire(value['uploadTier']),
+      orientation: MediaOrientation.fromWire(value['orientation']),
       storedAt: _readTime(value['storedAt']),
       updatedAt: _readTime(value['updatedAt']),
     );

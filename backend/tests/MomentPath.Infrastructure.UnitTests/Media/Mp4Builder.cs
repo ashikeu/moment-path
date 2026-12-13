@@ -94,6 +94,37 @@ internal static class Mp4Builder
         return Box("mvhd", payload);
     }
 
+    /// <summary>
+    /// A byte run standing in for the coordinate a phone camera writes into its user-data box.
+    /// </summary>
+    /// <remarks>
+    /// Android writes a <c>&#169;xyz</c> atom holding the real latitude and longitude. This is that
+    /// shape: tests assert the run is absent afterwards, which proves the box's contents were
+    /// overwritten rather than merely unreferenced.
+    /// </remarks>
+    public static readonly byte[] PrivateMarker = "\u00a9xyz+23.8103+090.4125/"u8.ToArray();
+
+    /// <summary>A user-data box carrying the location atom, as a camera writes it.</summary>
+    public static byte[] UserData() => Box("udta", PrivateMarker);
+
+    /// <summary>The metadata tree, which is where XMP and the device name usually sit.</summary>
+    public static byte[] Metadata() =>
+        Box("meta", Concat([0, 0, 0, 0], Box("ilst", PrivateMarker)));
+
+    /// <summary>An extension box, which writers use for XMP and vendor blobs.</summary>
+    public static byte[] ExtensionBox() => Box("uuid", PrivateMarker);
+
+    /// <summary>
+    /// Media data whose compressed bytes happen to spell a box header.
+    /// </summary>
+    /// <remarks>
+    /// Not contrived: four given bytes occur in any large enough run of compressed video, and the
+    /// consequence of walking into <c>mdat</c> as though it were a box tree is overwriting frames
+    /// with zeroes. This is the one file in these tests that must come out unchanged.
+    /// </remarks>
+    public static byte[] MediaDataThatLooksLikeBoxes() =>
+        Box("mdat", Concat(Box("udta", PrivateMarker), Box("meta", PrivateMarker)));
+
     public static byte[] Concat(params byte[][] parts)
     {
         var result = new byte[parts.Sum(part => part.Length)];

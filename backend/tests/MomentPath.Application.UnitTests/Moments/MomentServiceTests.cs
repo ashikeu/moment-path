@@ -159,6 +159,49 @@ public sealed class MomentServiceTests
     }
 
     [Fact]
+    public async Task Capture_CarriesTheOrientationTheStoreRescuedOntoTheRow()
+    {
+        _media.NextOrientation = MediaOrientation.Rotate90;
+
+        var result = await CreateService().CaptureAsync(
+            _userId,
+            Request(media: Photo()),
+            CancellationToken.None);
+
+        // The hand-off this tier is responsible for. The store reads the orientation out of the
+        // EXIF it is about to destroy (M-06); if it stops here, the bytes are clean and every
+        // portrait photograph is shown on its side, which reads as a camera bug rather than a
+        // dropped field.
+        Assert.Equal(MediaOrientation.Rotate90, result.Value!.Moment.Media!.Orientation);
+    }
+
+    [Fact]
+    public async Task SetMedia_CarriesTheReplacementsOwnOrientation()
+    {
+        var service = CreateService();
+
+        _media.NextOrientation = MediaOrientation.Rotate90;
+
+        await service.CaptureAsync(
+            _userId,
+            Request("moment-1", media: Photo()),
+            CancellationToken.None);
+
+        _media.NextOrientation = MediaOrientation.Rotate180;
+
+        var replaced = await service.SetMediaAsync(
+            _userId,
+            "moment-1",
+            Photo(),
+            new DeviceFix(Latitude, Longitude, 8),
+            CancellationToken.None);
+
+        // A swapped photograph was taken with the phone held however it was held this time, so the
+        // orientation follows the new file rather than the row it displaced.
+        Assert.Equal(MediaOrientation.Rotate180, replaced.Value!.Media!.Orientation);
+    }
+
+    [Fact]
     public async Task Capture_ReadsTheByteCountFromTheStreamRatherThanTheRequest()
     {
         // The size that counts is the one counted while writing. A client's header is a claim.

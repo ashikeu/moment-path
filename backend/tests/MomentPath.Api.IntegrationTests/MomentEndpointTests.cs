@@ -548,6 +548,87 @@ public sealed class MomentEndpointTests(MomentPathApiFactory factory)
     }
 
     [Fact]
+    public async Task Media_IsServedWithoutTheMetadataItArrivedWith()
+    {
+        var client = await ArrangeSignedInClientAsync();
+        var withExif = TestMedia.JpegWithExif();
+
+        var moment = await CaptureSucceedsAsync(client, media: withExif);
+
+        var response = await client.GetAsync($"/api/v1/moments/{moment.ClientMomentId}/media");
+        var served = await response.Content.ReadAsByteArrayAsync();
+
+        // M-06, end to end and through the real endpoint: a photograph goes in with a coordinate
+        // in its EXIF and comes back out without one. This is the only test in the suite that
+        // covers the whole path - upload, strip, store, serve - and it is the one that would fail
+        // if any later feature started serving the bytes from somewhere else.
+        Assert.True(
+            served.AsSpan().IndexOf(TestMedia.PrivateMarker) < 0,
+            "The photograph's private metadata was served back to the client.");
+
+        Assert.True(served.Length < withExif.Length);
+
+        // And it is a JPEG still, not a truncated one.
+        Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(0xFF, served[0]);
+        Assert.Equal(0xD8, served[1]);
+        Assert.Equal(0xD9, served[^1]);
+    }
+
+    [Fact]
+    public async Task Capture_ReportsTheOrientationStrippingTookOutOfTheFile()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, media: TestMedia.JpegWithExif(6));
+
+        // The orientation has to travel in the contract, because it no longer travels in the file.
+        // A client that reads the file to decide how to rotate now sees every photograph the way
+        // the sensor recorded it - which for a phone held upright is sideways.
+        Assert.Equal(MediaOrientationDto.Rotate90, moment.Media!.Orientation);
+    }
+
+    [Fact]
+    public async Task Capture_ReportsNoRotationForAPhotographThatCarriedNoMetadata()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, media: TestMedia.Jpeg());
+
+        Assert.Equal(MediaOrientationDto.Normal, moment.Media!.Orientation);
+    }
+
+    [Fact]
+    public async Task Capture_ReportsTheSizeOfTheStrippedFileRatherThanTheUpload()
+    {
+        var client = await ArrangeSignedInClientAsync();
+        var withExif = TestMedia.JpegWithExif();
+
+        var moment = await CaptureSucceedsAsync(client, media: withExif);
+
+        var response = await client.GetAsync($"/api/v1/moments/{moment.ClientMomentId}/media");
+        var served = await response.Content.ReadAsByteArrayAsync();
+
+        // The number a client uses to show a download's progress has to be the number of bytes it
+        // is going to get, not the number it sent.
+        Assert.Equal(served.Length, moment.Media!.ByteSize);
+        Assert.True(moment.Media.ByteSize < withExif.Length);
+    }
+
+    [Fact]
+    public async Task Capture_RefusesAPhotographWhoseStructureCannotBeRead()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        // A JPEG signature with nothing parseable behind it. It would have been accepted before
+        // stripping existed, because a signature check reads three bytes. It is refused now, and
+        // that is the strict reading of M-06 rather than an accident.
+        var response = await CaptureAsync(client, media: [0xFF, 0xD8, 0xFF, 0x11, 0x22, 0x33]);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Media_OfAMomentThatHasNoFileIsNotFound()
     {
         var client = await ArrangeSignedInClientAsync();

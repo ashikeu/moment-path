@@ -1,6 +1,6 @@
 # Moment Path — Decision Log
 
-Durable record of significant decisions. Last updated 2026-12-12.
+Durable record of significant decisions. Last updated 2026-12-13.
 
 **Approval states used in this file:**
 `USER-APPROVED` · `AWAITING APPROVAL` (assistant recommendation, not yet decided) ·
@@ -1636,3 +1636,77 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
 - **`NoticeBanner` moved into the design system on its second use**, not its first. Two screens now
   explain the same kinds of rule, and a second copy of the banner is how two screens come to
   explain one rule in two shapes.
+
+### D-70 - Metadata is destroyed on the way in, and the orientation is rescued from it first
+- **Date:** 2026-12-13
+- **Status:** implemented and tested. M-06 for both formats, on ingest, with a column where the
+  orientation tag used to be
+- **Stripping happens on arrival rather than on distribution, and that is the whole decision.**
+  M-06 says "before public distribution", which reads as a transformation on the way out. Doing it
+  that way keeps the original on disk for ever and puts the obligation on every reader: a cache, a
+  CDN, a thumbnailer, a debug endpoint or a feature nobody has written yet can each serve the
+  unstripped bytes by forgetting to ask. Stripping on ingest means **no stored byte in this product
+  has ever had metadata in it**, so there is no code path that can leak it, including the ones that
+  do not exist yet. What is given up is the owner's own EXIF, and it costs nothing here: the capture
+  time, the coordinate, the accuracy and the duration are already columns, recorded from the request
+  and from the container rather than from a file's headers, so the EXIF was never the product's
+  source for any of them.
+- **Nothing is re-encoded, and no image decoder runs over an uploaded file.** A JPEG is marker
+  segments wrapped around one block of entropy-coded data, so removing the metadata is a copy that
+  skips some ranges: no generation loss, no colour shift, and - the part that matters most - no
+  decoder in the ingest path. Running one over attacker-controlled bytes to strip a tag would trade
+  a privacy problem for a memory-safety one.
+- **An MP4's metadata is overwritten in place rather than removed.** Its sample tables locate every
+  frame by absolute offset from the start of the file, so deleting bytes anywhere before the media
+  data produces a file of plausible length and correct structure that plays nothing. Each `udta`,
+  `meta` and `uuid` box therefore keeps its exact size and position, is renamed `free` - the
+  format's own word for ignorable padding - and is zeroed. The coordinate is gone from the disk
+  rather than merely unreferenced, every offset stays true, and the cost is a few hundred bytes of
+  padding. Rewriting the offset tables is what a real remuxer does; it is also far more machinery to
+  get wrong, and getting it wrong corrupts a user's video irreversibly.
+- **`mdat` is never descended into**, and the container whitelist is why. The four bytes `udta`
+  occur inside compressed video by coincidence constantly, and a walker that treated media data as a
+  box tree would eventually "neutralise" a run of frames - the one outcome worse than leaving
+  metadata in place.
+- **The orientation is read before the EXIF is destroyed, and kept as a column.** A phone camera
+  does not rotate its pixels: it writes them in sensor order and records a tag saying which way up
+  it was held. Dropping that tag without replacing it leaves **every portrait photograph in the
+  product displayed on its side**, which is the kind of regression that makes a privacy measure look
+  like a bug and get reverted. The column is strictly better than keeping the tag: the one piece of
+  metadata the product needs travels as a typed value every surface can reason about, while the file
+  keeps no APP1 segment at all - and "we strip everything except the bit we need" is a sentence that
+  invites the next exception.
+- **The numbers are EXIF's own 1-8**, so the column can be compared against any original tag without
+  a mapping table that could be wrong in one direction, and the four mirrored values are carried
+  faithfully rather than flattened: a mirror selfie shown unmirrored is wrong in a way its owner can
+  see. On the device the wire contract uses names - `rotate90`, not `6` - because the client is
+  being told what to do, not handed a number from a specification it has no other reason to know.
+- **A video may not carry an orientation, and the domain refuses one.** A video's rotation lives in
+  its track matrix inside `moov/trak/tkhd`, which is part of how it decodes rather than a metadata
+  tag, so stripping never removes it and nothing needs to carry it. Storing one anyway would create
+  two places a video's rotation could be stated, which is one more than can be kept in agreement.
+- **A file that cannot be taken apart is refused, not stored.** This is the strict reading of M-06
+  and it is deliberate: a file whose structure nobody could walk is a file nobody can promise to
+  have cleaned, and storing it on the grounds that it is probably fine is how the guarantee becomes
+  a hope. The refusal deletes the bytes like any other, and no ad is spent on it. One consequence is
+  named rather than hidden: **a JPEG with a valid signature and an unparseable body was accepted
+  before this and is refused now.**
+- **The stored byte size is now the size after stripping**, which is what a client will actually
+  download and what the disk actually holds - routinely tens of kilobytes smaller than what the
+  device sent, and far more when the camera embedded a thumbnail.
+- **`MomentMediaDraft.Orientation` deliberately has no default**, and that is a correction rather
+  than a preference. It had one briefly, and in that time the service dropped the value: the call
+  site simply did not pass it, compiled cleanly, and stored every photograph as "no rotation". A
+  sideways photograph is not an error anything can detect at runtime, so compile time is the only
+  place it is catchable.
+- **The device migration's lower bound is not decoration.** Drift's `createTable` builds a table from
+  the class as it stands today, so a device upgrading from schema 1 or 2 is handed the new column by
+  the schema-3 step, and the schema-4 step then tried to add it a second time - a duplicate-column
+  error that failed the whole upgrade. The schema-4 path alone passed; every older path broke. The
+  migration tests for the older paths are what caught it, which is the argument for having them.
+- **Two things are owed and are not forgotten.** Assets written before this existed still have their
+  EXIF inside the file - the migration's default of 1 states that rather than implying it - and need
+  a one-off pass that strips them and writes the orientation it finds; it is not in the migration
+  because a migration should not rewrite megabytes of media inside a transaction. And a **video's
+  own rotation is not handled anywhere**: it survives stripping by design, and nothing yet plays a
+  video back (Phase 10).

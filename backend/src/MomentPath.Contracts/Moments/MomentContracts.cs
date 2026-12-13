@@ -22,6 +22,44 @@ public enum MomentVisibilityDto
     Public = 3,
 }
 
+/// <summary>
+/// Which way a photograph's stored pixels have to be turned to be shown correctly.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <strong>In the contract because the file no longer says it.</strong> Every stored photograph has
+/// had its metadata destroyed (M-06), which removes the EXIF orientation tag along with the
+/// coordinate it sat next to - so a client that rotated by reading the file would now see every
+/// photograph the way the sensor recorded it, which for a phone held upright is on its side.
+/// </para>
+/// <para>
+/// Named for what the client must do rather than for the EXIF value, because "rotate90" is an
+/// instruction and "6" is a number from a specification the client has no other reason to know.
+/// A client that ignores this field entirely gets a sideways portrait photograph rather than
+/// something wrong in a way it cannot see.
+/// </para>
+/// </remarks>
+[JsonConverter(typeof(JsonStringEnumConverter<MediaOrientationDto>))]
+public enum MediaOrientationDto
+{
+    [JsonStringEnumMemberName("normal")]
+    Normal = 1,
+    [JsonStringEnumMemberName("flipHorizontal")]
+    FlipHorizontal = 2,
+    [JsonStringEnumMemberName("rotate180")]
+    Rotate180 = 3,
+    [JsonStringEnumMemberName("flipVertical")]
+    FlipVertical = 4,
+    [JsonStringEnumMemberName("transpose")]
+    Transpose = 5,
+    [JsonStringEnumMemberName("rotate90")]
+    Rotate90 = 6,
+    [JsonStringEnumMemberName("transverse")]
+    Transverse = 7,
+    [JsonStringEnumMemberName("rotate270")]
+    Rotate270 = 8,
+}
+
 /// <summary>What kind of file a Moment carries. Part of the published contract.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<MomentMediaKindDto>))]
 public enum MomentMediaKindDto
@@ -230,6 +268,7 @@ public sealed record MomentMediaResponse(
     long ByteSize,
     double? DurationSeconds,
     MediaUploadTierDto UploadTier,
+    MediaOrientationDto Orientation,
     DateTimeOffset StoredAt,
     DateTimeOffset UpdatedAt);
 

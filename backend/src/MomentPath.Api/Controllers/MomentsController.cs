@@ -560,6 +560,7 @@ public sealed class MomentsController(MomentService moments) : ControllerBase
                 asset.ByteSize,
                 asset.Duration?.TotalSeconds,
                 ToTierDto(asset.UploadTier),
+                ToOrientationDto(asset.Orientation),
                 asset.StoredAt,
                 asset.UpdatedAt)
             : null,
@@ -611,6 +612,27 @@ public sealed class MomentsController(MomentService moments) : ControllerBase
         MediaUploadVerdict.AtCapacity => MediaUploadVerdictDto.AtCapacity,
         _ => throw new ArgumentOutOfRangeException(nameof(verdict), verdict, "Unmapped verdict."),
     };
+
+    private static MediaOrientationDto ToOrientationDto(MediaOrientation orientation) =>
+        orientation switch
+        {
+            MediaOrientation.Normal => MediaOrientationDto.Normal,
+            MediaOrientation.FlipHorizontal => MediaOrientationDto.FlipHorizontal,
+            MediaOrientation.Rotate180 => MediaOrientationDto.Rotate180,
+            MediaOrientation.FlipVertical => MediaOrientationDto.FlipVertical,
+            MediaOrientation.Transpose => MediaOrientationDto.Transpose,
+            MediaOrientation.Rotate90 => MediaOrientationDto.Rotate90,
+            MediaOrientation.Transverse => MediaOrientationDto.Transverse,
+            MediaOrientation.Rotate270 => MediaOrientationDto.Rotate270,
+
+            // Mapped exhaustively rather than cast, even though the numbers agree, for the reason
+            // every other enum here gives: a divergence should be a compile error and not a
+            // photograph served with the wrong rotation.
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(orientation),
+                orientation,
+                "Unmapped orientation."),
+        };
 
     private static MediaUploadTierDto ToTierDto(MediaUploadVerdict tier) => tier switch
     {

@@ -256,6 +256,7 @@ class MomentEditService {
       mediaByteSize: moment.media?.byteSize,
       mediaDuration: moment.media?.duration,
       mediaPath: path,
+      mediaOrientation: moment.media?.orientation,
     );
 
     if (previousPath != null && previousPath != path) {
