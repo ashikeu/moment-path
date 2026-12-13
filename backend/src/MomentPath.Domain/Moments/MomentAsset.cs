@@ -64,6 +64,7 @@ public sealed class MomentAsset
         DurationMilliseconds = duration is { } value ? (int)value.TotalMilliseconds : null;
         UploadTier = uploadTier;
         Orientation = orientation;
+        MetadataStrippedAt = now;
         StoredAt = now;
         UpdatedAt = now;
     }
@@ -119,6 +120,36 @@ public sealed class MomentAsset
     /// <see cref="MediaOrientation.Normal"/>, which is what any decoder would assume.
     /// </remarks>
     public MediaOrientation Orientation { get; private set; }
+
+    /// <summary>
+    /// When the stored bytes were put through the metadata stripper, or null if they never were.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>This column exists to answer one question the other columns cannot: has this file
+    /// ever been cleaned?</strong> <see cref="Orientation"/> cannot answer it, because a
+    /// photograph that genuinely needs no rotation and a row that predates stripping altogether
+    /// both read as <see cref="MediaOrientation.Normal"/>. Without somewhere to record the
+    /// difference, "every stored file has had its metadata destroyed" (M-06, D-70) is a sentence
+    /// nobody can check, and the backfill over the older files could neither resume after a
+    /// failure nor ever be declared finished.
+    /// </para>
+    /// <para>
+    /// <strong>Null means the file predates stripping</strong>, which is exactly the set of rows
+    /// the one-off pass has to find (I-37). Every asset created or replaced from here on is
+    /// stamped, because <see cref="IMediaStore.SaveAsync"/> is contractually required to have
+    /// stripped the bytes before it returns (D-70) - so for a row written after that contract
+    /// existed, the only honest value is the moment it was written.
+    /// </para>
+    /// <para>
+    /// It is set from the same <c>now</c> as <see cref="StoredAt"/> rather than reported back from
+    /// the store, and the distinction is worth naming: a store asserting "I stripped this" would be
+    /// a claim rather than a measurement, and a field for a self-assertion is ceremony. What is
+    /// actually being recorded is which side of D-70 the row was written on, and the row knows
+    /// that without being told.
+    /// </para>
+    /// </remarks>
+    public DateTimeOffset? MetadataStrippedAt { get; private set; }
 
     /// <summary>When the server stored the first bytes for this asset.</summary>
     public DateTimeOffset StoredAt { get; private set; }
@@ -210,9 +241,79 @@ public sealed class MomentAsset
         DurationMilliseconds = duration is { } value ? (int)value.TotalMilliseconds : null;
         UploadTier = uploadTier;
         Orientation = ValidateOrientation(kind, orientation);
+
+        // A replacement is a different file, written by the same contract, so the stamp moves with
+        // it rather than carrying over from the bytes it displaced.
+        MetadataStrippedAt = now;
         UpdatedAt = now;
 
         return displaced;
+    }
+
+    /// <summary>
+    /// Records that the stored bytes have now been through the metadata stripper (I-37).
+    /// </summary>
+    /// <param name="byteSize">What the file measures after stripping, which for a photograph is
+    /// smaller than it was and for a video is exactly what it was.</param>
+    /// <param name="orientationFound">What the stripper read out of the metadata before destroying
+    /// it. <see cref="MediaOrientation.Normal"/> means the file stated nothing, and is **not**
+    /// written - see the remarks.</param>
+    /// <param name="now">When the pass ran.</param>
+    /// <remarks>
+    /// <para>
+    /// For the one-off pass over files stored before stripping existed. It is the only way
+    /// <see cref="MetadataStrippedAt"/> is ever set to anything but the moment the bytes were
+    /// written, and it exists as a method rather than as a settable property so that the three
+    /// values that have to move together cannot move apart: a file whose metadata is gone has a
+    /// new size, a rescued orientation and a stamp, and writing one without the others is how a row
+    /// comes to describe a file that no longer exists in that form.
+    /// </para>
+    /// <para>
+    /// <strong><see cref="UpdatedAt"/> deliberately does not move.</strong> That column means "the
+    /// user replaced the file", and it is what a client compares against to decide whether what it
+    /// holds is stale. A maintenance pass is not an edit: nobody changed their Moment, and showing
+    /// every Moment in the product as freshly updated on the day the pass ran would be a lie told
+    /// to every surface that reads the timestamp.
+    /// </para>
+    /// <para>
+    /// <strong>An orientation of <see cref="MediaOrientation.Normal"/> is not written, and that is
+    /// the one subtle rule here.</strong> A file with no metadata left states nothing, and
+    /// "nothing" must never overwrite something already known. The case is real rather than
+    /// theoretical: a file stored after D-70 was already stripped at ingest, so the pass finds no
+    /// metadata in it and reads nothing back - and if that were written, a photograph correctly
+    /// recorded as <see cref="MediaOrientation.Rotate90"/> would be turned upright and shown on its
+    /// side. Because the column's own default is <see cref="MediaOrientation.Normal"/>, writing
+    /// Normal can only ever be a no-op or a destruction, which is why it is simply never done.
+    /// </para>
+    /// <para>
+    /// Called on the asset directly rather than through <see cref="Moment"/>, which is the
+    /// aggregate root everywhere else. That is deliberate and narrow: this changes nothing the root
+    /// has an invariant about - not the one-asset rule, not the allowance, not the text-or-media
+    /// rule - and the pass that calls it is reconciling bytes on a disk against rows, not acting on
+    /// anybody's Moment. Routing it through the root would mean loading every Moment in the product
+    /// to re-describe a file.
+    /// </para>
+    /// </remarks>
+    public void RecordMetadataStripped(
+        long byteSize,
+        MediaOrientation orientationFound,
+        DateTimeOffset now)
+    {
+        // Re-validated rather than trusted, because the caller is a pass over files that were
+        // written before today's rules and the whole point of it is that those files are not
+        // already known to be well formed.
+        ValidateByteSize(Kind, byteSize);
+
+        var found = ValidateOrientation(Kind, orientationFound);
+
+        ByteSize = byteSize;
+
+        if (found != MediaOrientation.Normal)
+        {
+            Orientation = found;
+        }
+
+        MetadataStrippedAt = now;
     }
 
     /// <summary>The largest a stored file of this kind may be.</summary>

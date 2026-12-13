@@ -1,4 +1,4 @@
-using MomentPath.Domain.Common;
+﻿using MomentPath.Domain.Common;
 using MomentPath.Domain.Moments;
 
 namespace MomentPath.Domain.UnitTests.Moments;
@@ -308,5 +308,117 @@ public sealed class MomentAssetTests
             MediaUploadVerdict.Free,
             (MediaOrientation)42,
             Now));
+    }
+    [Fact]
+    public void Create_StampsTheBytesAsStripped()
+    {
+        // The store is contractually required to have stripped before it returned (D-70), so a row
+        // written now is a row whose file is clean. The stamp is what lets the backfill tell these
+        // apart from the rows that predate stripping, which have no stamp at all (I-37).
+        Assert.Equal(Now, Photo().MetadataStrippedAt);
+    }
+
+    [Fact]
+    public void Replace_MovesTheStampToTheNewBytes()
+    {
+        var asset = Photo();
+        var later = Now.AddHours(3);
+
+        asset.Replace(
+            MomentMediaKind.Photo,
+            "2026/12/abc/two.jpg",
+            4_096,
+            null,
+            MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
+            later);
+
+        // A different file, written under the same contract. Carrying the old stamp over would be
+        // claiming the new bytes had been cleaned on the strength of the ones they displaced.
+        Assert.Equal(later, asset.MetadataStrippedAt);
+    }
+
+    [Fact]
+    public void RecordMetadataStripped_WritesTheNewSizeTheOrientationAndTheStamp()
+    {
+        var asset = MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            40_960,
+            null,
+            MediaUploadVerdict.Free,
+            MediaOrientation.Normal,
+            Now);
+
+        var swept = Now.AddDays(2);
+
+        asset.RecordMetadataStripped(32_768, MediaOrientation.Rotate90, swept);
+
+        Assert.Equal(32_768, asset.ByteSize);
+        Assert.Equal(MediaOrientation.Rotate90, asset.Orientation);
+        Assert.Equal(swept, asset.MetadataStrippedAt);
+    }
+
+    [Fact]
+    public void RecordMetadataStripped_DoesNotMoveUpdatedAt()
+    {
+        var asset = Photo();
+
+        asset.RecordMetadataStripped(1_024, MediaOrientation.Rotate180, Now.AddDays(5));
+
+        // UpdatedAt means "the user replaced the file", and a client compares against it to decide
+        // whether what it holds is stale. A maintenance pass is not an edit, and marking every
+        // Moment in the product as freshly updated on the day the pass ran would be a lie told to
+        // every surface that reads the column.
+        Assert.Equal(Now, asset.UpdatedAt);
+    }
+
+    [Fact]
+    public void RecordMetadataStripped_NeverOverwritesAKnownOrientationWithNoRotation()
+    {
+        var asset = MomentAsset.Create(
+            MomentId,
+            MomentMediaKind.Photo,
+            "2026/12/abc/one.jpg",
+            2_048,
+            null,
+            MediaUploadVerdict.Free,
+            MediaOrientation.Rotate270,
+            Now);
+
+        // This is the pass re-reading a file that was already stripped at ingest: there is no
+        // metadata left in it, so it states nothing, and "nothing" comes back as Normal. Writing
+        // that would turn a correctly recorded portrait photograph upright and show it on its side
+        // - which is the exact regression stripping was built not to cause.
+        asset.RecordMetadataStripped(2_048, MediaOrientation.Normal, Now.AddDays(1));
+
+        Assert.Equal(MediaOrientation.Rotate270, asset.Orientation);
+        Assert.Equal(Now.AddDays(1), asset.MetadataStrippedAt);
+    }
+
+    [Fact]
+    public void RecordMetadataStripped_RefusesASizeTheCeilingDoesNotAllow()
+    {
+        var asset = Photo();
+
+        // Re-validated rather than trusted. The whole point of this pass is that it is working on
+        // files written before today's rules, so it is the last caller that should be believed.
+        Assert.Throws<DomainException>(() =>
+            asset.RecordMetadataStripped(
+                MomentAsset.MaxBytesFor(MomentMediaKind.Photo) + 1,
+                MediaOrientation.Normal,
+                Now));
+    }
+
+    [Fact]
+    public void RecordMetadataStripped_RefusesAnOrientationOnAVideo()
+    {
+        var video = Video();
+
+        // A video's rotation is in its track matrix, so a pass claiming to have read one out of its
+        // metadata has misunderstood something (D-70).
+        Assert.Throws<DomainException>(() =>
+            video.RecordMetadataStripped(2_048, MediaOrientation.Rotate90, Now));
     }
 }

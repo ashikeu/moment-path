@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-13 (Phase 5, part 9).
+Last updated 2026-12-13 (Phase 5, part 10).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,7 +9,7 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 737 tests. Requires the local SQL Server instance to be running.
+# Backend: 782 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
@@ -26,7 +26,7 @@ flutter test
 |---|---|
 | `MomentPath.Domain.UnitTests` | Entity invariants: display-name handling, identity subject rules, session issuing, rotation and replay detection; the journey state machine, raw-point validation, gap rules and the distance arithmetic; and from Phase 4, route segmentation (where a line breaks and where it must not), the authoritative statistics, and the simplifier including its cost bound; and from Phase 5, the Moment aggregate and the allowance anchor - the counters, the nine-cell invariant, grapheme counting against measured Dart fixtures, and the still-at-the-place rule |
 | `MomentPath.Application.UnitTests` | The log redaction policy, the full session lifecycle (sign-in, rotation, replay, expiry, sign-out), journey ingestion (idempotency, partial batch acceptance, ownership scoping), and from Phase 5 the Moment service: the allowance end to end, retried captures, what a refused upload leaves behind, and the editing rule |
-| `MomentPath.Infrastructure.UnitTests` | New in Phase 5. The media store against a real temporary directory - the size ceiling applied mid-copy, format verification, path containment, what is on disk after a refusal - the MP4 duration reader, which is mostly malformed files it must refuse, and from part 9 the two metadata strippers: that a JPEG comes out without its EXIF and with its compressed image untouched, that an MP4's location atom is zeroed without one byte moving, and that both refuse a file they cannot take apart rather than storing it half-cleaned |
+| `MomentPath.Infrastructure.UnitTests` | New in Phase 5. The media store against a real temporary directory - the size ceiling applied mid-copy, format verification, path containment, what is on disk after a refusal - the MP4 duration reader, which is mostly malformed files it must refuse, from part 9 the two metadata strippers: that a JPEG comes out without its EXIF and with its compressed image untouched, that an MP4's location atom is zeroed without one byte moving, and that both refuse a file they cannot take apart rather than storing it half-cleaned; and from part 10 the maintenance half of the store - walking the root, re-stripping a stored file, clearing a leftover rewrite, and refusing an orphan key that does not resolve inside the root |
 | `MomentPath.Api.IntegrationTests` | The real application host via `WebApplicationFactory`, the exception handler, and the journey endpoints end to end against real SQL Server including the idempotency indexes; and from Phase 4, the route endpoint - ownership scoping enforced by the query, ordering when points come back out of the database rather than a list, and the published OpenAPI document; and from Phase 5, the eleven Moment endpoints - the allowance over HTTP, multipart capture and its idempotency, the authorised media read, the editing rule, ownership scoping against a second real account, and the published multipart contract |
 
 Integration tests run against the **real SQL Server instance**, with nothing stubbed. If the
@@ -168,6 +168,73 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-13 (Phase 5, part 10)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed:   333  (Domain.UnitTests)
+                                 Passed:   204  (Application.UnitTests)
+                                 Passed:   125  (Infrastructure.UnitTests)
+                                 Passed:   120  (Api.IntegrationTests)
+                                 782 total, 0 failures (45 new)
+flutter test                   → unchanged: 531, 0 failures (the device is untouched)
+```
+
+**1,313 tests across the project.** The new ones are the two maintenance passes (I-37, D-71):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `MediaMaintenanceServiceTests.cs` | 16 | Mostly what the passes refuse to do |
+| `FileSystemMediaMaintenanceTests.cs` | 15 | What is on the disk afterwards, against real bytes |
+| `MomentAssetTests.cs` | +7 | The stamp, and the two values a pass must not move |
+| `MediaMaintenanceTests.cs` | 6 | The whole path over the real host, SQL Server and a real disk |
+| `ScheduledMediaMaintenanceTests.cs` | 1 | That the schedule runs at all |
+
+Three of the service tests are the ones to read first, and all three are about refusal: the sweep
+spares a file inside the grace period, the sweep deletes nothing when the database reports no keys
+at all, and a strip never writes an orientation of `Normal` over one already known. This is the only
+code in the product that deletes a file nobody asked it to.
+
+### A test that had endorsed the bug
+
+The stripping pass was written to ask repeatedly for "the oldest outstanding rows" and to stop when
+a batch made no progress, and there was a unit test asserting exactly that. It passed.
+
+It was wrong, and the integration suite showed it on the first run: a row that cannot be stripped
+stays unstamped, so it stays outstanding, so it stays oldest, so **a full batch of them hides
+everything behind it for ever.** The test database holds asset rows from every previous run whose
+files are long gone - the media root is disposable and the database is not - and fifty of those rows
+stalled the pass before it reached the row the test had planted. The same shape arrives in
+production after a restore or a lost volume.
+
+The lesson is not "write integration tests". It is that **the unit test and the code were written
+with the same mistaken idea in mind**, so the test could only confirm it. What caught it was a test
+written against a world nobody had arranged: a database somebody else's runs had filled.
+
+The fix - keyset pagination on `(StoredAt, Id)`, with the cursor advancing before anything can fail
+- made the "no progress" guard unnecessary, and it was deleted. The simpler design was the correct
+one.
+
+### Assertions that are deliberately "at least one"
+
+`MediaMaintenanceTests` asserts `result.Stripped >= 1` rather than `== 1`, and the imprecision is
+deliberate. The test database persists between runs and the media root does not, so a pass
+legitimately reports dozens of missing files alongside the single row a test planted. Tightening
+those assertions would mean either wiping the database between runs - losing the very condition that
+found the defect above - or asserting something that is not true.
+
+### The one thing the suite had to switch back on
+
+The whole integration suite sets `MediaMaintenance:Enabled` to false, because a sweep running on a
+timer against the same media root the suite writes to and deletes out of would be worse than an
+untested sweep. Every other maintenance test therefore drives the passes by hand.
+
+That left the background service's own loop never executed anywhere - an inverted `Enabled` check or
+a first tick that threw would have shipped looking tested. `ScheduledMediaMaintenanceTests` starts a
+separate host with the schedule live, no startup delay and its own media root, plants a backdated
+orphan, and polls for up to 30 seconds for it to disappear. Polled rather than slept through,
+because the first tick happens on start-up and a fixed sleep would be either flaky or slow.
 
 ### Results actually observed on 2026-12-13 (Phase 5, part 9)
 

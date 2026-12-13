@@ -1710,3 +1710,91 @@ Raised on 2026-12-02 and answered by the user the same day, before any of Phase 
   because a migration should not rewrite megabytes of media inside a transaction. And a **video's
   own rotation is not handled anywhere**: it survives stripping by design, and nothing yet plays a
   video back (Phase 10).
+
+### D-71 - The two maintenance passes, and the age test that makes one of them safe
+- **Date:** 2026-12-13
+- **Status:** implemented and tested. I-37 closed; the orphan sweep owed since part 4 is built
+- **Two passes, one class, because they are the same question asked in both directions.** A row
+  with no clean file and a file with no row are the two ways the disk and the database can
+  disagree. A pass that knew about only one of them would keep finding evidence of the other and
+  have nowhere to put it.
+- **A background service rather than a migration, an endpoint or a script.** A migration must not
+  read and rewrite megabytes of media inside a transaction. An endpoint would be a way for a
+  request to start unbounded work, and would need an authorisation story for an operation no user
+  performs. A script is a thing somebody has to remember to run - and the orphan sweep is not a
+  one-off, because a process can die between writing a file and committing its row on any day.
+- **`MetadataStrippedAt` exists because no other column can answer "has this file ever been
+  cleaned?"** A photograph that genuinely needs no rotation and a row that predates stripping both
+  read as orientation `Normal`. Without somewhere to record the difference, "every stored file has
+  had its metadata destroyed" is a sentence nobody can check, and the backfill could neither resume
+  after a failure nor ever be declared finished. Null means the file predates stripping, which is
+  exactly the set the pass has to find.
+- **It is set by the row rather than reported by the store, and that is deliberate.** A store
+  asserting "I stripped this" is a claim, not a measurement, and a field for a self-assertion is
+  ceremony. What is actually being recorded is which side of D-70 a row was written on, and the row
+  knows that without being told.
+- **A strip never writes an orientation of `Normal` back, and this is the subtlest rule in the
+  part.** A file with no metadata left states nothing, and nothing must not overwrite something
+  known. The case is real: a file stored after D-70 was already stripped at ingest, so a pass over
+  it finds nothing - and writing that would turn a photograph correctly recorded as `Rotate90`
+  upright and show it on its side. Because the column's default is `Normal`, writing `Normal` can
+  only ever be a no-op or a destruction, so it is simply never done.
+- **`UpdatedAt` deliberately does not move when a pass strips a file.** That column means "the user
+  replaced the file" and is what a client compares against to decide whether what it holds is
+  stale. A maintenance pass is not an edit, and marking every Moment in the product as freshly
+  updated on the day the pass ran would be a lie told to every surface that reads it.
+- **The age test is the only thing standing between the sweep and somebody's photograph.** A file
+  is written before the row that points at it is committed - deliberately, because the reverse is a
+  row promising bytes nobody wrote (D-63) - so during every upload there is a window in which a
+  live file has no row. An hour by default, which is orders of magnitude longer than that window.
+  The cost of being generous is that an orphan survives an hour longer than it had to; the cost of
+  being tight is deleting a photograph somebody is mid-upload. Those are not comparable, so the
+  figure is not a compromise between them. The options floor is five minutes, because a grace
+  period a test could set to zero is one a deployment could set to zero.
+- **An empty set of known keys aborts the sweep.** "No row points at any file" reads two ways from
+  inside the sweep: a product with no media, or a database that answered wrongly. One of those
+  readings ends with every photograph in the product deleted, so neither is acted on. The walk
+  continues only so the log can say how many files were spared.
+- **Every deletion is logged individually, by key, size and write time.** A sweep that deletes
+  somebody's bytes and reports only a count leaves nothing to investigate if it was ever wrong.
+- **The stripping pass pages forward with a cursor, and this was a defect found by a test rather
+  than by thinking.** It was first written to ask repeatedly for "the oldest outstanding rows" and
+  to stop when a batch made no progress. But a row whose file cannot be stripped stays unstamped,
+  so it stays outstanding, so it stays oldest - and a full batch of such rows hides everything
+  behind it for ever. The integration suite demonstrated it immediately: its test database holds
+  asset rows from every previous run, whose files are long gone, and fifty of them stalled the pass
+  before it reached the row the test had planted. In production the same shape arrives after a
+  restore or a lost volume. Keyset pagination on `(StoredAt, Id)` fixes it, and the "no progress"
+  guard then becomes unnecessary, because the pass always moves forward. **The simpler design was
+  also the correct one, and only the test knew.**
+- **Keyset rather than `Skip`**, because the set being paged shrinks as the pass works: a stamped
+  row leaves the filter, so every success would shift an offset-based page and skip whatever moved
+  into the gap.
+- **A file that cannot be cleaned is never stamped**, and is logged as an error naming the asset.
+  Stamping it to stop the log repeating would record that a file had been cleaned when it still
+  carries whatever the camera wrote. The cost is that such a row is retried once per pass for ever,
+  which is the correct cost: it is a real outstanding exposure and the log is where a human sees it.
+- **The storage's own failures are caught per asset, not just the parser's.** One locked file
+  throwing out of the loop would abandon the whole backlog behind it, which is the opposite of what
+  a pass over files nobody can clean is for.
+- **A stray `.clean` file needs no rule of its own.** It is what a photograph is rewritten under
+  before being moved over the original, and its name is not a storage key, so no row can point at
+  it and the ordinary orphan rule removes it. The strip also clears a leftover one before retrying,
+  because `FileMode.CreateNew` would otherwise fail on that one file for ever and the sweep that
+  would remove it runs afterwards, not before.
+- **`IMediaMaintenance` is a second interface rather than three more methods on `IMediaStore`.**
+  The request path needs write, read and delete; reconciliation needs walking and rewriting, and an
+  implementation can serve every request in the product without either. Putting enumeration on the
+  request-path seam would oblige the object store still open for release (I-11) to implement a
+  listing no request ever calls.
+- **`IMediaMaintenanceStore` is separate from `IMomentStore` for a sharper reason.** Every method on
+  that one takes a user, which is not an accident of its design - it is how ownership scoping is
+  enforced, because a query that cannot be written without a user cannot accidentally be written
+  without one. The maintenance pass is the one legitimate caller that spans every account, and it
+  says so by needing a different interface rather than by passing a user it does not have. It also
+  reads no Moment, caption, coordinate or user: a pass that joined to Moments would be holding
+  somebody's location data to decide whether a file had been cleaned.
+- **The suite turns the schedule off, so one test turns it back on.** Every other test drives the
+  passes by hand, which left the background service's own loop never executed - an inverted
+  `Enabled` check or a first tick that threw would have shipped looking tested. One host starts with
+  the schedule live and no startup delay, plants a backdated orphan, and waits for it to disappear.

@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-13 (Phase 5, part 9).
+Last updated 2026-12-13 (Phase 5, part 10).
 
 ---
 
@@ -1581,3 +1581,147 @@ by design, and nothing yet plays a video back (Phase 10).
 `.clean` file left beside a photograph by a process that died mid-strip. The strip is written beside
 the original and moved over it precisely so that such a death leaves the original intact and a
 stray file for a sweep to find, rather than a half-written photograph.
+
+### The two maintenance passes, added 2026-12-13 (part 10)
+
+| Piece | What it does |
+|---|---|
+| `MediaMaintenanceService.StripStoredMediaAsync` | Strips the files stored before stripping existed, oldest exposure first, and writes back the orientation it rescues |
+| `MediaMaintenanceService.SweepOrphansAsync` | Deletes files no asset row points at, once they are old enough to be certain |
+| `MomentAssets.MetadataStrippedAt` | The column that makes "every stored file has been cleaned" checkable rather than asserted |
+| `MomentAsset.RecordMetadataStripped` | The three values that have to move together, and the one that must never be written back |
+| `IMediaMaintenance` / `IMediaMaintenanceStore` | The walk-and-rewrite seam, and the only store in the product whose queries are not scoped to a user |
+| `MediaMaintenanceHostedService` | The schedule, deliberately dull about failure |
+| `MediaMaintenanceOptions` | The grace period, the batch size, the interval - every figure engineering's rather than the user's |
+
+**45 new backend tests - 7 on the asset, 16 on the passes, 15 on the storage, 7 over the real host.
+Backend total: 782** (333 domain, 204 application, 125 infrastructure, 120 integration), 0 failures,
+build clean with 0 warnings. The device is untouched in this part, so Flutter stays at **531**. The
+project now has **1,313 tests**.
+
+**Both items this part closes were owed rather than new.** I-37 is closed: the second half of M-06,
+the files stored before D-70. And the orphan sweep has been owed since part 4, when the media store
+was built and a process dying between writing a file and committing its row was first named.
+
+### The age test is the only thing standing between the sweep and somebody's photograph
+
+This is the only code in the product that deletes a file nobody asked it to, so what it declines to
+do matters more than what it does.
+
+A file is written **before** the row that points at it is committed - deliberately, because the
+reverse would be a row promising bytes nobody wrote (D-63). So during every single upload there is
+a window in which a real file on this disk has no row and is not an orphan. A sweep without an age
+test would eventually delete one of those, and the user would experience it as a photograph that
+vanished.
+
+The grace period is an hour by default and the options floor is five minutes, because a grace period
+a test could set to zero is one a deployment could set to zero. The cost of being generous is that
+an orphan survives an hour longer than it had to. The cost of being tight is deleting somebody's
+photograph mid-upload. Those are not comparable quantities, so the figure is not a compromise
+between them.
+
+**A second refusal sits behind it: an empty set of known keys aborts the sweep.** From inside the
+sweep, "no row points at any file" reads two ways - a product with no media, or a database that
+answered wrongly - and one of those readings ends with every photograph in the product deleted. So
+neither is acted on, and the walk continues only so the log can say how many files were spared.
+Every deletion that does happen is logged individually, by key, size and write time, because a sweep
+that deletes somebody's bytes and reports only a count leaves nothing to investigate if it was ever
+wrong.
+
+### A column exists because no other column could answer the question
+
+`Orientation` cannot say whether a file has been cleaned: a photograph that genuinely needs no
+rotation and a row written before stripping existed both read as `Normal`. Without somewhere to
+record the difference, **"every stored file has had its metadata destroyed" is a sentence nobody can
+check** - and M-06 is a guarantee whose entire value is that it can be stated.
+
+So `MetadataStrippedAt` is null for exactly the set the pass has to find, which is also what lets the
+pass resume after a failure and lets somebody ask whether it has finished. The index over it is
+filtered to the nulls, so it holds only the backlog and empties as the pass works through it.
+
+It is set by the row rather than reported back by the store, and the distinction is worth naming: a
+store asserting "I stripped this" is a claim rather than a measurement, and a field for a
+self-assertion is ceremony. What is actually recorded is which side of D-70 a row was written on,
+and the row knows that without being told.
+
+### The subtlest rule in the part is one that refuses to write
+
+**A strip never writes an orientation of `Normal` back.** A file with no metadata left states
+nothing, and nothing must not overwrite something already known.
+
+The case is real rather than theoretical. A file stored after D-70 was already stripped at ingest,
+so a pass that re-reads it finds no metadata and reads nothing back - and if that were written, a
+photograph correctly recorded as `Rotate90` would be turned upright and shown on its side, which is
+the exact regression stripping was built not to cause. Because the column's own default is `Normal`,
+writing `Normal` can only ever be a no-op or a destruction, so it is simply never done.
+
+**`UpdatedAt` also deliberately does not move.** It means "the user replaced the file" and is what a
+client compares against to decide whether what it holds is stale. A maintenance pass is not an edit,
+and marking every Moment in the product as freshly updated on the day the pass ran would be a lie
+told to every surface that reads the column.
+
+### A design defect the integration suite found, and the unit tests had endorsed
+
+The stripping pass was first written to ask repeatedly for "the oldest outstanding rows" and to stop
+when a batch made no progress. There was a unit test asserting exactly that, and it passed.
+
+It is wrong. A row whose file cannot be stripped stays unstamped, so it stays outstanding, so it
+stays oldest - **so a full batch of such rows hides everything behind it for ever.** The integration
+suite demonstrated it on the first run: its test database holds asset rows from every previous run,
+whose files are long gone because the media root is disposable, and fifty of those rows stalled the
+pass before it ever reached the row the test had planted. In production the same shape arrives after
+a restore, or a lost volume, or any file deleted outside the app.
+
+The fix is keyset pagination on `(StoredAt, Id)`: the cursor advances before anything can fail, so
+every outcome moves the pass forward and an unfixable row costs one attempt per pass instead of the
+whole pass. The "no progress" guard then became unnecessary and was deleted. **The simpler design
+was also the correct one, and only the test knew** - the unit test had encoded the bug as intended
+behaviour, which is the failure mode of writing the test and the code with the same mistaken idea in
+mind.
+
+Keyset rather than `Skip`, incidentally, for a second reason: the set being paged shrinks as the
+pass works, so every stamped row would shift an offset-based page and skip whatever moved into the
+gap.
+
+### What the suite switched off, one test switches back on
+
+Every test here drives the passes by hand, and the whole integration suite disables the schedule -
+because a sweep running on a timer against the same media root the suite is writing to and deleting
+out of would be the one thing worse than an untested sweep.
+
+That left the background service's own loop never executed. An inverted `Enabled` check, a delay
+that never elapses, or a first tick that threw would all have shipped looking tested. So one host
+starts with the schedule live and no startup delay, plants a backdated orphan, and waits for it to
+disappear.
+
+### Two interfaces that could have been methods, and why they are not
+
+`IMediaMaintenance` is separate from `IMediaStore` because the request path needs write, read and
+delete, while reconciliation needs walking and rewriting - and an implementation can serve every
+request in the product without either. Putting enumeration on the request-path seam would oblige the
+object store still open for release (I-11) to implement a listing no request ever calls.
+
+`IMediaMaintenanceStore` is separate from `IMomentStore` for a sharper reason. **Every method on
+that one takes a user, and that is not an accident of its design - it is how ownership scoping is
+enforced**, because a query that cannot be written without a user cannot accidentally be written
+without one. The maintenance pass is the single legitimate caller that spans every account, and it
+says so by needing a different interface rather than by passing a user it does not have. It also
+reads no Moment, caption, coordinate or user: a pass that joined to Moments would be holding
+somebody's location data in order to decide whether a file had been cleaned.
+
+### Still owed after this part
+
+**A file that cannot be stripped is never stamped, so it is retried once per pass for ever.** That
+is the correct cost - it is a real outstanding exposure, and the log naming the asset is where a
+human sees it - but nothing yet repairs such a file, and nothing yet repairs a row pointing at bytes
+that are not there. Both are reported and counted; neither is fixed, because the fix for each is a
+decision about somebody's Moment rather than a maintenance action.
+
+**The orphan comparison loads every storage key into memory**, which is the pass's one unbounded
+allocation and is stated in the interface rather than hidden. A key is about fifty characters, so a
+million assets is tens of megabytes: comfortable now, a real limit later. The remedy when it matters
+is a merge of two sorted streams rather than a set, which is more code than this stage of the product
+justifies writing blind.
+
+**A video's own rotation is still untouched**, by design: it lives in the track matrix rather than in
+metadata, so stripping neither removes it nor needs to.

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -90,6 +90,12 @@ public sealed class MomentPathApiFactory : WebApplicationFactory<Program>
         // Media goes somewhere disposable. The default root is a real path on this machine
         // (C:\Moment_Files), and a test suite must never write into it - or delete out of it.
         builder.UseSetting("MediaStorage:RootPath", MediaRoot);
+
+        // The maintenance passes are driven by the tests that test them, never by the clock. Left
+        // on, the background service would be walking the same media root the suite is writing to
+        // and deleting out of, and the one thing worse than an untested sweep is a sweep racing the
+        // test that was meant to prove it safe.
+        builder.UseSetting("MediaMaintenance:Enabled", "false");
 
         // Raised for the suite. Every test shares one client IP, so production limits would make
         // the suite throttle itself rather than test anything. The limiter is still active, and

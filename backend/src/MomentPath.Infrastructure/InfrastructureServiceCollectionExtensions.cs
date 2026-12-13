@@ -88,11 +88,33 @@ public static class InfrastructureServiceCollectionExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<MediaMaintenanceOptions>()
+            .BindConfiguration(MediaMaintenanceOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddScoped<IMomentStore, MomentStore>();
-        services.AddSingleton<IMediaStore, FileSystemMediaStore>();
+        services.AddSingleton<FileSystemMediaStore>();
+
+        // One instance behind two interfaces, rather than two registrations of the same class.
+        // The store holds a resolved root path, and two instances would be two copies of the same
+        // path with no way to notice if they ever stopped agreeing.
+        services.AddSingleton<IMediaStore>(provider =>
+            provider.GetRequiredService<FileSystemMediaStore>());
+
+        services.AddSingleton<IMediaMaintenance>(provider =>
+            provider.GetRequiredService<FileSystemMediaStore>());
+
+        services.AddScoped<IMediaMaintenanceStore, MediaMaintenanceStore>();
 
         // Scoped, because IMomentStore is.
         services.AddScoped<MomentService>();
+
+        // Scoped for the same reason: it holds the maintenance store, which holds the database
+        // context. The background service that drives it makes a scope per cycle.
+        services.AddScoped<MediaMaintenanceService>();
+
+        services.AddHostedService<MediaMaintenanceHostedService>();
 
         return services;
     }

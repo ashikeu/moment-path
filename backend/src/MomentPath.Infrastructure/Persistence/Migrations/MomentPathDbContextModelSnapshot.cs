@@ -102,6 +102,9 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                     b.Property<int>("Kind")
                         .HasColumnType("int");
 
+                    b.Property<DateTimeOffset?>("MetadataStrippedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<Guid>("MomentId")
                         .HasColumnType("uniqueidentifier");
 
@@ -125,6 +128,10 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("MetadataStrippedAt")
+                        .HasDatabaseName("IX_MomentAssets_MetadataStrippedAt")
+                        .HasFilter("[MetadataStrippedAt] IS NULL");
 
                     b.HasIndex("MomentId")
                         .IsUnique()

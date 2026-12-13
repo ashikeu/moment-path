@@ -1,6 +1,6 @@
 # Moment Path — Database
 
-Last updated 2026-12-13 (Phase 5).
+Last updated 2026-12-13 (Phase 5, part 10).
 
 ## 1. Server and connection
 
@@ -265,9 +265,11 @@ Where a Moment's photo or video is. **The bytes are never in SQL Server.**
 | DurationMilliseconds | int | null for a photo; read from the MP4 container (D-60) |
 | UploadTier | int | Free = 1 or RequiresAd = 2: which tier paid for this file |
 | Orientation | int | EXIF's own numbering, 1-8, default 1 ("no rotation"); read out of the file's metadata before that metadata was destroyed (M-06) |
-| StoredAt, UpdatedAt | datetimeoffset | `UpdatedAt` moves when the file is replaced |
+| MetadataStrippedAt | datetimeoffset NULL | When the stored bytes went through the stripper. **Null means never**, which is the backlog (D-71) |
+| StoredAt, UpdatedAt | datetimeoffset | `UpdatedAt` moves when the file is replaced, and deliberately not when a maintenance pass strips it |
 
-Index: **UX_MomentAssets_MomentId (unique)**.
+Indexes: **UX_MomentAssets_MomentId (unique)** and
+**IX_MomentAssets_MetadataStrippedAt**, filtered to `MetadataStrippedAt IS NULL`.
 
 - **One asset per Moment, enforced by the index** and not only by the navigation being singular
   (D-58). A replacement mutates this row rather than inserting a second one, so the constraint
@@ -290,9 +292,22 @@ Index: **UX_MomentAssets_MomentId (unique)**.
   video's rotation could be stated.
 - **The default of 1 is for the rows that already existed.** Every asset written before stripping
   existed still has its EXIF inside the file, so its real orientation is in there rather than in
-  this column. Those files need a one-off pass that strips them and writes what it finds; the
-  migration deliberately does not do it, because a migration should not be rewriting megabytes of
+  this column. `MediaMaintenanceService` strips those files and writes back what it finds (D-71);
+  the migration deliberately does not, because a migration should not be rewriting megabytes of
   media inside a transaction.
+- **`MetadataStrippedAt` answers the one question the other columns cannot: has this file ever been
+  cleaned?** A photograph that genuinely needs no rotation and a row written before stripping
+  existed both read as `Orientation = 1`, so without this column "every stored file has had its
+  metadata destroyed" is a claim nobody can check. Null is therefore meaningful rather than missing:
+  it is the set the backfill has to find, which is why there is no default and why the index over it
+  is filtered to the nulls - it holds only the backlog and empties as the pass works through it.
+- **A file nobody could strip stays null for ever**, deliberately. Stamping it to stop the log
+  repeating would record that a file had been cleaned while it still carries whatever the camera
+  wrote.
+- **`UpdatedAt` does not move when a pass strips a file.** It means "the user replaced the file" and
+  is what a client compares against to decide whether what it holds is stale. Marking every Moment
+  in the product as freshly updated on the day a maintenance pass ran would be a lie told to every
+  surface that reads it.
 
 ### Not in this schema yet
 

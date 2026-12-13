@@ -29,7 +29,7 @@ namespace MomentPath.Infrastructure.Media;
 /// before the exception leaves, so a rejected upload never leaves a file behind.
 /// </para>
 /// </remarks>
-public sealed class FileSystemMediaStore : IMediaStore
+public sealed class FileSystemMediaStore : IMediaStore, IMediaMaintenance
 {
     private const int CopyBufferSize = 81_920;
 
@@ -347,7 +347,19 @@ public sealed class FileSystemMediaStore : IMediaStore
         }
 
         var source = await File.ReadAllBytesAsync(path, cancellationToken);
-        var temporary = path + ".clean";
+        var temporary = path + WorkInProgressSuffix;
+
+        // A leftover from a process that died mid-strip. It is never referenced by anything - it is
+        // not a storage key, so no row can hold it - and leaving it here would make `CreateNew`
+        // below fail for ever on this one file. The orphan sweep would eventually remove it, but
+        // "eventually" is not good enough when the retry is the thing that is blocked.
+        if (File.Exists(temporary))
+        {
+            _logger.LogWarning(
+                "Removing a leftover in-progress rewrite before stripping again.");
+
+            TryDelete(temporary);
+        }
 
         try
         {
@@ -454,4 +466,125 @@ public sealed class FileSystemMediaStore : IMediaStore
                 "Failed to remove a rejected upload, which is now an orphaned file.");
         }
     }
+    /// <summary>
+    /// The temporary suffix a photograph is rewritten under before it is moved over the original.
+    /// </summary>
+    /// <remarks>
+    /// Public knowledge inside this class only, and the sweep needs it for one reason: a file with
+    /// this suffix is never a storage key, so a stray one left by a process that died mid-strip is
+    /// found by the ordinary orphan rule rather than needing a rule of its own.
+    /// </remarks>
+    private const string WorkInProgressSuffix = ".clean";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Walks the root with the framework's own enumerator, which is lazy, so the sweep sees files
+    /// as they are found rather than after the whole tree has been listed. A directory that
+    /// disappears mid-walk - which is what a concurrent deletion looks like from here - ends the
+    /// enumeration rather than throwing, because a sweep interrupted by somebody else tidying up is
+    /// not a failure.
+    /// </remarks>
+    public async IAsyncEnumerable<StoredMediaFile> EnumerateAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation]
+        CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(_root))
+        {
+            // Nothing has been stored yet. Not an error, and not something to create here: the
+            // write path makes the directories it needs.
+            yield break;
+        }
+
+        var enumeration = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
+
+        foreach (var path in Directory.EnumerateFiles(_root, "*", enumeration))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            StoredMediaFile? file;
+
+            try
+            {
+                var info = new FileInfo(path);
+
+                // Re-checked rather than assumed: between the enumerator yielding a path and this
+                // reading it, the file may have been deleted by a request deleting a Moment.
+                if (!info.Exists)
+                {
+                    continue;
+                }
+
+                file = new StoredMediaFile(
+                    ToStorageKey(path),
+                    info.Length,
+                    new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "A file under the media root could not be inspected and was skipped.");
+
+                continue;
+            }
+
+            yield return file;
+        }
+
+        await Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public async Task<RestrippedMedia?> RestripAsync(
+        MomentMediaKind kind,
+        string storageKey,
+        CancellationToken cancellationToken)
+    {
+        var path = ResolveWithinRoot(storageKey);
+
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        var before = new FileInfo(path).Length;
+
+        var cleaned = await StripMetadataAsync(kind, path, before, cancellationToken);
+
+        return new RestrippedMedia(cleaned.ByteSize, cleaned.Orientation);
+    }
+
+    /// <inheritdoc />
+    public Task DeleteOrphanAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        // Resolved through the same containment check as everything else, which matters more here
+        // than anywhere: this is the one deletion whose key came from walking a disk rather than
+        // from a row, and a key that does not resolve inside the root is refused rather than
+        // guessed at.
+        var path = ResolveWithinRoot(storageKey);
+
+        if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Turns an absolute path under the root back into the key form a row would hold.
+    /// </summary>
+    /// <remarks>
+    /// The inverse of <see cref="ResolveWithinRoot"/>, and forward slashes because that is the form
+    /// <see cref="BuildKey"/> produces and therefore the form stored in every row. A file whose
+    /// name is not a key at all - a stray <c>.clean</c> rewrite, something a human copied in - comes
+    /// back as a key no row holds, which is exactly how the sweep comes to consider it.
+    /// </remarks>
+    private string ToStorageKey(string absolutePath) =>
+        Path.GetRelativePath(_root, absolutePath).Replace(Path.DirectorySeparatorChar, '/');
 }

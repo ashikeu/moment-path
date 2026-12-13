@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MomentPath.Domain.Moments;
 
@@ -42,6 +42,19 @@ public sealed class MomentAssetConfiguration : IEntityTypeConfiguration<MomentAs
             .HasConversion<int>()
             .HasDefaultValue(MediaOrientation.Normal)
             .IsRequired();
+
+        // Nullable on purpose, and the null is the whole point: it marks a file written before
+        // stripping existed, which is the set the one-off pass has to find (I-37). A default would
+        // make every such row claim it had been cleaned.
+        builder.Property(asset => asset.MetadataStrippedAt);
+
+        // Indexed because the pass's only query is "which rows are still null?", and without this
+        // that query is a scan of every asset in the product every time it runs. Filtered, so the
+        // index holds only the rows that are still outstanding and empties itself as the pass
+        // works through them.
+        builder.HasIndex(asset => asset.MetadataStrippedAt)
+            .HasDatabaseName("IX_MomentAssets_MetadataStrippedAt")
+            .HasFilter("[MetadataStrippedAt] IS NULL");
 
         builder.Property(asset => asset.StoredAt).IsRequired();
         builder.Property(asset => asset.UpdatedAt).IsRequired();
