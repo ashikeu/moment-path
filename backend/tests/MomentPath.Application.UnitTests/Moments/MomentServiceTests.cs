@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using MomentPath.Application.Moments;
+using MomentPath.Application.Privacy;
 using MomentPath.Domain.Moments;
 
 namespace MomentPath.Application.UnitTests.Moments;
@@ -67,8 +69,23 @@ public sealed class MomentServiceTests
     private readonly FakeTimeProvider _time = new(ServerNow);
     private readonly Guid _userId = Guid.CreateVersion7();
 
+    /// <summary>
+    /// A real publisher on a throwaway key, because the fake would prove nothing.
+    /// </summary>
+    /// <remarks>
+    /// The publisher holds a key and calls the domain; faking it would leave the tests unable to
+    /// say whether a place ends up with a point, which is the only thing worth asserting about it
+    /// here. The key is thirty-two bytes of nothing, which the validator would accept and no
+    /// deployment would ever have.
+    /// </remarks>
+    private static readonly PublicLocationPublisher Publisher = new(
+        Options.Create(new PublicLocationOptions
+        {
+            Secret = Convert.ToBase64String(new byte[32]),
+        }));
+
     private MomentService CreateService() =>
-        new(_store, _media, _ads, _time, NullLogger<MomentService>.Instance);
+        new(_store, _media, _ads, Publisher, _time, NullLogger<MomentService>.Instance);
 
     private static MediaUpload Photo(int bytes = 64) =>
         new("image/jpeg", new MemoryStream(new byte[bytes]));
@@ -1207,5 +1224,126 @@ public sealed class MomentServiceTests
             CancellationToken.None);
 
         Assert.Equal(MomentFailureReason.MomentNotFound, result.FailureReason);
+    }
+    [Fact]
+    public async Task Capture_OfAPublicMomentGivesThePlaceItsApproximatedPoint()
+    {
+        var result = await CreateService().CaptureAsync(
+            _userId,
+            Request(visibility: MomentVisibility.Public),
+            CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+
+        var place = Assert.Single(_store.Locations);
+
+        Assert.True(place.HasPublicLocation);
+
+        // Approximated, never the real coordinate. The rest of the geometry is the projector's
+        // business (D-72); what matters here is that the two are not the same number.
+        Assert.NotEqual(Latitude, place.PublicLatitude);
+        Assert.NotEqual(Longitude, place.PublicLongitude);
+    }
+
+    [Fact]
+    public async Task Capture_OfAPrivateMomentLeavesThePlaceWithNoPublicPoint()
+    {
+        // The whole reason the column is nullable. A place that has only ever been private leaves
+        // no approximated trace at all, rather than one that exists and happens not to be read.
+        await ArrangeAsync();
+
+        Assert.False(Assert.Single(_store.Locations).HasPublicLocation);
+    }
+
+    [Fact]
+    public async Task Capture_OfASecondPublicMomentAtOnePlaceReusesTheSamePoint()
+    {
+        // **This is D-72 as the service sees it.** Two Moments, one place, one point - because a
+        // second point would be a second sample of the same truth, and the mean of enough samples
+        // is the truth.
+        var service = CreateService();
+
+        await service.CaptureAsync(
+            _userId,
+            Request("moment-1", visibility: MomentVisibility.Public),
+            CancellationToken.None);
+
+        var first = Assert.Single(_store.Locations);
+        var point = (first.PublicLatitude, first.PublicLongitude);
+
+        await service.CaptureAsync(
+            _userId,
+            Request("moment-2", capturedAt: CapturedAt.AddMinutes(5), visibility: MomentVisibility.Public),
+            CancellationToken.None);
+
+        var place = Assert.Single(_store.Locations);
+
+        Assert.Equal(point, (place.PublicLatitude, place.PublicLongitude));
+    }
+
+    [Fact]
+    public async Task ChangeVisibility_ToPublicGivesThePlaceItsPoint()
+    {
+        // The commonest way a place first becomes public: captured privately, opened up later.
+        var moment = await ArrangeAsync();
+
+        Assert.False(Assert.Single(_store.Locations).HasPublicLocation);
+
+        var result = await CreateService().ChangeVisibilityAsync(
+            _userId,
+            moment.ClientMomentId,
+            MomentVisibility.Public,
+            CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        Assert.True(Assert.Single(_store.Locations).HasPublicLocation);
+    }
+
+    [Fact]
+    public async Task ChangeVisibility_BackToPrivateKeepsThePointItAlreadyPublished()
+    {
+        // **Forgetting the point is the one operation that would reintroduce the averaging.** If
+        // going private cleared it, the next publish would compute a second offset around the same
+        // place, and two samples of a disc narrow the truth to where two discs overlap. So the
+        // column means "has published at least once, ever" - weaker than it looks, and the only
+        // meaning that is safe. Globe's query is driven by public Moments, never by this column.
+        var moment = await ArrangeAsync();
+        var service = CreateService();
+
+        await service.ChangeVisibilityAsync(
+            _userId,
+            moment.ClientMomentId,
+            MomentVisibility.Public,
+            CancellationToken.None);
+
+        var published = Assert.Single(_store.Locations).PublicLatitude;
+
+        await service.ChangeVisibilityAsync(
+            _userId,
+            moment.ClientMomentId,
+            MomentVisibility.OnlyMe,
+            CancellationToken.None);
+
+        var place = Assert.Single(_store.Locations);
+
+        Assert.True(place.HasPublicLocation);
+        Assert.Equal(published, place.PublicLatitude);
+    }
+
+    [Fact]
+    public async Task ChangeVisibility_ToEarthMateDoesNotPublishAPoint()
+    {
+        // Three privacy levels (S-01), and only one of them is a public surface. An approximated
+        // point exists for Globe; sharing with mates is a different mechanism and will carry
+        // different coordinates (A-01).
+        var moment = await ArrangeAsync();
+
+        await CreateService().ChangeVisibilityAsync(
+            _userId,
+            moment.ClientMomentId,
+            MomentVisibility.EarthMate,
+            CancellationToken.None);
+
+        Assert.False(Assert.Single(_store.Locations).HasPublicLocation);
     }
 }

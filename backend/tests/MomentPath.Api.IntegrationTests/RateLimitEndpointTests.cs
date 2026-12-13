@@ -22,14 +22,7 @@ internal sealed class ThrottledApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseSetting(
-            $"ConnectionStrings:{InfrastructureServiceCollectionExtensions.ConnectionStringName}",
-            MomentPathApiFactory.TestConnectionString);
-
-        builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-long-enough-for-hs256");
-        builder.UseSetting("Jwt:Issuer", "moment-path-api");
-        builder.UseSetting("Jwt:Audience", "moment-path-app");
-        builder.UseSetting("GoogleAuth:ClientId", "test-client-id.apps.googleusercontent.com");
+        MomentPathApiFactory.ApplyRequiredSettings(builder);
 
         builder.UseSetting(
             "RateLimits:AuthenticationPermitLimit",

@@ -2,8 +2,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using MomentPath.Application.Authentication;
 using MomentPath.Application.Moments;
+using MomentPath.Application.Privacy;
 using MomentPath.Application.Tracking;
 using MomentPath.Infrastructure.Authentication;
 using MomentPath.Infrastructure.Media;
@@ -139,6 +141,22 @@ public static class InfrastructureServiceCollectionExtensions
             .BindConfiguration(JwtOptions.SectionName)
             .ValidateDataAnnotations()
             .ValidateOnStart();
+
+        // The key that approximates every public coordinate (I-38). Validated twice over: the
+        // annotation says the setting is there, and the validator says it is a key - base64, and
+        // long enough. Both at start-up, because the alternative is discovering it when a user
+        // makes something public.
+        services.AddOptions<PublicLocationOptions>()
+            .BindConfiguration(PublicLocationOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddSingleton<IValidateOptions<PublicLocationOptions>,
+            PublicLocationOptionsValidator>();
+
+        // A singleton with one reader of the key, so a rotation has one place to touch and no
+        // path exists that publishes with something else.
+        services.AddSingleton<PublicLocationPublisher>();
 
         services.TryAddSingleton(TimeProvider.System);
 

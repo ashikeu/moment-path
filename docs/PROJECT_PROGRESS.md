@@ -1777,24 +1777,70 @@ each time, and enough samples average to the truth. Returning the stored point t
 is therefore not an optimisation - recomputing would be the leak. The caller is given no way to ask
 for a new one.
 
-### Still owed after this part
+### Still owed after part 1
 
-**No key, so no publishing** (I-38). The projector takes the secret as a parameter and refuses one
-shorter than 32 bytes, which is as far as the domain can go. Nothing reads a key from configuration,
-validates it on start-up, keeps it away from the database holding the points it protects, or defines
-what a rotation means. That is the next part, and it is a prerequisite for every part after it.
+**No key, so no publishing** (I-38, closed by part 2 below). The projector took the secret as a
+parameter and refused one shorter than 32 bytes, which was as far as the domain could go; nothing
+read a key from configuration or validated it on start-up, so nothing could publish and part 1 added
+no endpoint.
 
-**Nothing reads the columns**, so there is no index on them and no `geography` column either (A-04).
-Globe's bounding-box query is this phase's work and does not exist yet; choosing an index before the
-query it serves is a tuning decision taken blind, which is the reasoning Phases 3 and 4 used twice to
-decline the same thing.
+### The key, and the seam that publishes through it, added 2026-12-13 (part 2)
 
-**Nothing has been published, so nothing has been backfilled - and nothing ever will be.** A point
-here is derived from the secret, so a backfill would publish an approximation of every place the
-product has recorded, the private ones included. Places get a public point one at a time, when
-something at them is made public.
+**Status: complete. Closes I-38.** A place now actually acquires its point, through the API, into
+SQL Server.
 
-**The remaining Phase 8 blockers are untouched and are decisions rather than code:** the home-radius
-default (I-16), sensitive locations beyond a radius (I-09, S-06), and the moderation policy that
-G-02's Report and Block are enforced against (I-14). None of them blocks the coordinate; all of them
-block a public surface.
+`PublicLocation:Secret` is base64 and decodes to at least 32 bytes; a host without a usable one
+refuses to start, with both the annotation and a validator running under `ValidateOnStart` (D-73).
+The base64 requirement is the one departure from the signing key's precedent, and it is there
+because a free-text setting invites a passphrase - forty bits of entropy however long it reads - and
+this is the one key whose compromise yields real people's homes. The length rule is written on the
+decoded bytes, because forty characters of base64 is twenty-eight bytes of key and a character count
+would wave that through.
+
+`PublicLocationPublisher` is the only reader of the key, so a rotation has one place to touch and no
+code path can publish with something else. It is called from exactly two places: capture, when the
+Moment is public, and the visibility change, which is the commoner route - a Moment captured
+privately and opened up later. Neither is new behaviour for the user.
+
+**Going private again does not clear the point, and that is the subtle part.** Clearing it would
+mean the next publish computed a second offset around the same place, and two samples of a disc
+narrow the truth to where the discs overlap - so forgetting the point is the one operation that
+would reintroduce the averaging D-72 exists to prevent. The columns therefore mean "this place has
+published at least once, ever". Two consequences, written down because they are easy to get wrong
+later: Globe's query must start from public Moments and join here only for the coordinate, and a
+place whose Moments are all private still carries a point - which leaks nothing, because an
+approximated point with nothing attached to it identifies nothing.
+
+The key is never rendered. The options object reports `Secret = <redacted>` and a validation failure
+never echoes the value it refused, because a misconfigured secret is still a secret and a start-up
+failure lands in whatever collects logs (S-07). What no code can enforce is written in
+`AUTHENTICATION.md` section 9 instead: the key must not be stored wherever the database is, since a
+backup holding both is a backup of everybody's exact locations.
+
+### Still owed after part 2
+
+**Nothing serves the point yet.** The approximated coordinate is in the database and no surface
+reads it. That is Globe, the next part, and the first thing in this product to show one person's
+data to another.
+
+**Nothing reads the columns**, so there is still no index on them and no `geography` column either
+(A-04). Globe's bounding-box query is the next part's work; choosing an index before the query it
+serves is a tuning decision taken blind, which is the reasoning Phases 3 and 4 used twice to decline
+the same thing. The first thing part 3 should settle is what that query filters on, and then the
+index follows from it rather than preceding it.
+
+**No backfill, now or ever.** Places that published before today have no point, and places that have
+only ever been private must not acquire one: a point is derived from the secret, so a backfill would
+publish an approximation of every place the product has recorded. They are published one at a time,
+when something at them is made public.
+
+**Rotation is defined but not exercised.** D-73 says what a rotation means - new publications only,
+stored points untouched - and nothing has rotated a key, so the claim rests on the code reading the
+value once at start-up rather than on a test of the operation. It is worth a rehearsal before
+release, alongside the other operational drills owed in O-05.
+
+**A video's track rotation and the remaining Phase 8 blockers are untouched**, the latter being
+decisions rather than code: the home-radius default (I-16), sensitive locations beyond a radius
+(I-09, S-06), and the moderation policy that G-02's Report and Block are enforced against (I-14).
+None of them blocked the coordinate. All of them block a public surface, which is what the next part
+builds - so they stop being deferrable at that point rather than this one.

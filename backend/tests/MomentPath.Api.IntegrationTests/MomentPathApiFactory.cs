@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using MomentPath.Application.Authentication;
 using MomentPath.Infrastructure;
 using MomentPath.Infrastructure.Persistence;
+using System.Text;
 
 namespace MomentPath.Api.IntegrationTests;
 
@@ -74,18 +75,44 @@ public sealed class MomentPathApiFactory : WebApplicationFactory<Program>
     public StubGoogleIdTokenVerifier GoogleVerifier =>
         Services.GetRequiredService<StubGoogleIdTokenVerifier>();
 
-    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    /// <summary>
+    /// Every setting the host refuses to start without, for any factory in this suite.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>Shared because four factories configure their own hosts, and a new required setting
+    /// used to mean finding all four.</strong> Adding the public-location key (I-38) broke three of
+    /// them at once with an `OptionsValidationException` thrown before any test ran - which is the
+    /// guard working, and also a chore that will recur every time a setting becomes required. The
+    /// baseline lives in one place so that the next one is added once.
+    /// </para>
+    /// <para>
+    /// Supplied explicitly so the suite never depends on a developer's user-secrets being present.
+    /// None of these values is used by any running environment.
+    /// </para>
+    /// </remarks>
+    public static void ApplyRequiredSettings(IWebHostBuilder builder)
     {
         builder.UseSetting(
             $"ConnectionStrings:{InfrastructureServiceCollectionExtensions.ConnectionStringName}",
             TestConnectionString);
 
-        // Supplied explicitly so the suite does not depend on a developer's user-secrets being
-        // present. This value is a test fixture and is not used by any running environment.
         builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-long-enough-for-hs256");
         builder.UseSetting("Jwt:Issuer", "moment-path-api");
         builder.UseSetting("Jwt:Audience", "moment-path-app");
         builder.UseSetting("GoogleAuth:ClientId", "test-client-id.apps.googleusercontent.com");
+
+        // A fixed throwaway key, so a published point is the same from run to run and a test may
+        // assert an exact pair. Thirty-two bytes, base64: the validator accepts it and no
+        // deployment would ever hold it.
+        builder.UseSetting(
+            "PublicLocation:Secret",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes("integration-test-public-location")));
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        ApplyRequiredSettings(builder);
 
         // Media goes somewhere disposable. The default root is a real path on this machine
         // (C:\Moment_Files), and a test suite must never write into it - or delete out of it.

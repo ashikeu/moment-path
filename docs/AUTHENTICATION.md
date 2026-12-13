@@ -147,6 +147,18 @@ rejection returns the standard envelope with code `rate_limited`.
 | `GoogleAuth:ClientId` | `appsettings.json` | **No.** A client ID ships inside every APK. |
 | `Jwt:SigningKey` | `dotnet user-secrets` in development, environment variable elsewhere | **Yes.** Never committed. |
 | `Jwt:Issuer`, `Jwt:Audience`, lifetimes | `appsettings.json` | No |
+| `PublicLocation:Secret` | `dotnet user-secrets` in development, environment variable elsewhere | **Yes, and the most consequential one here.** Never committed. |
+
+`PublicLocation:Secret` is not an authentication setting, and it is in this table because this is
+where the project's secrets are listed. It is **base64**, decoding to at least 32 bytes, and the
+application refuses to start without a usable one (D-73). Generate one with
+`openssl rand -base64 32`.
+
+A stolen signing key forges sessions until it is rotated, and the damage stops there. This key turns
+every coordinate the product has ever published back into the real one, retroactively and
+permanently, because the published points are already in the world and the stored ones never move.
+**It must not live wherever the database lives:** a backup holding both is a backup of everybody's
+exact locations. Nothing in code can enforce that, which is why it is written here.
 
 The signing key is 48 bytes of cryptographic randomness, base64url-encoded. Both options objects
 are validated with `ValidateOnStart`, so a missing or too-short key fails at start-up rather than

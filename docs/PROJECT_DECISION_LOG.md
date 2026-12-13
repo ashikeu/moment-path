@@ -1848,3 +1848,55 @@ decimal places. Six places - what A-03 names for the public tier - would state a
 0.11 m for a value that is a kilometre out. The column is `decimal(6,3)` so that the database
 itself cannot hold a fourth place, which means an exact coordinate written there by some future
 mapping is rounded away rather than published.
+
+### D-73 - The public-location key: base64, checked at start-up, and never un-published
+
+**Status: decided and implemented, 2026-12-13 (Phase 8, part 2). Closes I-38.**
+
+D-72 settled what the published point is derived from. This settles where the key comes from and
+when a place acquires a point. Three decisions, each a departure from the obvious thing.
+
+**The key is base64, where the signing key is a plain string.** The JWT key's precedent
+(`Jwt:SigningKey`, a `[Required]` `[MinLength(32)]` string from user-secrets) is otherwise followed
+exactly, and the one change is deliberate: a free-text setting invites a passphrase, and a
+memorable passphrase carries perhaps forty bits of entropy however long it runs. Forty bits is
+searchable, and this is the one key in the product where a successful search yields real people's
+homes. Requiring base64 makes thirty-two random bytes the obvious thing to supply because it is the
+only convenient thing to supply - `openssl rand -base64 32`.
+
+The length rule is written on the *decoded* bytes, not on the string. A `MinLength(32)` on the
+setting counts base64 characters, which is a different number, and the case it waves through is
+exactly the one worth catching: forty characters of base64 is twenty-eight bytes of key. There is a
+test for that case alone.
+
+**Both failures land at start-up, never at a publish.** `ValidateDataAnnotations` says the setting
+is present, a validator says it is a key, and both run under `ValidateOnStart`. The alternative is a
+host that starts cheerfully and discovers the problem when a user makes something public - where the
+honest outcomes are "done" and "refused", and the one on offer would be a stored row that looks
+published with nowhere to be drawn. A refusal never echoes the value it refused: a misconfigured
+secret is still a secret, and a start-up failure lands in whatever collects logs (S-07). Neither
+does the options object itself, which renders `Secret = <redacted>` - because options objects reach
+logs by accident, through a captured scope or a diagnostics page or an exception interpolating the
+thing it failed on.
+
+**Nothing ever un-publishes a point, and this is the subtle one.** A place acquires its point when
+something there first becomes public - at capture, or when a private Moment is opened up later,
+which is the commoner route. It would seem tidy for the last public Moment going private to clear
+the point again. It is the opposite of tidy: the next publish would then compute a *second* offset
+around the same place, and two samples of a disc narrow the truth to where the two discs overlap.
+Forgetting the point is the one operation that reintroduces precisely the averaging D-72 exists to
+prevent.
+
+So the columns mean **"this place has published at least once, ever"**, which is weaker than it
+looks and is the only meaning that is safe. Two consequences follow and are written down because
+they are easy to get wrong later: Globe's query must be driven by public *Moments* and join to these
+columns only for the coordinate - a query starting from these columns would publish places whose
+Moments have all since been made private - and a place whose Moments are all private still carries
+an approximated point, which is not a leak, because an approximated point with nothing attached to
+it identifies nothing.
+
+**Rotation is not a migration.** Every point already published came from the key in force at the
+time and keeps its value; rotating changes only what the next place to publish gets. Moving stored
+points would be worse than leaving them: tiles, clusters and caches would disagree, and the
+before-and-after pair for one place would narrow the truth to where two discs overlap - the same
+arithmetic as above, arrived at from the other direction.

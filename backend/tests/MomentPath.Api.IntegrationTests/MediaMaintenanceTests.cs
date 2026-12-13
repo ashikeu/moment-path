@@ -369,14 +369,8 @@ internal sealed class ScheduledMaintenanceApiFactory : WebApplicationFactory<Pro
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseSetting(
-            $"ConnectionStrings:{InfrastructureServiceCollectionExtensions.ConnectionStringName}",
-            MomentPathApiFactory.TestConnectionString);
+        MomentPathApiFactory.ApplyRequiredSettings(builder);
 
-        builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-long-enough-for-hs256");
-        builder.UseSetting("Jwt:Issuer", "moment-path-api");
-        builder.UseSetting("Jwt:Audience", "moment-path-app");
-        builder.UseSetting("GoogleAuth:ClientId", "test-client-id.apps.googleusercontent.com");
         builder.UseSetting("MediaStorage:RootPath", MediaRoot);
 
         builder.UseSetting("MediaMaintenance:Enabled", "true");

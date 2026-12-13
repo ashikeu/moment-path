@@ -169,6 +169,53 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
 
+### Results actually observed on 2026-12-13 (Phase 8, part 2)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → Passed:   372  (Domain.UnitTests)
+                                 Passed:   218  (Application.UnitTests)
+                                 Passed:   125  (Infrastructure.UnitTests)
+                                 Passed:   129  (Api.IntegrationTests)
+                                 844 total, 0 failures (23 new)
+flutter test                   → unchanged: 531, 0 failures (the device is untouched)
+```
+
+**1,375 tests across the project.** The new ones are the key and the publishing seam (I-38, D-73):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `PublicLocationOptionsTests.cs` | 8 | Every way a key is refused, and that none of them echoes it |
+| `MomentServiceTests.cs` | +6 | When a place publishes, and when it must not forget |
+| `PublicLocationTests.cs` | 5 | The point as SQL Server actually holds it |
+| `PublicLocationStartUpTests.cs` | 4 | That a host without a usable key will not start |
+
+`AHostGivenAUsableKeyStarts` is the control, and it is there on purpose: without it the three
+refusal tests above it would pass equally well against a host that could not start for any reason at
+all.
+
+### The test that wrote itself, and the duplication it exposed
+
+Three integration hosts stopped starting the moment the key became required - 117 of them had
+already done this in part 1 for the migration, and now `RateLimitEndpointTests` and
+`ScheduledMediaMaintenanceTests` did it for configuration, each throwing
+`OptionsValidationException` before a single test ran.
+
+That is `ValidateOnStart` doing exactly its job, and the refusal tests were written straight from the
+observed behaviour rather than from a guess about it. But four factories configuring their own hosts
+means every future required setting breaks three of them, so the shared minimum moved into
+`MomentPathApiFactory.ApplyRequiredSettings`, which all four now call. The misconfigured factory
+calls it too and then overwrites the one setting it is varying - so those tests cannot pass because
+some unrelated requirement happened to be missing.
+
+### The assertion with a lower bound as well as an upper one
+
+`Capture_OfAPublicMomentStoresAnApproximatedPointForThePlace` asserts the stored point is **more
+than one metre** from the true coordinate as well as within the stated error. The upper bound is the
+obvious half; the lower bound is the one that catches a publish that silently stored the real
+coordinate, which is the failure that matters and the one an "is it approximately right?" assertion
+would wave straight through.
+
 ### Results actually observed on 2026-12-13 (Phase 8, part 1)
 
 ```

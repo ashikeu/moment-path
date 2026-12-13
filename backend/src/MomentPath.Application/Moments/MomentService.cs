@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using MomentPath.Application.Privacy;
 using MomentPath.Domain.Common;
 using MomentPath.Domain.Moments;
 using MomentPath.Domain.Tracking;
@@ -34,6 +35,7 @@ public sealed class MomentService(
     IMomentStore store,
     IMediaStore mediaStore,
     IRewardedAdEntitlement adEntitlement,
+    PublicLocationPublisher publicLocations,
     TimeProvider timeProvider,
     ILogger<MomentService> logger)
 {
@@ -218,6 +220,14 @@ public sealed class MomentService(
             await DiscardAsync(draft?.StorageKey, cancellationToken);
 
             return Invalid<CapturedMoment>(exception);
+        }
+
+        // A place acquires its approximated point the moment something at it becomes public, and
+        // not before (A-02, D-72). Done here rather than in Moment.Create because the place is a
+        // different aggregate and the key is not the domain's to hold.
+        if (request.Visibility == MomentVisibility.Public)
+        {
+            publicLocations.Publish(location, now);
         }
 
         if (locationIsNew)
@@ -526,13 +536,35 @@ public sealed class MomentService(
             return MomentResult<Moment>.Failure(MomentFailureReason.MomentNotFound);
         }
 
+        var now = timeProvider.GetUtcNow();
+
         try
         {
-            moment.ChangeVisibility(visibility, timeProvider.GetUtcNow());
+            moment.ChangeVisibility(visibility, now);
         }
         catch (DomainException exception)
         {
             return Invalid<Moment>(exception);
+        }
+
+        if (visibility == MomentVisibility.Public)
+        {
+            // The other door into publishing, and it has to be here as well as in capture: a
+            // Moment captured privately and opened up later is the commonest way a place first
+            // becomes public, and D-59 deliberately leaves this change unfrozen by distance.
+            //
+            // The place is loaded only for this. A Moment turning private again does not clear the
+            // point, for the reason PublicLocationPublisher.Publish gives: recomputing it later
+            // would be a second sample of the same truth.
+            var location = await store.FindLocationAsync(
+                userId,
+                moment.LocationId,
+                cancellationToken);
+
+            if (location is not null)
+            {
+                publicLocations.Publish(location, now);
+            }
         }
 
         await store.SaveChangesAsync(cancellationToken);
