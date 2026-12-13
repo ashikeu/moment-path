@@ -1819,9 +1819,92 @@ backup holding both is a backup of everybody's exact locations.
 
 ### Still owed after part 2
 
-**Nothing serves the point yet.** The approximated coordinate is in the database and no surface
-reads it. That is Globe, the next part, and the first thing in this product to show one person's
-data to another.
+**Nothing serves the point yet.** Closed by part 3 below.
+
+### Globe's query, added 2026-12-13 (part 3)
+
+**Status: the query, the contract and the endpoint. Not clustering, and not shippable** - see below.
+
+`GET /api/v1/globe/moments?south=&north=&west=&east=` returns the public Moments whose place falls
+inside a rectangle, newest capture first. It is the first query in this product that is not scoped
+to the caller, and the first code that shows one person's data to another.
+
+**The bounding box is tested against the published coordinate, and that is the entire safety
+argument** (D-74). A box test against the real coordinate answers "is this Moment's true location
+inside this rectangle?", and the client picks the rectangle - so it halves the box, asks again, and
+has a home address in about forty requests, while every response stays perfectly approximated
+throughout. The leak would be the filter, not the payload. So the point the query filters on and the
+point it returns are the same point, and the real coordinate is not read anywhere on this path.
+
+Three more decisions, each the less obvious option:
+
+**A box wider than ten degrees is refused, not truncated.** Without clustering a wide box must
+return some capped subset, and a map drawing forty Moments where there are forty thousand lies about
+how busy a place is. A refusal says "zoom in"; a truncated answer says nothing and looks correct.
+
+**Within an allowed box, a cut-off view says so.** The store is asked for one row more than the cap,
+so a full page and an over-full page are different answers without a second query, and the response
+carries `truncated`. A cut-off view is otherwise indistinguishable from a quiet area, and a quiet
+area is a claim about the world.
+
+**North below south is refused; west east of east is honoured.** The first is not a rectangle in any
+projection. The second is an ordinary box crossing the antimeridian - a map centred on Fiji has
+exactly that - so the longitude test inverts and the width is measured the way the box runs.
+
+**What the public contract has no room for** is as deliberate as what it carries: no exact
+coordinate, no accuracy or mocked flag (an accuracy of 4 m beside an approximated point says the
+underlying reading was precise, which is information about the truth sitting next to the value meant
+to hide it), no author - there is no public profile, and no author field also stops this surface
+linking one person's places together - and no route to the media, because the file is safe to serve
+but a public media surface needs a way to report what it shows (I-14).
+
+Indexes exist now that there is a query to shape them (A-04): both filtered, to published places and
+to public Moments, because most rows in both tables are neither and an unfiltered index is paid for
+on every write. Still no `geography` column - a rectangle over two decimal columns is a range seek.
+
+### What this part got wrong, and how long each took to see
+
+**Seventeen passing tests tested none of it.** The first `GlobeEndpointTests` was green and every box
+in it was wide enough to hold both coordinates, so all seventeen would have passed against a query
+filtering on the real location. Fixed by two tests with a box about 220 m across - one around the
+capture asserting absence, one around the published point asserting presence - and then verified by
+introducing the leak on purpose and watching exactly those two fail.
+
+**A cast in a projection is a cast in SQL.** A test helper read the stored point as
+`(decimal?)location.PublicLatitude`, which EF translates to `CAST(... AS decimal(18,2))`, losing the
+third decimal place on every read. The symptom was a published point 1,720 m from its capture
+against a bound of 1,080 m. Most of a day went into the write path on that evidence - two EF
+configurations tried, a 200,000-sample model of the projector built to find a worst case that did not
+exist - before `SELECT TOP 5 PublicLatitude FROM MomentLocations` showed `23.757`, correct all along.
+The production change made on the wrong diagnosis was reverted. Read the storage before accusing the
+writer.
+
+**Four start-up tests broke three unrelated ones**, with `The logger is already frozen`. The new test
+class had been written outside `ApiIntegrationCollection`, so it built hosts in parallel with the
+collection - which is exactly what that collection exists to prevent, as its own documentation says.
+One attribute.
+
+### Still owed after part 3
+
+**Clustering, which is the next part and the reason a whole-world view is currently refused**
+(G-01). It is also where the hand-written SQL A-04 anticipated may finally be needed, because an
+aggregate is the whole query rather than a filter on one, and where a `geography` column might
+first earn its place.
+
+**No pagination.** A dense box returns the hundred newest and says it was truncated; there is no way
+to ask for the next hundred. Cursor pagination is specified for the feed (FD-02) and the same
+mechanism should serve here, which is an argument for building it once, later, rather than twice.
+
+**No filters.** G-01 names filters alongside clustering and there are none - not by time, not by
+media, not by anything.
+
+**No favourite, comment, report, block or hide** (G-02), which is the half of the public surface that
+makes it governable rather than merely visible.
+
+**It is not shippable, and the gap is policy rather than code.** Nothing applies a home radius
+(I-16), protects sensitive locations beyond a radius (I-09, S-06), or enforces a moderation policy
+(I-14). The query is complete and tested; a public surface without those three is a prototype. They
+stopped being deferrable at this part rather than an earlier one.
 
 **Nothing reads the columns**, so there is still no index on them and no `geography` column either
 (A-04). Globe's bounding-box query is the next part's work; choosing an index before the query it

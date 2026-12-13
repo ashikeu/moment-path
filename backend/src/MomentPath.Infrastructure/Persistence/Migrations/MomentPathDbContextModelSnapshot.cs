@@ -85,6 +85,11 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_Moments_UserId_ClientMomentId");
 
+                    b.HasIndex("Visibility", "CapturedAt")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("IX_Moments_Visibility_CapturedAt")
+                        .HasFilter("[Visibility] = 3");
+
                     b.ToTable("Moments", (string)null);
                 });
 
@@ -181,6 +186,10 @@ namespace MomentPath.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PublicLatitude", "PublicLongitude")
+                        .HasDatabaseName("IX_MomentLocations_PublicLatitude_PublicLongitude")
+                        .HasFilter("[PublicLatitude] IS NOT NULL");
 
                     b.HasIndex("UserId", "GridCellKey")
                         .HasDatabaseName("IX_MomentLocations_UserId_GridCellKey");

@@ -169,6 +169,83 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
 
+### Results actually observed on 2026-12-13 (Phase 8, part 3)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test (x4 consecutively) → Passed:   387  (Domain.UnitTests)
+                                 Passed:   226  (Application.UnitTests)
+                                 Passed:   125  (Infrastructure.UnitTests)
+                                 Passed:   148  (Api.IntegrationTests)
+                                 886 total, 0 failures (42 new)
+flutter test                   → unchanged: 531, 0 failures (the device is untouched)
+```
+
+Run four times in a row rather than once, because this part began with three intermittent failures
+and a count that passes once proves less than a count that passes repeatedly.
+
+**1,417 tests across the project.** The new ones are Globe's query and contract (G-01, D-74):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `GlobeBoundsTests.cs` | 15 | Mostly the antimeridian, and refusing the world |
+| `GlobeServiceTests.cs` | 8 | The truncation flag, and what the contract has no room for |
+| `GlobeEndpointTests.cs` | 19 | The whole surface over the real host, including the leak test |
+
+### Seventeen passing tests that did not test the thing
+
+The first version of `GlobeEndpointTests` had seventeen tests, all green, and **not one of them
+would have failed if the bounding box had filtered on the real coordinate instead of the published
+one** - which is the single property the whole surface rests on, and the one that lets a client
+binary-search a home address in about forty requests by halving the box.
+
+Every box in those tests was drawn wide enough to contain both coordinates, because the published
+point can be a kilometre away in an unknown direction and a test that wants to find its Moment has
+to allow for that. A wide box contains the true point too, so both versions of the query pass.
+
+The fix was two tests that draw a box about 220 m across: one around the capture, asserting the
+Moment is **absent**, and one around the published point, asserting it is **present**. They need the
+two coordinates to be far enough apart for such a box to exist, so a helper tries fresh places until
+the offset clears 500 m - a 75% chance each, so ten attempts fail about once in a million runs, and
+the helper throws rather than quietly weakening the assertion.
+
+Then the leak was introduced on purpose - the four comparisons switched to the real columns - and the
+suite re-run: **exactly those two failed and the other seventeen passed.** That is the only evidence
+that a test of this kind works, and it took four minutes.
+
+### A cast in a projection is a cast in SQL
+
+`PublicLocationTests.ReadPlaceAsync` projected `(decimal?)location.PublicLatitude` to read the stored
+point "as the column holds it". LINQ to Entities translates that to `CAST(... AS decimal(18,2))` -
+SQL's default decimal, not the column's `decimal(6,3)` - so every read silently lost the third
+decimal place.
+
+The symptom was a published point measuring up to 1,720 m from its capture against a stated bound of
+1,080 m, intermittently, in one test. Most of a day went into the write path on that evidence: the
+EF configuration was changed, a second configuration was tried, and a 200,000-sample model of the
+projector was built to find a worst case that did not exist. `SELECT TOP 5 PublicLatitude FROM
+MomentLocations` ended it in one line - the stored values were `23.757`, correct to three places all
+along - and the production change made on the wrong diagnosis was reverted.
+
+Two things worth keeping from that. **Read the storage before accusing the writer**: one direct query
+would have redirected the whole investigation at the start. And **`ThePublishedPointSurvivesTheColumnItIsStoredIn`
+asserted a tautology** - that the stored value equalled itself rounded to three places, which a
+two-place value satisfies perfectly - so it passed throughout. It now recomputes the point from the
+anchor and the configured key and demands exact equality, which no reshaped value can satisfy.
+
+### Three hosts that stopped starting
+
+Adding four start-up tests took this suite from three self-configuring hosts to seven, and unrelated
+tests began failing with `The logger is already frozen` from Serilog's bootstrap logger. The cause
+was not the host count: `PublicLocationStartUpTests` had been written **outside**
+`ApiIntegrationCollection`, so it built hosts in parallel with the collection - which is precisely
+what that collection exists to prevent, as its own documentation says.
+
+The first fix handed back a fresh bootstrap logger before each host built, which papered over a
+race rather than removing it, and was deleted once the cause was found. The real fix is one
+attribute. Four factories also each configured their own hosts, so every newly required setting
+broke three of them; the shared minimum now lives in `MomentPathApiFactory.ApplyRequiredSettings`.
+
 ### Results actually observed on 2026-12-13 (Phase 8, part 2)
 
 ```

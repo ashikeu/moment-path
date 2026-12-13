@@ -134,6 +134,11 @@ development accommodations that must be revisited before any real deployment.
 | GET | `/api/v1/journeys` | bearer | The owner's journeys, newest first. `?limit=` clamped to 1–100; `?from=`/`?to=` narrow to journeys **overlapping** that window |
 | GET | `/api/v1/journeys/{clientJourneyId}` | bearer | One journey with its tracking gaps |
 | GET | `/api/v1/journeys/{clientJourneyId}/route` | bearer | The journey as drawable geometry: segments, gaps and authoritative statistics. `?simplifyToleranceMeters=` thins the geometry for drawing only |
+| GET | `/api/v1/globe/moments` | bearer | Public Moments whose place falls inside `?south=&north=&west=&east=`, newest capture first. The only endpoint here not scoped to the caller |
+
+**This table is behind.** The Phase 5 Moment routes (`/api/v1/moments` and its children) are
+implemented, tested and absent from it; they are described in `PROJECT_PROGRESS.md` and in
+`MomentsController`. Globe is listed because it is new, not because the rest is complete.
 
 See `AUTHENTICATION.md` for the session model, rotation and replay handling, and
 `LOCATION_TRACKING.md` for how the device produces what these endpoints receive.

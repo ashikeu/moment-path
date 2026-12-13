@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using MomentPath.Application.Authentication;
+using MomentPath.Application.Globe;
 using MomentPath.Application.Moments;
 using MomentPath.Application.Privacy;
 using MomentPath.Application.Tracking;
@@ -157,6 +158,12 @@ public static class InfrastructureServiceCollectionExtensions
         // A singleton with one reader of the key, so a rotation has one place to touch and no
         // path exists that publishes with something else.
         services.AddSingleton<PublicLocationPublisher>();
+
+        // Globe: the one read in the product that crosses from one account into another, which is
+        // why it is a separate store rather than a method on IMomentStore (every method there takes
+        // a user, and that is how ownership scoping is enforced).
+        services.AddScoped<IGlobeStore, GlobeStore>();
+        services.AddScoped<GlobeService>();
 
         services.TryAddSingleton(TimeProvider.System);
 

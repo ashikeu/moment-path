@@ -123,7 +123,7 @@ public sealed class PublicLocationTests(MomentPathApiFactory factory)
     /// contract does not carry the server's own identifier - and does not need to, since the device
     /// addresses its Moments by the identifier it made.
     /// </remarks>
-    private async Task<(decimal? Latitude, decimal? Longitude, DateTimeOffset? PublishedAt)>
+    private async Task<(double? Latitude, double? Longitude, DateTimeOffset? PublishedAt)>
         ReadPlaceAsync(string clientMomentId)
     {
         using var scope = factory.Services.CreateScope();
@@ -136,15 +136,42 @@ public sealed class PublicLocationTests(MomentPathApiFactory factory)
             .Select(moment => moment.LocationId)
             .SingleAsync();
 
-        // Projected to decimals rather than loaded as an entity, so what is asserted is what the
-        // column holds and not what a converter handed back.
+        // **Projected without a cast, which earlier versions of this helper got wrong and it cost
+        // most of a day.** Writing `(decimal?)location.PublicLatitude` here looks like a way to see
+        // the column's own type; LINQ to Entities translates it to `CAST(... AS decimal(18,2))`,
+        // the default facets, so every read silently lost the third decimal place. The stored data
+        // was correct throughout and two tests spent that time accusing the write path.
+        //
+        // The lesson is narrower than "do not cast": a cast in a projection is a cast *in SQL*, and
+        // SQL's default decimal is not the column's decimal.
         return await db.MomentLocations
             .AsNoTracking()
             .Where(location => location.Id == locationId)
-            .Select(location => new ValueTuple<decimal?, decimal?, DateTimeOffset?>(
-                (decimal?)location.PublicLatitude,
-                (decimal?)location.PublicLongitude,
+            .Select(location => new ValueTuple<double?, double?, DateTimeOffset?>(
+                location.PublicLatitude,
+                location.PublicLongitude,
                 location.PublicLocationPublishedAt))
+            .SingleAsync();
+    }
+
+    /// <summary>
+    /// The place itself: its identity and its real coordinate, which is what the published point is
+    /// derived from.
+    /// </summary>
+    private async Task<(Guid Id, double Latitude, double Longitude)> ReadAnchorAsync(
+        string clientMomentId)
+    {
+        using var scope = factory.Services.CreateScope();
+
+        var db = scope.ServiceProvider.GetRequiredService<MomentPathDbContext>();
+
+        return await db.Moments
+            .AsNoTracking()
+            .Where(moment => moment.ClientMomentId == clientMomentId)
+            .Select(moment => new ValueTuple<Guid, double, double>(
+                moment.Location!.Id,
+                moment.Location.Latitude,
+                moment.Location.Longitude))
             .SingleAsync();
     }
 
@@ -162,19 +189,23 @@ public sealed class PublicLocationTests(MomentPathApiFactory factory)
         Assert.NotNull(place.Longitude);
         Assert.NotNull(place.PublishedAt);
 
-        var error = Geo.DistanceMeters(
-            latitude,
-            longitude,
-            (double)place.Latitude!.Value,
-            (double)place.Longitude!.Value);
+        var error = Geo.DistanceMeters(latitude, longitude, place.Latitude!.Value, place.Longitude!.Value);
 
         // Far enough away to be an approximation, close enough to be the same neighbourhood. The
         // lower bound matters as much as the upper one: a point sitting on the true coordinate
         // would mean the offset never ran.
         Assert.True(error > 1, $"Published only {error:F1} m away - that is the real coordinate.");
+
+        // The anchor's own coordinate is named in the failure, because the measurement is only
+        // meaningful if the place really is where the capture was - and when this assertion first
+        // failed, that was the question nobody could answer from the message.
+        var anchor = await ReadAnchorAsync(moment.ClientMomentId);
+
         Assert.True(
             error <= PublicLocationProjector.MaxPublishedErrorMeters,
-            $"Published {error:F0} m away.");
+            $"Published ({place.Latitude}, {place.Longitude}) is {error:F0} m from the capture at " +
+            $"({latitude}, {longitude}); the anchor itself is at " +
+            $"({anchor.Latitude}, {anchor.Longitude}).");
     }
 
     [Fact]
@@ -257,17 +288,37 @@ public sealed class PublicLocationTests(MomentPathApiFactory factory)
     [Fact]
     public async Task ThePublishedPointSurvivesTheColumnItIsStoredIn()
     {
-        // decimal(6,3) is narrower than the value's source type on purpose. What must not happen is
-        // SQL Server reshaping it: the point read back has to be the point written, to the place.
+        // **This test used to assert nothing.** It checked that the stored value equalled itself
+        // rounded to three places - which a two-place value satisfies perfectly - while the column
+        // was quietly receiving a parameter with SQL Server's default scale of 2 and dropping the
+        // third place on every write. It passed throughout.
+        //
+        // It now recomputes the point from the anchor and the configured key and demands the stored
+        // pair equal it exactly. There is no value a reshaped column can take that still satisfies
+        // that, which is the difference between asserting a property and asserting a tautology.
         var client = await ArrangeSignedInClientAsync();
         var (latitude, longitude) = SomewhereNew();
 
         var moment = await CaptureAsync(client, latitude, longitude, "public");
 
         var place = await ReadPlaceAsync(moment.ClientMomentId);
+        var anchor = await ReadAnchorAsync(moment.ClientMomentId);
 
-        Assert.Equal(place.Latitude, Math.Round(place.Latitude!.Value, 3));
-        Assert.Equal(place.Longitude, Math.Round(place.Longitude!.Value, 3));
+        using var scope = factory.Services.CreateScope();
+
+        var secret = scope.ServiceProvider
+            .GetRequiredService<IOptions<PublicLocationOptions>>()
+            .Value
+            .SecretBytes();
+
+        var expected = PublicLocationProjector.Project(
+            secret,
+            anchor.Id,
+            anchor.Latitude,
+            anchor.Longitude);
+
+        Assert.Equal(expected.Latitude, place.Latitude);
+        Assert.Equal(expected.Longitude, place.Longitude);
 
         // And it is the same on a second read, which is the stability S-02 asks for.
         Assert.Equal(place, await ReadPlaceAsync(moment.ClientMomentId));
@@ -289,7 +340,16 @@ public sealed class PublicLocationTests(MomentPathApiFactory factory)
 /// scheduled-maintenance factory demonstrated this by accident: written before the key existed, it
 /// stopped starting the moment the key did.
 /// </para>
+/// <para>
+/// <strong>In the shared collection despite needing none of its fixture</strong>, because the
+/// collection is what stops test classes building hosts in parallel - which is exactly what this
+/// class does four more times. Left outside it, these raced the other hosts over Serilog's static
+/// bootstrap logger and killed whichever unrelated test happened to build the next one with "The
+/// logger is already frozen". The collection's own documentation says this; the fault was not
+/// reading it.
+/// </para>
 /// </remarks>
+[Collection(ApiIntegrationCollection.Name)]
 public sealed class PublicLocationStartUpTests
 {
     private static OptionsValidationException? StartWith(string? secret)

@@ -1900,3 +1900,59 @@ time and keeps its value; rotating changes only what the next place to publish g
 points would be worse than leaving them: tiles, clusters and caches would disagree, and the
 before-and-after pair for one place would narrow the truth to where two discs overlap - the same
 arithmetic as above, arrived at from the other direction.
+
+### D-74 - Globe filters on the published coordinate, and refuses the world
+
+**Status: decided and implemented, 2026-12-13 (Phase 8, part 3).**
+
+The first query in this product that is not scoped to the caller. Four decisions.
+
+**The bounding box is tested against the published coordinate, not the real one.** This is the
+whole of it. A box test against the true coordinate answers "is this Moment's real location inside
+this rectangle?" - and a client chooses the rectangle, so it can halve the box and ask again, and
+arrive at a home address in about forty requests. Every response would stay perfectly approximated
+the entire time; the *filter* would be the leak, not the payload. So the point the query filters on
+and the point it returns are the same point, and `MomentLocation.Latitude` is not read anywhere on
+this path.
+
+That property cannot be checked by reading the code, because the wrong version looks right. It is
+pinned by two integration tests that draw a box tight enough to contain one coordinate and not the
+other - one asserting the Moment is absent from a box around its capture, one asserting it is
+present in a box around its published point. Swapping the comparisons to the real columns fails
+exactly those two and nothing else, which was verified by doing it.
+
+**A box wider than ten degrees on either axis is refused rather than truncated.** Partly cost - an
+unbounded box is "send me every public Moment on Earth" - but mainly honesty. Without clustering, a
+wide box must return some capped subset, and a map drawing forty Moments where there are forty
+thousand is a map that lies about how busy a place is. A refusal tells the client to zoom in; a
+truncated answer tells it nothing and looks correct. Ten degrees is an engineering figure, like the
+media ceilings (I-35).
+
+**Within an allowed box, a view that was cut off says so.** The store is asked for one row more
+than the cap so that "exactly a full page" and "more than a page" are different answers without a
+second query, and the response carries `truncated`. Same reasoning as above at a smaller scale: a
+cut-off view is indistinguishable from a quiet area unless it is labelled.
+
+**The two axes are treated differently.** A box whose north edge is below its south edge is not a
+rectangle in any projection, so it is refused. A box whose west edge is east of its east edge is an
+ordinary box crossing the antimeridian - a map centred on Fiji has exactly that - and is honoured,
+with the longitude test inverted and the width measured the way the box runs. Refused rather than
+swapped, following the journey history's rule that answering a different question than the one asked
+is worse than answering nothing.
+
+**What the public contract does not carry, each absence load-bearing:** no exact coordinate (there
+is no field, so a future mapping cannot fill one in by accident); no accuracy and no mocked flag,
+because an accuracy of 4 m beside an approximated point says the underlying reading was precise,
+which is information about the truth smuggled in next to the value meant to hide it; no author,
+because there is no public profile yet and the safest author field is none, which also stops this
+surface linking a person's places together; and no way to fetch the media, because the file is safe
+to serve - its metadata was destroyed on ingest (D-70) - but a public media surface needs the
+moderation policy behind it (I-14). A Globe without photographs is a weaker product; a Globe that
+serves photographs nobody can report is a worse one.
+
+**Indexes, now that a query exists to shape them** (A-04). `IX_MomentLocations_PublicLatitude_PublicLongitude`
+filtered to published places, and `IX_Moments_Visibility_CapturedAt` filtered to public Moments. Both
+filters matter more than the indexes: most Moments are private and most places have never published,
+so unfiltered indexes would be mostly rows this surface can never return, paid for on every write.
+Still no `geography` column - a rectangle over two decimal columns is a range seek, and geography
+earns its place when the query stops being a rectangle.

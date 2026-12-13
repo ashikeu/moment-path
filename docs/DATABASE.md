@@ -224,9 +224,17 @@ Index: IX_MomentLocations_UserId_GridCellKey.
 - **The public point belongs to the place, not to the Moment** (D-72). Every Moment at one anchor
   publishes the same point, which is what stops an observer averaging many published points back to
   the true one. It is why these columns are on this table rather than beside each Moment.
-- **No index on them yet, and no `geography` column** (A-04). Globe's bounding-box query is being
-  built in this phase and does not exist yet; an index chosen before the query it serves is a tuning
-  decision taken blind, which is the reasoning Phases 3 and 4 used to decline the same thing.
+- **Indexed from Phase 8 part 3, once the query existed to shape the index** (A-04).
+  `IX_MomentLocations_PublicLatitude_PublicLongitude`, latitude first because that is the order
+  Globe filters in, and filtered to `PublicLatitude IS NOT NULL` so it holds only places that have
+  published rather than every anchor on record. Its partner on the other table is
+  `IX_Moments_Visibility_CapturedAt`, filtered to public Moments.
+- **The filters are worth more than the indexes.** Most Moments are private and most places have
+  never published, so unfiltered versions of both would be mostly rows the public surface can never
+  return - and would be paid for on every write to either table.
+- **Still no `geography` column and no spatial index.** A rectangle over two decimal columns is a
+  range seek, which these serve. Geography earns its place when the query stops being a rectangle: a
+  radius, a distance ordering, a polygon. Three phases have now declined to add one.
 - **The anchor does not move.** A re-centring anchor would let a sequence of captures each within
   100 m of the last walk one allowance down a street.
 

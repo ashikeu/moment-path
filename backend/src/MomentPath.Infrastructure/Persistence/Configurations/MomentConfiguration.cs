@@ -69,6 +69,16 @@ public sealed class MomentConfiguration : IEntityTypeConfiguration<Moment>
             .IsDescending(false, true)
             .HasDatabaseName("IX_Moments_UserId_CapturedAt");
 
+        // Globe reads public Moments by place. Without this, finding them means scanning every
+        // Moment in the table and testing its visibility; with it, the public ones are a seek and
+        // the join to their places follows. Filtered to Public for the same reason the index above
+        // is filtered: the overwhelming majority of rows are private and have no business enlarging
+        // an index that only the public surface reads.
+        builder.HasIndex(moment => new { moment.Visibility, moment.CapturedAt })
+            .IsDescending(false, true)
+            .HasDatabaseName("IX_Moments_Visibility_CapturedAt")
+            .HasFilter($"[Visibility] = {(int)MomentVisibility.Public}");
+
         builder.HasOne(moment => moment.Location)
             .WithMany()
             .HasForeignKey(moment => moment.LocationId)

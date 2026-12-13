@@ -140,12 +140,18 @@ support via a persisted computed `geography` column with a spatial index, while 
 `decimal(9,6)` latitude and longitude columns are retained for simple filters and for
 debugging.
 
-**Not built yet, deliberately.** Neither Phase 3 nor Phase 4 added a `geography` column or a
-spatial index, because nothing queries spatially yet. Phase 4 was expected to be the trigger, and
-turned out not to be: rendering a route *returns* geometry for one journey rather than filtering on
-it, which the existing `(JourneyId, RecordedAt)` index already serves. The first real spatial query
-is Globe, in Phase 8. An index nothing queries is speculative work, and so is a tuning decision
-taken before a query exists to tune.
+**Answered in Phase 8 part 3, and the answer was smaller than expected.** Neither Phase 3 nor Phase
+4 added a `geography` column or a spatial index, because nothing queried spatially; Phase 4 was
+expected to be the trigger and was not, since rendering a route *returns* geometry for one journey
+rather than filtering on it. Globe is the first real spatial query, and it turns out to be a
+rectangle over two `decimal(6,3)` columns - which is a range seek, served by two filtered composite
+indexes and no spatial type at all.
+
+So `geography` is still not built, now for a better reason than "nothing asks": the thing that asks
+does not need it. It earns its place when the query stops being a rectangle - a radius, a true
+distance ordering, a polygon - and the first of those is likely clustering. Generated SQL also held
+up here, so the hand-written SQL this section anticipated has not been needed either; clustering is
+where that question returns, because an aggregate is the whole query rather than a filter on one.
 
 ### 2.6 Session model — `PROPOSED` (A-05)
 

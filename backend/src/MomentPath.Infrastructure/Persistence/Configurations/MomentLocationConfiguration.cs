@@ -63,10 +63,18 @@ public sealed class MomentLocationConfiguration : IEntityTypeConfiguration<Momen
         builder.HasIndex(location => new { location.UserId, location.GridCellKey })
             .HasDatabaseName("IX_MomentLocations_UserId_GridCellKey");
 
-        // No index on the public columns, and no geography column either. The first query that
-        // reads them is Globe's bounding-box search, which is being built in this phase and does
-        // not exist yet (A-04). An index chosen before the query it serves is a tuning decision
-        // taken blind, which is the reasoning Phases 3 and 4 used to decline the same thing.
+        // **Added once the query existed, and shaped by it** (A-04). Globe filters on latitude
+        // first and then longitude, so that is the key order; a place that has never published is
+        // excluded by the filter, which keeps the index to the rows Globe can actually return
+        // rather than every anchor the product has ever recorded.
+        //
+        // Still no `geography` column and no spatial index. A rectangle on two decimal columns is
+        // a range seek, which this serves; geography earns its place when the query stops being a
+        // rectangle - a radius, or a true distance ordering - and not before. Three phases have now
+        // declined to add one, each time because nothing asked for it.
+        builder.HasIndex(location => new { location.PublicLatitude, location.PublicLongitude })
+            .HasDatabaseName("IX_MomentLocations_PublicLatitude_PublicLongitude")
+            .HasFilter("[PublicLatitude] IS NOT NULL");
         builder.HasOne<User>()
             .WithMany()
             .HasForeignKey(location => location.UserId)
