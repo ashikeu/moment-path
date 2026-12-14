@@ -59,6 +59,50 @@ public sealed record PublicMoment(
     MomentMediaKind? MediaKind);
 
 /// <summary>
+/// A count of public Moments in one cell of <see cref="GlobeGrid"/>, and where to draw it.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <strong>The coordinate is the mean of the published points in the cell, weighted by how many
+/// Moments sit on each.</strong> It is not the cell's centre: a lattice of markers at cell centres
+/// tells a user where the grid is rather than where the Moments are, and at the coarsest zoom the
+/// centre of a cell can be a thousand kilometres from everything in it.
+/// </para>
+/// <para>
+/// Averaging published points is the operation D-72 warned about, and <see cref="GlobeGrid"/>
+/// carries the argument for why it is safe here - in one line, because every point averaged belongs
+/// to a different place and is frozen, so the mean is of distinct values rather than of repeated
+/// samples of one, and is a mean an observer could already compute from the point query's own
+/// responses.
+/// </para>
+/// <para>
+/// <strong>The centroid is no more precise than the points it averages, and must not be read as a
+/// location.</strong> A cluster of two places renders where neither of them is. That is what a
+/// cluster marker means everywhere, and the cell bounds are carried beside it so a client can show
+/// the area the count actually covers.
+/// </para>
+/// </remarks>
+/// <param name="Column">
+/// The cell's column in the world lattice. Carried so a client has a key that is stable between
+/// requests, for animating a cluster that persists across a pan rather than redrawing every marker.
+/// </param>
+/// <param name="Cell">
+/// The rectangle the count covers, which is also the box to ask about next when the user taps it.
+/// </param>
+/// <param name="Count">
+/// How many public Moments are in the cell. Not how many places: the number of places is not a
+/// thing this surface reports, since a place is one user's notion of one of their own haunts and
+/// counting them would start to describe who is here rather than what is.
+/// </param>
+public sealed record MomentCluster(
+    int Column,
+    int Row,
+    GlobeBounds Cell,
+    double Latitude,
+    double Longitude,
+    int Count);
+
+/// <summary>
 /// Reads public Moments by area. The only store that crosses from one account into another.
 /// </summary>
 /// <remarks>
@@ -92,5 +136,31 @@ public interface IGlobeStore
     Task<IReadOnlyList<PublicMoment>> ListInBoundsAsync(
         GlobeBounds bounds,
         int limit,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Counts public Moments per grid cell within the bounds, with the centroid of each cell's
+    /// published points.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// No limit parameter, and the absence is the design. The grid and the bounds together say how
+    /// many rows this can return before it runs - at most one per cell touched - so the caller
+    /// bounds the question instead of capping the answer. There is correspondingly nothing here
+    /// that could truncate, and so nothing to report as truncated.
+    /// </para>
+    /// <para>
+    /// Empty cells are absent rather than present with a count of zero. A map draws nothing for
+    /// them, and an ocean at the coarsest zoom would otherwise be a thousand rows saying so.
+    /// </para>
+    /// <para>
+    /// The same rule as above governs every coordinate on this path: cells are assigned from the
+    /// published point, and the centroid averages published points. <c>MomentLocation.Latitude</c>
+    /// is not read.
+    /// </para>
+    /// </remarks>
+    Task<IReadOnlyList<MomentCluster>> ListClustersAsync(
+        GlobeGrid grid,
+        GlobeBounds bounds,
         CancellationToken cancellationToken);
 }

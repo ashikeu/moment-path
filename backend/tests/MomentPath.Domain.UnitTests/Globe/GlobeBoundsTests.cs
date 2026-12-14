@@ -107,8 +107,13 @@ public sealed class GlobeBoundsTests
     [Fact]
     public void ABoxWiderThanTheLimitIsRefusedOnEitherAxis()
     {
-        var tooTall = Record.Exception(() => GlobeBounds.Create(0, GlobeBounds.MaxSpanDegrees + 1, 0, 1));
-        var tooWide = Record.Exception(() => GlobeBounds.Create(0, 1, 0, GlobeBounds.MaxSpanDegrees + 1));
+        const double TooFar = GlobeBounds.MaxPointQuerySpanDegrees + 1;
+
+        var tooTall = Record.Exception(() =>
+            GlobeBounds.Create(0, TooFar, 0, 1).EnsureSpanAtMost(GlobeBounds.MaxPointQuerySpanDegrees));
+
+        var tooWide = Record.Exception(() =>
+            GlobeBounds.Create(0, 1, 0, TooFar).EnsureSpanAtMost(GlobeBounds.MaxPointQuerySpanDegrees));
 
         Assert.IsType<DomainException>(tooTall);
         Assert.IsType<DomainException>(tooWide);
@@ -123,9 +128,32 @@ public sealed class GlobeBoundsTests
     {
         // The boundary belongs to the allowed side. Asserted because an off-by-one here is
         // invisible until a client's zoom level lands exactly on it.
-        var bounds = GlobeBounds.Create(0, GlobeBounds.MaxSpanDegrees, 0, GlobeBounds.MaxSpanDegrees);
+        var bounds = GlobeBounds.Create(
+            0,
+            GlobeBounds.MaxPointQuerySpanDegrees,
+            0,
+            GlobeBounds.MaxPointQuerySpanDegrees);
 
-        Assert.Equal(GlobeBounds.MaxSpanDegrees, bounds.LatitudeSpan, 9);
+        bounds.EnsureSpanAtMost(GlobeBounds.MaxPointQuerySpanDegrees);
+
+        Assert.Equal(GlobeBounds.MaxPointQuerySpanDegrees, bounds.LatitudeSpan, 9);
+    }
+
+    [Fact]
+    public void AWideBoxIsARectangleEvenThoughThePointQueryRefusesIt()
+    {
+        // **The span moved out of the constructor when clusters arrived, and this is what that
+        // means.** A box spanning the world is a perfectly well-formed rectangle; it is only the
+        // query that names every Moment it found that cannot answer one. Constructing it has to
+        // succeed, because a cell at the coarsest zoom is itself 180 degrees wide and is described
+        // by this same type.
+        var world = GlobeBounds.Create(-90, 90, -180, 180);
+
+        Assert.Equal(180, world.LatitudeSpan, 9);
+        Assert.Equal(360, world.LongitudeSpan, 9);
+
+        Assert.Throws<DomainException>(() =>
+            world.EnsureSpanAtMost(GlobeBounds.MaxPointQuerySpanDegrees));
     }
 
     [Fact]

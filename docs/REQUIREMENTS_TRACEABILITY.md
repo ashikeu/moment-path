@@ -1,6 +1,6 @@
 # Moment Path — Requirements Traceability
 
-Last updated 2026-12-13 (Phase 5, part 10).
+Last updated 2026-12-14 (Phase 8, part 4).
 
 **Status vocabulary:** Proposed · Pending Approval · Approved · Implemented ·
 Partially Implemented · Tested · Verified · Deferred · Blocked · Rejected.
@@ -100,7 +100,7 @@ instead of borrowing the stronger word.
 
 | Req | Requirement | Architecture | Implementation | Tests | Status |
 |---|---|---|---|---|---|
-| G-01 | Globe shows public Moments only, with clustering and filters | ARCHITECTURE 2.2-2.5, DECISIONS D-72, D-74 | `GlobeBounds`, `GlobeService`, `GlobeStore`, `GET /api/v1/globe/moments`. Public Moments only, filtered on the **published** coordinate | `GlobeBoundsTests` (15), `GlobeServiceTests` (8), `GlobeEndpointTests` (19) incl. `ATightBoxAroundTheRealCoordinateFindsNothing` | **Partially implemented** 2026-12-13. The query and the privacy projection exist and are tested over the real host. **Clustering and filters do not**, so a whole-world view is refused rather than truncated |
+| G-01 | Globe shows public Moments only, with clustering and filters | ARCHITECTURE 2.2-2.5, DECISIONS D-72, D-74, D-75 | `GlobeBounds`, `GlobeGrid`, `GlobeService`, `GlobeStore`, `GET /api/v1/globe/moments` and `GET /api/v1/globe/clusters`. Public Moments only; both the filter and the cell assignment use the **published** coordinate | `GlobeGridTests` (30), `GlobeBoundsTests` (16), `GlobeServiceTests` (15), `GlobeEndpointTests` (34) incl. `ATightBoxAroundTheRealCoordinateFindsNothing` and `ACellAroundTheRealCoordinateCountsNothing` | **Partially implemented** 2026-12-14. Both queries and the privacy projection exist and are tested over the real host; a whole-world view is now answered rather than refused. **Filters do not exist**, and nothing on the device draws either query |
 | G-02 | Favourite (never "Bookmark"), Comment, Report, Block, Hide, all server-enforced | — | — | interaction integrity tests | Approved, not implemented |
 | G-03 | Interaction integrity: duplicate prevention, accurate counts, rate limiting | — | — | concurrency and duplicate tests | Approved, not implemented |
 | E-01 | Earth Mate request lifecycle: request, accept, reject, cancel, remove, block | — | — | state transition tests | Approved, not implemented |

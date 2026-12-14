@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-13 (Phase 5, part 10).
+Last updated 2026-12-14 (Phase 8, part 4).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,7 +9,7 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 782 tests. Requires the local SQL Server instance to be running.
+# Backend: 939 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
@@ -169,28 +169,58 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
 
-### Results actually observed on 2026-12-13 (Phase 8, part 3)
+### Results actually observed on 2026-12-14 (Phase 8, part 4)
 
 ```
 dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
-dotnet test (x4 consecutively) → Passed:   387  (Domain.UnitTests)
-                                 Passed:   226  (Application.UnitTests)
+dotnet test (x4 consecutively) → Passed:   418  (Domain.UnitTests)
+                                 Passed:   233  (Application.UnitTests)
                                  Passed:   125  (Infrastructure.UnitTests)
-                                 Passed:   148  (Api.IntegrationTests)
-                                 886 total, 0 failures (42 new)
-flutter test                   → unchanged: 531, 0 failures (the device is untouched)
+                                 Passed:   163  (Api.IntegrationTests)
+                                 939 total, 0 failures (53 new)
+flutter test                   → 531, 0 failures (unchanged; the device is untouched)
 ```
 
-Run four times in a row rather than once, because this part began with three intermittent failures
-and a count that passes once proves less than a count that passes repeatedly.
+Run four times in a row rather than once, following the rule part 3 arrived at the hard way, and
+`GlobeEndpointTests` three further times on its own - because one of the new tests passed on its
+first run and failed on its second, which is exactly what a single green run cannot tell you.
 
-**1,417 tests across the project.** The new ones are Globe's query and contract (G-01, D-74):
+**1,470 tests across the project.** The 53 new ones are Globe's clustering (G-01, D-75):
 
 | File | Tests | What it is really about |
 |---|---|---|
-| `GlobeBoundsTests.cs` | 15 | Mostly the antimeridian, and refusing the world |
-| `GlobeServiceTests.cs` | 8 | The truncation flag, and what the contract has no room for |
-| `GlobeEndpointTests.cs` | 19 | The whole surface over the real host, including the leak test |
+| `GlobeGridTests.cs` | 30 (new) | The lattice: the derived zoom range, the closed edge, the wrap, and that no box falls between the two queries |
+| `GlobeBoundsTests.cs` | 16 (+1) | The antimeridian, and that a world-wide rectangle is now a rectangle |
+| `GlobeServiceTests.cs` | 15 (+7) | Two brakes with different shapes: a capped answer, and a refused question |
+| `GlobeEndpointTests.cs` | 34 (+15) | The whole surface over the real host, including both leak tests |
+
+### The cluster tests that would fail if the lattice leaked
+
+The same discipline as part 3, applied to a query with two chances to leak rather than one - the
+filter decides which rows are counted, and the cell assignment decides where the count is drawn.
+Both leaks were introduced on purpose:
+
+| Leak introduced | Tests that failed |
+|---|---|
+| Cells and centroids computed from `MomentLocation.Latitude` | `APublicMomentIsCountedInTheCellOfItsPublishedPoint`, `ManyMomentsAtOnePlaceAreOneClusterStandingOnOnePoint`, `TheExactCoordinateNeverAppearsInAClusterResponse` |
+| Bounds compared against `MomentLocation.Latitude` | `ACellAroundTheRealCoordinateCountsNothing`, `ACellAroundThePublishedPointCountsIt`, part 3's two box tests, and two more whose premises stop holding |
+
+What the first row does **not** break is the point of keeping them separate: a cell drawn around a
+capture still counts nothing, because the filter was still correct and the row was never selected.
+The filter and the projection are different leaks, so they are tested by different tests.
+
+### A test that passed, then failed, and what replaced it
+
+`APrivateMomentIsCountedNowhere` asserted that a tenth-of-a-degree box around a private capture
+returned no clusters at all. It passed, and failed on the next run. The suite's coordinates are
+random within one stretch of empty ocean and the test database persists between runs, so a box that
+size eventually contains a stranger's published point - and a cluster carries no caption to filter
+on, so the marker trick the rest of this class uses does not apply.
+
+Replaced by `OnlyThePublicMomentsAtAPlaceAreCounted`, which captures a public, a private and an
+Earth Mate Moment at one place and asserts the cell around its published point counts exactly one.
+That is a stronger claim - it catches a join and a filter written in the wrong order, which the
+original could not - and it does not care who else is on the map.
 
 ### Seventeen passing tests that did not test the thing
 

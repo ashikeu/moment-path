@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-13 (Phase 5, part 10).
+Last updated 2026-12-14 (Phase 8, part 4).
 
 ---
 
@@ -1887,9 +1887,9 @@ One attribute.
 ### Still owed after part 3
 
 **Clustering, which is the next part and the reason a whole-world view is currently refused**
-(G-01). It is also where the hand-written SQL A-04 anticipated may finally be needed, because an
-aggregate is the whole query rather than a filter on one, and where a `geography` column might
-first earn its place.
+(G-01). Closed by part 4 below. It is also where the hand-written SQL A-04 anticipated may finally
+be needed, because an aggregate is the whole query rather than a filter on one, and where a
+`geography` column might first earn its place - neither of which turned out to be true.
 
 **No pagination.** A dense box returns the hundred newest and says it was truncated; there is no way
 to ask for the next hundred. Cursor pagination is specified for the feed (FD-02) and the same
@@ -1906,12 +1906,6 @@ makes it governable rather than merely visible.
 (I-14). The query is complete and tested; a public surface without those three is a prototype. They
 stopped being deferrable at this part rather than an earlier one.
 
-**Nothing reads the columns**, so there is still no index on them and no `geography` column either
-(A-04). Globe's bounding-box query is the next part's work; choosing an index before the query it
-serves is a tuning decision taken blind, which is the reasoning Phases 3 and 4 used twice to decline
-the same thing. The first thing part 3 should settle is what that query filters on, and then the
-index follows from it rather than preceding it.
-
 **No backfill, now or ever.** Places that published before today have no point, and places that have
 only ever been private must not acquire one: a point is derived from the secret, so a backfill would
 publish an approximation of every place the product has recorded. They are published one at a time,
@@ -1927,3 +1921,152 @@ decisions rather than code: the home-radius default (I-16), sensitive locations 
 (I-09, S-06), and the moderation policy that G-02's Report and Block are enforced against (I-14).
 None of them blocked the coordinate. All of them block a public surface, which is what the next part
 builds - so they stop being deferrable at that point rather than this one.
+
+### Globe's clusters, added 2026-12-14 (part 4)
+
+**Status: complete, and it closes the gap part 3 left.** `GET /api/v1/globe/clusters?south=&north=&west=&east=&zoom=`
+returns how many public Moments are in each cell of a lattice over the requested area, with the
+centroid of each cell's published points. Any box on Earth is allowed, including the whole world,
+which is the box the Moment query refuses outright.
+
+**Clustering is the operation D-72 was written about, and the first job of this part was to
+establish that it is safe** (D-75). A cluster renders at the mean of the points inside it, and the
+mean of repeated samples of one truth converges on that truth - which is exactly what a point per
+Moment would have supplied. Keyed on the place, the points in a cell belong to distinct places and
+each was computed once and frozen, so the mean is of distinct values rather than of samples. At its
+strongest: **every average this grid computes is one an observer could already compute from the
+point query's own responses**, because the points it averages are the points that query returns.
+Clustering grants no capability the surface did not already grant.
+
+The residual is written down rather than claimed away. An anchor belongs to one user (D-49), so two
+people whose homes are the same house publish two independent points about one truth, and the mean
+of two carries 1/root-2 of the error of one - about 700 m. It needs an observer who knows the two
+anchors are the same house, and it is available from the point query with no clustering at all. A
+popular venue converges further as more people publish there, which is the one case where
+converging is harmless. `GlobeGrid` is therefore the file that would *become* the leak if the public
+point ever went back to being per-Moment, and says so in its own first paragraph.
+
+### The five decisions under the geometry
+
+**A lattice fixed to the world, not distance-based clustering and not one fixed to the request.**
+Supercluster-style agglomeration depends on the order points arrive and on which points are in the
+set, so panning by a pixel reshuffles the clusters and two people looking at one city see different
+ones. A lattice anchored at the south-west corner of the world gives one answer per cell per zoom,
+for everybody. Anchoring it to the box - to make cells square on screen at the box's own latitude,
+say - would be a different lattice on every pan, which is the same defect wearing a grid's clothes.
+
+**The zoom range is derived from the published coordinate's own precision rather than chosen.** A
+cell at the finest zoom is still wider than the step between two published coordinates; one zoom
+finer is not, and below that point every cell holds at most one distinct published value - so the
+count is "how many Moments at this one place" and the centroid is that place's point, which the
+point query already returns with the Moments attached. `MaxZoom` is computed from
+`PublicCoordinate.DecimalPlaces`, so publishing to four places one day moves it without anybody
+remembering the two were related. It is 17 today, where a cell is about 152 m.
+
+**The cluster query brakes on the question; the Moment query brakes on the answer.** "How many
+public Moments are in this box?" is only answerable by looking, so that one returns a capped page and
+admits it was cut. "How many cells does this box touch at this zoom?" is arithmetic on the request,
+so a request covering more than 1,024 cells is refused before the database is touched and every
+other request is answered in full. **There is no `truncated` flag on a cluster response and its
+absence is a promise** - every cell with anything in it is returned. Returning the thousand largest
+clusters instead would understate every sparse corner of the view, which is the same lie as a
+truncated list. The world is available up to zoom 4, a 32 by 16 lattice.
+
+**The two limits overlap by construction, and a test asserts it.** Every box the Moment query
+accepts can be clustered at some zoom, every box it refuses can be clustered at some zoom, and the
+widest box it accepts still clusters down to zoom 9 - cells of about 39 km, a useful map rather than
+a formality. Had the two rules left a gap, a client would have found a zoom at which the map simply
+stopped.
+
+**Cells are square in degrees, which is not square on a Mercator screen** - about 1.7 times taller
+than wide in London, worse further north. The exact Mercator lattice needs a logarithm and a tangent
+per row inside a `GROUP BY`, and a client cannot reproduce its cell edges from a response without
+repeating that arithmetic in the same precision. Each cluster carries its cell's bounds, so a client
+that wants square markers draws them square at the centroid.
+
+**What a cluster carries:** the centroid, the count of Moments, and the cell - indices, which are a
+key that survives a pan, and bounds, which are the rectangle to ask about next. No author, and no
+count of places: a place is one person's notion of one of their own haunts, so counting places would
+begin to describe who is in a cell rather than what is.
+
+**The span limit moved out of `GlobeBounds.Create` into `GlobeService.ListAsync`.** It was never a
+property of a rectangle - it was a property of the one query that had to answer without clustering.
+There are two things that ask about boxes now, and a cell's own bounds are a rectangle too, 180
+degrees wide at the coarsest zoom, which a span-checking constructor would have refused to describe.
+
+**EF Core, including for the aggregate, which A-04 expected to be where SQL started.** The generated
+`GROUP BY FLOOR(...)` over the filtered index is the plan hand-written SQL would have asked for, and
+a string would have moved the lattice's arithmetic out of C# - where `GlobeGrid` defines it once and
+the domain tests check it - into a place where the two definitions could drift apart silently. No
+`geography` column either, for the fourth phase running. SQL will earn its place at a stored
+aggregate that avoids scanning the box at all.
+
+### What this part got wrong
+
+**The divisor was converted to the column's type, and every cluster landed in the wrong
+hemisphere.** Passed as an ordinary captured variable, the cell size reached SQL Server as
+`DECLARE @size decimal(6,3)` - typed from the column it was divided into - so the finest grid's
+0.001373 was stored in it as 0.001. The query ran, the plan was correct, the centroids were correct,
+and the cell indices were off by a factor of 1.37: a Moment at 121 W was reported in a cell at
+99 W. Fixed with `EF.Constant`, which inlines the size as a literal of its own scale and keeps the
+whole computation in exact decimal arithmetic.
+
+**It is the same trap as part 3's, from the other side.** There, a cast in a projection became a
+cast in SQL and silently dropped a decimal place; here, a parameter inherited a column's mapping and
+silently rounded one away. Both times the value was wrong and nothing failed. The difference is that
+this one was caught in minutes rather than a day, because the test that caught it asserts the
+database's cell assignment against the domain grid's - so the failure named both numbers side by
+side instead of leaving a distance to be explained.
+
+**A test asserted an empty response over a tenth of a degree, and passed until it did not.** The
+suite's coordinates are random within one stretch of ocean and the test database persists between
+runs, so a box that size eventually contains a stranger's published point - which is the same defect
+the markers elsewhere in this class exist to prevent, and a cluster carries no marker to filter on.
+Replaced by a test that captures a public, a private and an Earth Mate Moment at one place and
+asserts the cell counts exactly one, which is a stronger claim and does not care who else is on the
+map.
+
+### How the privacy properties were verified
+
+Both leaks were introduced on purpose and the failures counted:
+
+| Leak introduced | Tests that failed |
+|---|---|
+| Cells assigned and centroids averaged from `MomentLocation.Latitude` | `APublicMomentIsCountedInTheCellOfItsPublishedPoint`, `ManyMomentsAtOnePlaceAreOneClusterStandingOnOnePoint`, `TheExactCoordinateNeverAppearsInAClusterResponse` |
+| Bounds compared against `MomentLocation.Latitude` | the four coordinate tests, plus two whose premises stop holding |
+
+The second row is the shared filter, so it fails part 3's two tests as well as part 4's. Worth
+noting what the first row does *not* break: a cell drawn around a capture still counts nothing,
+because the filter was still correct and the row was never selected. The filter and the projection
+are different leaks and are tested separately.
+
+### Still owed after part 4
+
+**No filters, which is the other half of what G-01 names.** Not by time, not by media, not by
+anything - on either endpoint.
+
+**No pagination**, unchanged from part 3. A dense box returns the hundred newest Moments and says it
+was truncated; clustering now gives a client somewhere useful to go instead, but not a next page.
+
+**No stored aggregate.** A whole-world cluster request scans every published row inside the box,
+which at zoom 4 is every public Moment there is. The answer is small and the scan is on a filtered
+index, so it is acceptable now and will not be at a million rows. That is the change hand-written
+SQL is for.
+
+**The mobile Globe screen is still the Phase 8 placeholder.** Both queries exist, are tested over
+the real host, and are published in the OpenAPI document; nothing draws them. The map is the next
+part.
+
+**It is still not shippable, and the gap is still policy rather than code** - the home radius (I-16),
+sensitive locations beyond a radius (I-09, S-06), and the moderation policy that G-02's Report and
+Block are enforced against (I-14). Part 3 said these stopped being deferrable at the point a public
+surface existed. They have not moved, and clustering makes the surface wider rather than safer - not
+by publishing anything more precise, but by making the world cheap to sweep. Before this part,
+finding the inhabited corners of the map meant about thirteen hundred ten-degree requests. It is now
+one request at zoom 4 and a handful more to narrow down, after which the point query gives up the
+published points as it always did. Nothing new is disclosed; everything is easier to find, which is
+what a discovery surface is for and exactly why the policies above have to exist before it ships.
+
+**No favourite, comment, report, block or hide** (G-02), unchanged.
+
+**A video's track rotation**, unchanged.

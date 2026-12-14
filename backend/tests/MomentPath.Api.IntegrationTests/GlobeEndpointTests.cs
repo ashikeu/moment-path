@@ -419,7 +419,7 @@ public sealed class GlobeEndpointTests(MomentPathApiFactory factory)
 
         var response = await client.GetAsync(
             FormattableString.Invariant(
-                $"/api/v1/globe/moments?south=0&north={GlobeBounds.MaxSpanDegrees + 1}&west=0&east=1"));
+                $"/api/v1/globe/moments?south=0&north={GlobeBounds.MaxPointQuerySpanDegrees + 1}&west=0&east=1"));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
 
@@ -547,5 +547,348 @@ public sealed class GlobeEndpointTests(MomentPathApiFactory factory)
         // Guards the two constants against drifting apart, since the endpoint documents the cap and
         // the service applies it.
         Assert.Equal(100, GlobeService.MaxMomentsPerView);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Clusters (G-01, D-75). The counts a wide view is drawn from.
+    // ---------------------------------------------------------------------------------------
+
+    private static string BoxQuery(GlobeBounds bounds) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"south={bounds.South}&north={bounds.North}&west={bounds.West}&east={bounds.East}");
+
+    private static string ClusterQuery(GlobeBounds bounds, int zoom) =>
+        FormattableString.Invariant($"{BoxQuery(bounds)}&zoom={zoom}");
+
+    private static async Task<GlobeClustersResponse> ClustersAsync(HttpClient client, string query)
+    {
+        var response = await client.GetAsync($"/api/v1/globe/clusters?{query}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        return (await response.Content.ReadFromJsonAsync<GlobeClustersResponse>(JsonOptions))!;
+    }
+
+    /// <summary>The single cell of the finest grid that a coordinate falls in.</summary>
+    /// <remarks>
+    /// About 152 m across, which is finer than the kilometre a published point is offset by - so a
+    /// cell drawn around a capture does not contain that place's published point, and a cell drawn
+    /// around the published point does not contain the capture. That separation is what the two
+    /// tests below are built on.
+    /// </remarks>
+    private static (GlobeGrid Grid, GlobeBounds Cell) CellAround(double latitude, double longitude)
+    {
+        var grid = GlobeGrid.AtZoom(GlobeGrid.MaxZoom);
+
+        return (grid, grid.CellBounds(grid.ColumnOf(longitude), grid.RowOf(latitude)));
+    }
+
+    [Fact]
+    public async Task APublicMomentIsCountedInTheCellOfItsPublishedPoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+
+        var moment = await CaptureAsync(client, latitude, longitude, "public", NewMarker());
+        var published = await ReadPublishedPointAsync(moment.ClientMomentId);
+
+        var (grid, cell) = CellAround(published.Latitude, published.Longitude);
+
+        var view = await ClustersAsync(client, ClusterQuery(cell, grid.Zoom));
+
+        Assert.Equal(grid.Zoom, view.Zoom);
+
+        var cluster = Assert.Single(
+            view.Clusters,
+            found => found.Cell.X == grid.ColumnOf(published.Longitude) &&
+                     found.Cell.Y == grid.RowOf(published.Latitude));
+
+        Assert.Equal(1, cluster.Count);
+
+        // **The lattice has two definitions - one in C# and one in the GROUP BY - and this is what
+        // holds them together.** The cell the database assigned this Moment to is the cell the
+        // domain grid puts its published coordinate in, indices and bounds alike.
+        Assert.Equal(cell.South, cluster.Cell.South, 9);
+        Assert.Equal(cell.North, cluster.Cell.North, 9);
+        Assert.Equal(cell.West, cluster.Cell.West, 9);
+        Assert.Equal(cell.East, cluster.Cell.East, 9);
+
+        // One place in the cell, so the centroid is that place's point exactly.
+        Assert.Equal(published.Latitude, cluster.Latitude, PublicCoordinate.DecimalPlaces);
+        Assert.Equal(published.Longitude, cluster.Longitude, PublicCoordinate.DecimalPlaces);
+    }
+
+    [Fact]
+    public async Task ACellAroundTheRealCoordinateCountsNothing()
+    {
+        // **The clustering half of the test that proves the filter is on the published point**, and
+        // the only cluster test that would fail if it were not. Every other one here draws a box
+        // wide enough to hold both coordinates, so all of them would pass just as happily against a
+        // query that grouped the rows a real-coordinate filter let through - which would let a
+        // client binary-search a home address while every centroid stayed perfectly approximated.
+        //
+        // Verified by introducing the leak on purpose: with the bounds compared against
+        // MomentLocation.Latitude, this test and its control below are the ones that fail.
+        var client = await ArrangeSignedInClientAsync();
+
+        var (clientMomentId, latitude, longitude) = await ArrangeWellSeparatedMomentAsync(client);
+
+        var published = await ReadPublishedPointAsync(clientMomentId);
+        var (grid, cell) = CellAround(latitude, longitude);
+
+        // The premise, asserted rather than assumed: this cell really does exclude the published
+        // point, so an empty answer means the filter ignored the real coordinate.
+        Assert.False(
+            cell.Contains(published.Latitude, published.Longitude),
+            "The cell was meant to exclude the published point.");
+
+        var view = await ClustersAsync(client, ClusterQuery(cell, grid.Zoom));
+
+        Assert.Empty(view.Clusters);
+    }
+
+    [Fact]
+    public async Task ACellAroundThePublishedPointCountsIt()
+    {
+        // The control for the test above. Without it, an empty answer there could mean the cell was
+        // wrong, or that nothing had been stored, or that clustering was broken outright.
+        var client = await ArrangeSignedInClientAsync();
+
+        var (clientMomentId, _, _) = await ArrangeWellSeparatedMomentAsync(client);
+
+        var published = await ReadPublishedPointAsync(clientMomentId);
+        var (grid, cell) = CellAround(published.Latitude, published.Longitude);
+
+        var view = await ClustersAsync(client, ClusterQuery(cell, grid.Zoom));
+
+        Assert.NotEmpty(view.Clusters);
+        Assert.Contains(view.Clusters, cluster => cluster.Count >= 1);
+    }
+
+    [Fact]
+    public async Task ManyMomentsAtOnePlaceAreOneClusterStandingOnOnePoint()
+    {
+        // **D-72 as clustering sees it.** A cell holding one place averages one value however many
+        // Moments are on it, so the centroid is that point and no amount of publishing moves it
+        // towards the truth. Keyed on the Moment, each of these three would have carried its own
+        // offset and this centroid would have been a better estimate of the capture than any of
+        // them - which is the leak the keying exists to prevent and this is the shape of it.
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+
+        var first = await CaptureAsync(client, latitude, longitude, "public", NewMarker());
+
+        await CaptureAsync(client, latitude, longitude, "public", NewMarker(), CapturedAt.AddMinutes(5));
+        await CaptureAsync(client, latitude, longitude, "public", NewMarker(), CapturedAt.AddMinutes(9));
+
+        var published = await ReadPublishedPointAsync(first.ClientMomentId);
+        var (grid, cell) = CellAround(published.Latitude, published.Longitude);
+
+        var view = await ClustersAsync(client, ClusterQuery(cell, grid.Zoom));
+
+        var cluster = Assert.Single(
+            view.Clusters,
+            found => found.Cell.X == grid.ColumnOf(published.Longitude) &&
+                     found.Cell.Y == grid.RowOf(published.Latitude));
+
+        Assert.Equal(3, cluster.Count);
+
+        Assert.Equal(published.Latitude, cluster.Latitude, PublicCoordinate.DecimalPlaces);
+        Assert.Equal(published.Longitude, cluster.Longitude, PublicCoordinate.DecimalPlaces);
+    }
+
+    [Fact]
+    public async Task OnlyThePublicMomentsAtAPlaceAreCounted()
+    {
+        // **Visibility is filtered per Moment, not per place**, which is the distinction a count can
+        // get wrong in a way a list cannot: all three of these hang off one anchor, and that anchor
+        // has published - so the cell exists and the question is only what it adds up to. A count of
+        // three here would mean the private and Earth Mate Moments had been counted on the strength
+        // of their place being public, which is the sort of thing an aggregate does when the join
+        // and the filter are written in the wrong order.
+        //
+        // This replaced a test that captured one private Moment and asserted the whole response was
+        // empty. That one passed and then failed on a rerun: the suite's coordinates are random
+        // within one stretch of ocean and the database persists, so a box a tenth of a degree wide
+        // eventually contains a stranger. A tight cell with a known count does not care who else is
+        // on the map, which is the same lesson the markers elsewhere in this class encode.
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+
+        var publicMoment = await CaptureAsync(client, latitude, longitude, "public", NewMarker());
+
+        await CaptureAsync(client, latitude, longitude, "onlyMe", NewMarker(), CapturedAt.AddMinutes(3));
+        await CaptureAsync(client, latitude, longitude, "earthMate", NewMarker(), CapturedAt.AddMinutes(6));
+
+        var published = await ReadPublishedPointAsync(publicMoment.ClientMomentId);
+        var (grid, cell) = CellAround(published.Latitude, published.Longitude);
+
+        var view = await ClustersAsync(client, ClusterQuery(cell, grid.Zoom));
+
+        var cluster = Assert.Single(
+            view.Clusters,
+            found => found.Cell.X == grid.ColumnOf(published.Longitude) &&
+                     found.Cell.Y == grid.RowOf(published.Latitude));
+
+        Assert.Equal(1, cluster.Count);
+    }
+
+    [Fact]
+    public async Task TheCountsInABoxAgreeWithTheMomentsInTheSameBox()
+    {
+        // **The two queries cross-checked against each other**, which is the only test here that
+        // could catch a cell assignment that quietly dropped or double-counted a row: the clusters
+        // are counting exactly the Moments the other query names, so their total has to match.
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+
+        var marker = NewMarker();
+
+        await CaptureAsync(client, latitude, longitude, "public", marker);
+        await CaptureAsync(client, latitude, longitude, "public", marker, CapturedAt.AddMinutes(4));
+
+        var box = GlobeBounds.Create(
+            latitude - 0.05,
+            latitude + 0.05,
+            longitude - 0.05,
+            longitude + 0.05);
+
+        var moments = await GlobeAsync(client, BoxQuery(box));
+        var clusters = await ClustersAsync(client, ClusterQuery(box, 12));
+
+        Assert.False(moments.Truncated, "A truncated page cannot be compared against a count.");
+        Assert.Equal(moments.Moments.Count, clusters.Clusters.Sum(cluster => cluster.Count));
+    }
+
+    [Fact]
+    public async Task TheWholeWorldIsAnOrdinaryClusterRequest()
+    {
+        // **The box the point query refuses outright, and the reason clusters exist.** Zoom 4 is a
+        // lattice of 32 by 16 over the world - inside the cell cap - and the suite has left public
+        // Moments in it, so this is a real answer rather than an empty one.
+        var client = await ArrangeSignedInClientAsync();
+
+        await CaptureAsync(client, 23.78, 90.41, "public", NewMarker());
+
+        var view = await ClustersAsync(client, "south=-90&north=90&west=-180&east=180&zoom=4");
+
+        Assert.Equal(4, view.Zoom);
+        Assert.NotEmpty(view.Clusters);
+
+        // Every cluster sits inside the cell it reports, and every cell is on the world.
+        foreach (var cluster in view.Clusters)
+        {
+            Assert.True(cluster.Count > 0, "A cluster with nothing in it should not be reported.");
+
+            Assert.InRange(cluster.Latitude, cluster.Cell.South, cluster.Cell.North);
+            Assert.InRange(cluster.Longitude, cluster.Cell.West, cluster.Cell.East);
+        }
+
+        // The same request to the other endpoint is still refused, which is the division of labour
+        // this part of the phase exists to create.
+        var refused = await client.GetAsync(
+            "/api/v1/globe/moments?south=-90&north=90&west=-180&east=180");
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+    }
+
+    [Fact]
+    public async Task ARequestCoveringTooManyCellsIsRefusedWithTheCountAndAdvice()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var response = await client.GetAsync(FormattableString.Invariant(
+            $"/api/v1/globe/clusters?south=0&north=10&west=0&east=10&zoom={GlobeGrid.MaxZoom}"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync();
+
+        // Refused on the question, so the message is about the question: how many cells were asked
+        // for, and which way to move. Nothing about how much is there.
+        Assert.Contains("Zoom out", body, StringComparison.Ordinal);
+        Assert.Contains("cells", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(99)]
+    public async Task AZoomOffTheScaleIsRefused(int zoom)
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var response = await client.GetAsync(FormattableString.Invariant(
+            $"/api/v1/globe/clusters?south=0&north=1&west=0&east=1&zoom={zoom}"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task AClusterBoxThatIsNotARectangleIsRefused()
+    {
+        // North below south is not a rectangle in any projection, here as much as there. The width
+        // limit is the one rule the two endpoints do not share.
+        var client = await ArrangeSignedInClientAsync();
+
+        var response = await client.GetAsync(
+            "/api/v1/globe/clusters?south=23.9&north=23.7&west=90.3&east=90.5&zoom=8");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheExactCoordinateNeverAppearsInAClusterResponse()
+    {
+        // The same whole-payload search the point query is held to, because a centroid is computed
+        // from stored values and a mistake in the aggregate is exactly the kind that would put a
+        // real coordinate in a response that looks approximate.
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+
+        await CaptureAsync(client, latitude, longitude, "public", NewMarker());
+
+        var payload = await client.GetStringAsync(FormattableString.Invariant(
+            $"/api/v1/globe/clusters?south={latitude - 0.05}&north={latitude + 0.05}&west={longitude - 0.05}&east={longitude + 0.05}&zoom=12"));
+
+        foreach (var format in new[] { "F6", "F5", "F4", "R" })
+        {
+            Assert.DoesNotContain(
+                latitude.ToString(format, CultureInfo.InvariantCulture),
+                payload,
+                StringComparison.Ordinal);
+
+            Assert.DoesNotContain(
+                longitude.ToString(format, CultureInfo.InvariantCulture),
+                payload,
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task ClustersRequireAnAccessToken()
+    {
+        var response = await factory.CreateClient().GetAsync(
+            "/api/v1/globe/clusters?south=0&north=1&west=0&east=1&zoom=8");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ClustersArePublishedInTheOpenApiDocument()
+    {
+        var document = await factory.CreateClient().GetStringAsync("/openapi/v1.json");
+
+        Assert.Contains("/api/v1/globe/clusters", document, StringComparison.Ordinal);
+        Assert.Contains("GlobeClustersResponse", document, StringComparison.Ordinal);
+        Assert.Contains("MomentClusterResponse", document, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheCellCapIsTheOneTheServiceEnforces()
+    {
+        // The endpoint documents the cap and the service applies it, so the two are pinned together
+        // the way the Moment cap already is.
+        Assert.Equal(1024, GlobeService.MaxCellsPerView);
     }
 }

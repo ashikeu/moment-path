@@ -12,17 +12,26 @@ using MomentPath.Domain.Globe;
 namespace MomentPath.Api.Controllers;
 
 /// <summary>
-/// Globe: the public Moments in an area of the world (G-01).
+/// Globe: the public Moments in an area of the world, named or counted (G-01).
 /// </summary>
 /// <remarks>
 /// <para>
-/// <strong>The first endpoint in this product that returns one person's data to another</strong>,
-/// and the only one whose query is not scoped to the caller. What makes that safe is not checked
-/// here - it is structural, and lives in three places: the coordinate was approximated when the
-/// place first published and cannot be recomputed (A-02, D-72), the bounds are tested against that
-/// same approximation so the filter cannot be used to search for the truth
-/// (<see cref="GlobeBounds"/>), and the response contract has no field an exact coordinate could be
-/// written into (A-01).
+/// <strong>The first endpoints in this product that return one person's data to another</strong>,
+/// and the only ones whose queries are not scoped to the caller. What makes that safe is not
+/// checked here - it is structural, and lives in three places: the coordinate was approximated when
+/// the place first published and cannot be recomputed (A-02, D-72), the bounds are tested against
+/// that same approximation so the filter cannot be used to search for the truth
+/// (<see cref="GlobeBounds"/>), and the response contracts have no field an exact coordinate could
+/// be written into (A-01). For clusters there is a fourth: the cell a Moment is counted in, and the
+/// centroid the cell is drawn at, are computed from that same approximation and from nothing else
+/// (<see cref="GlobeGrid"/>, D-75).
+/// </para>
+/// <para>
+/// <strong>Two queries, because the two questions cannot be bounded the same way.</strong>
+/// <see cref="Moments"/> names every Moment it found, so it has to refuse a box too wide to answer
+/// honestly and admit when a dense one was cut. <see cref="Clusters"/> counts instead, so its answer
+/// is bounded by the request's own geometry - which lets it accept any box on Earth and promise a
+/// complete answer. The two ranges overlap, so no view falls between them.
 /// </para>
 /// <para>
 /// <strong>Authenticated, though the Moments are public.</strong> Nothing here is tailored to the
@@ -33,8 +42,10 @@ namespace MomentPath.Api.Controllers;
 /// <para>
 /// <strong>Not ready to ship, and the gap is policy rather than code.</strong> Nothing applies a
 /// home radius (I-16), protects sensitive locations beyond a radius (I-09, S-06), or lets anybody
-/// report, block or hide what they find (G-02, I-14). This endpoint is complete and tested as a
-/// query; it is not a public surface until those exist.
+/// report, block or hide what they find (G-02, I-14). Both endpoints are complete and tested as
+/// queries; they are not a public surface until those exist. Clustering makes this more pressing
+/// rather than less: it does not publish anything more precise, but it makes the whole world cheap
+/// to sweep for the corners that have anything in them.
 /// </para>
 /// </remarks>
 [ApiController]
@@ -51,9 +62,10 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
     /// <c>south</c> is not a rectangle in any projection and is refused rather than swapped.
     /// </para>
     /// <para>
-    /// A box wider than <see cref="GlobeBounds.MaxSpanDegrees"/> degrees on either axis is refused.
-    /// A whole-world view needs clustering, which does not exist yet - and a capped list standing in
-    /// for one would draw forty Moments where there are forty thousand, which is a map that lies.
+    /// A box wider than <see cref="GlobeBounds.MaxPointQuerySpanDegrees"/> degrees on either axis is
+    /// refused, because a capped list standing in for a wide view would draw forty Moments where
+    /// there are forty thousand, which is a map that lies. A wide view is what
+    /// <see cref="Clusters"/> is for.
     /// </para>
     /// </remarks>
     [HttpGet("moments")]
@@ -67,11 +79,18 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
         [FromQuery] double east,
         CancellationToken cancellationToken)
     {
-        GlobeBounds bounds;
+        GlobeView view;
 
         try
         {
-            bounds = GlobeBounds.Create(south, north, west, east);
+            // The span limit belongs to this query rather than to the rectangle, so it is the
+            // service that refuses - which puts the call inside the try. The only domain code on
+            // this path is the bounds and that limit, and both refuse the *question*; nothing
+            // further in can throw a DomainException, so nothing further in can be reported as a
+            // bad request by mistake.
+            view = await globe.ListAsync(
+                GlobeBounds.Create(south, north, west, east),
+                cancellationToken);
         }
         catch (DomainException exception)
         {
@@ -85,8 +104,6 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
                 HttpContext.TraceIdentifier));
         }
 
-        var view = await globe.ListAsync(bounds, cancellationToken);
-
         return Ok(new GlobeMomentsResponse(
             [.. view.Moments.Select(moment => new PublicMomentResponse(
                 moment.Id,
@@ -97,6 +114,74 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
                 moment.HasMedia,
                 ToDto(moment.MediaKind)))],
             view.Truncated));
+    }
+
+    /// <summary>
+    /// How many public Moments are in each cell of an area, so a wide view can be drawn.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The counterpart to <see cref="Moments"/>, and the reason that one can afford to refuse a
+    /// wide box. The rectangle is given the same way; <c>zoom</c> chooses the size of a cell, from
+    /// <see cref="GlobeGrid.MinZoom"/> - where the world is four cells - to
+    /// <see cref="GlobeGrid.MaxZoom"/>, which is as fine as a lattice can usefully be given that a
+    /// published point is only accurate to about a hundred metres.
+    /// </para>
+    /// <para>
+    /// <strong>Any box on Earth is allowed here, and the brake is on the lattice instead</strong>: a
+    /// request covering more than <see cref="GlobeService.MaxCellsPerView"/> cells is refused, and
+    /// the client lowers its zoom or narrows its box. Because that is a property of the request
+    /// rather than of the data, the answer is always complete - there is no truncation flag on this
+    /// response and nothing is silently dropped from it.
+    /// </para>
+    /// <para>
+    /// The two limits overlap by construction rather than by luck: every box the point query
+    /// accepts is one this endpoint can also answer, at some zoom, and every box it refuses is one
+    /// this endpoint can answer. There is no view a client can want that neither serves.
+    /// </para>
+    /// </remarks>
+    [HttpGet("clusters")]
+    [ProducesResponseType<GlobeClustersResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> Clusters(
+        [FromQuery] double south,
+        [FromQuery] double north,
+        [FromQuery] double west,
+        [FromQuery] double east,
+        [FromQuery] int zoom,
+        CancellationToken cancellationToken)
+    {
+        GlobeClusterView view;
+
+        try
+        {
+            view = await globe.ClusterAsync(
+                GlobeGrid.AtZoom(zoom),
+                GlobeBounds.Create(south, north, west, east),
+                cancellationToken);
+        }
+        catch (DomainException exception)
+        {
+            return BadRequest(ApiErrorResponse.Create(
+                ErrorCodes.ValidationFailed,
+                exception.Message,
+                HttpContext.TraceIdentifier));
+        }
+
+        return Ok(new GlobeClustersResponse(
+            view.Zoom,
+            [.. view.Clusters.Select(cluster => new MomentClusterResponse(
+                cluster.Latitude,
+                cluster.Longitude,
+                cluster.Count,
+                new GlobeCellResponse(
+                    cluster.Column,
+                    cluster.Row,
+                    cluster.Cell.South,
+                    cluster.Cell.North,
+                    cluster.Cell.West,
+                    cluster.Cell.East)))]));
     }
 
     /// <summary>

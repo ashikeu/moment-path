@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-11-26 (Phase 3).
+Last updated 2026-12-14 (Phase 8, part 4).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -97,6 +97,15 @@ by the value itself), stored to three decimal places in a `decimal(6,3)` column 
 can later write a coordinate more precise than the value deserves. See
 `PublicLocationProjector`.
 
+**Part 4 built the clustering this correction was made for** (D-75), and the keying is what makes it
+safe: the points a cell averages belong to distinct places and are frozen, so every average Globe
+computes is one an observer could already compute from the point query's own responses. `GlobeGrid`
+is consequently the file that would *become* this leak if the point ever went back to being
+per-Moment, and the argument is written there as well as here. The published precision also turned
+out to set the lattice's own limit - a cell finer than the 0.001-degree step between two published
+points cannot group anything - so `GlobeGrid.MaxZoom` is computed from
+`PublicCoordinate.DecimalPlaces` rather than chosen.
+
 ### 2.4 Three-tier location data — `PROPOSED` (A-03)
 
 ```
@@ -149,9 +158,25 @@ indexes and no spatial type at all.
 
 So `geography` is still not built, now for a better reason than "nothing asks": the thing that asks
 does not need it. It earns its place when the query stops being a rectangle - a radius, a true
-distance ordering, a polygon - and the first of those is likely clustering. Generated SQL also held
-up here, so the hand-written SQL this section anticipated has not been needed either; clustering is
-where that question returns, because an aggregate is the whole query rather than a filter on one.
+distance ordering, a polygon.
+
+**Part 4 then asked both questions again and got the same answer twice.** Clustering was named here
+as the likely first use of a `geography` column and of hand-written SQL, and it needed neither. The
+aggregate is a `GROUP BY FLOOR(...)` over the same filtered index - still a range seek with an
+arithmetic grouping on top - and the generated plan is what hand-written SQL would have asked for.
+There was a positive reason not to write it by hand as well: the lattice's arithmetic is defined once
+in `GlobeGrid`, where the domain tests check it, and a string would have put a second definition of
+it somewhere the two could drift apart silently.
+
+What part 4 did hit is the other half of this section's warning - the point where generated SQL and
+tuned SQL diverge - but from an unexpected direction. EF typed a parameter from the column it was
+divided into, so the cell size reached SQL Server as `decimal(6,3)` and 0.001373 became 0.001;
+`EF.Constant` fixed it by inlining the value as a literal. The lesson is the one part 3 already
+recorded from the opposite side: with a value-converted column, the conversion follows the column
+into every expression it touches, in both directions.
+
+SQL will earn its place at a stored aggregate that avoids scanning the box at all, which is the
+change a million public Moments will force and nothing before that will.
 
 ### 2.6 Session model — `PROPOSED` (A-05)
 

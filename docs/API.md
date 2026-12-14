@@ -134,7 +134,8 @@ development accommodations that must be revisited before any real deployment.
 | GET | `/api/v1/journeys` | bearer | The owner's journeys, newest first. `?limit=` clamped to 1–100; `?from=`/`?to=` narrow to journeys **overlapping** that window |
 | GET | `/api/v1/journeys/{clientJourneyId}` | bearer | One journey with its tracking gaps |
 | GET | `/api/v1/journeys/{clientJourneyId}/route` | bearer | The journey as drawable geometry: segments, gaps and authoritative statistics. `?simplifyToleranceMeters=` thins the geometry for drawing only |
-| GET | `/api/v1/globe/moments` | bearer | Public Moments whose place falls inside `?south=&north=&west=&east=`, newest capture first. The only endpoint here not scoped to the caller |
+| GET | `/api/v1/globe/moments` | bearer | Public Moments whose place falls inside `?south=&north=&west=&east=`, newest capture first. The only endpoints here not scoped to the caller |
+| GET | `/api/v1/globe/clusters` | bearer | How many public Moments are in each cell of `?zoom=` over `?south=&north=&west=&east=`, with each cell's centroid. Any box, including the whole world |
 
 **This table is behind.** The Phase 5 Moment routes (`/api/v1/moments` and its children) are
 implemented, tested and absent from it; they are described in `PROJECT_PROGRESS.md` and in
@@ -142,6 +143,44 @@ implemented, tested and absent from it; they are described in `PROJECT_PROGRESS.
 
 See `AUTHENTICATION.md` for the session model, rotation and replay handling, and
 `LOCATION_TRACKING.md` for how the device produces what these endpoints receive.
+
+### Globe is two queries, and the limits are what divide them
+
+`GET /globe/moments` names every Moment it found; `GET /globe/clusters` counts them per cell. The
+pair exists because the two questions cannot be bounded the same way, and the difference shows up in
+the contract.
+
+- **`/globe/moments` refuses a box wider than ten degrees on either axis**, and within an allowed box
+  returns at most a hundred Moments with `truncated` saying whether there were more. "How many
+  public Moments are in this box?" is only answerable by looking, so the brake is on the answer and
+  the response has to admit when it was cut. A map drawing forty Moments where there are forty
+  thousand lies about how busy a place is; `truncated` is what lets a client avoid drawing that.
+- **`/globe/clusters` accepts any rectangle on Earth and refuses a lattice of more than 1,024
+  cells** at the zoom asked for. How many cells a box touches is arithmetic on the request, so the
+  brake is on the question - and **the response therefore has no `truncated` flag at all**. Every
+  cell with anything in it is returned, every cell with nothing in it is absent, and a client never
+  has to wonder whether the counts it is drawing are all of them. The refusal names how many cells
+  were asked for, because that is the one figure a client cannot work out without reimplementing the
+  lattice.
+
+The two ranges overlap by construction: every box either endpoint refuses, the other can answer, and
+the widest box `/globe/moments` accepts still clusters at zoom 9, where a cell is about 39 km. There
+is no view a client can want that neither serves.
+
+`zoom` runs from 0, where the world is four cells, to 17, where a cell is about 152 m. The upper end
+is derived from the published coordinate's own precision rather than chosen: a finer cell cannot
+group anything, because every published point is rounded to about 111 m, so a request below it is
+refused with advice to ask for the Moments instead. The whole world fits the cell cap up to zoom 4.
+
+Every coordinate either endpoint returns is the **place's published approximation**, within about a
+kilometre of the real capture, and every Moment at one place carries the same pair (A-02, D-72). A
+cluster's `latitude` and `longitude` are the mean of the published points in its cell, weighted by
+how many Moments sit on each - not the cell's centre, and **not a location**: a cluster of two places
+renders where neither of them is. Each cluster carries its cell's bounds for that reason, and its
+cell indices, which are a key that stays the same between requests at one zoom.
+
+Neither endpoint's response has any field for an exact coordinate, for an accuracy or mocked flag,
+for an author, or for a route to the media. See D-74 and D-75 for why each absence is load-bearing.
 
 ### The route response is segments, not a point list
 

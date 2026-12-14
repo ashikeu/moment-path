@@ -24,7 +24,7 @@ namespace MomentPath.Domain.Globe;
 public readonly record struct GlobeBounds
 {
     /// <summary>
-    /// The widest span, in degrees, a single request may cover on either axis.
+    /// The widest span, in degrees, a request for individual Moments may cover on either axis.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -33,13 +33,22 @@ public readonly record struct GlobeBounds
     /// </para>
     /// <para>
     /// The ordinary one is cost - an unbounded box is "send me every public Moment on Earth". The
-    /// other is honesty: with no clustering, a wide box would have to return some capped subset,
-    /// and a map showing forty Moments where there are forty thousand is a map that lies about how
-    /// busy a place is. A refusal tells the client to zoom in or ask for clusters; a truncated
-    /// answer tells it nothing and looks correct.
+    /// other is honesty: a wide box would have to return some capped subset, and a map showing
+    /// forty Moments where there are forty thousand is a map that lies about how busy a place is. A
+    /// refusal tells the client to zoom in or ask for clusters; a truncated answer tells it nothing
+    /// and looks correct.
+    /// </para>
+    /// <para>
+    /// <strong>It belongs to that one query rather than to the rectangle, which is why it is no
+    /// longer checked in <see cref="Create"/>.</strong> Until clusters existed the distinction made
+    /// no difference, because there was only one thing to do with a box. There are two now: this
+    /// span bounds the query that must name every Moment it found, and <c>GlobeGrid</c>'s cell count
+    /// bounds the one that counts them instead. A cell's own bounds are a rectangle too, and at the
+    /// coarsest zoom one of them is 180 degrees wide - a value a span-checking constructor would
+    /// have refused to describe.
     /// </para>
     /// </remarks>
-    public const double MaxSpanDegrees = 10;
+    public const double MaxPointQuerySpanDegrees = 10;
 
     private GlobeBounds(double south, double north, double west, double east)
     {
@@ -112,16 +121,27 @@ public readonly record struct GlobeBounds
                 "The northern edge of the bounds is below the southern edge.");
         }
 
-        var bounds = new GlobeBounds(south, north, west, east);
+        return new GlobeBounds(south, north, west, east);
+    }
 
-        if (bounds.LatitudeSpan > MaxSpanDegrees || bounds.LongitudeSpan > MaxSpanDegrees)
+    /// <summary>
+    /// Refuses a box wider than a query can answer honestly, with advice the client can act on.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Enforced by the query that has the limit rather than by the constructor, so the rule has one
+    /// definition and the rectangle keeps one meaning. A refusal a client cannot act on is just a
+    /// failure, so the message says which of the two things to do about it.
+    /// </para>
+    /// </remarks>
+    public void EnsureSpanAtMost(double maxSpanDegrees)
+    {
+        if (LatitudeSpan > maxSpanDegrees || LongitudeSpan > maxSpanDegrees)
         {
             throw new DomainException(
-                $"Globe bounds may span at most {MaxSpanDegrees} degrees on each axis. " +
+                $"Globe bounds may span at most {maxSpanDegrees} degrees on each axis. " +
                 "Zoom in, or ask for clusters.");
         }
-
-        return bounds;
     }
 
     /// <summary>Whether a published point falls inside these bounds.</summary>

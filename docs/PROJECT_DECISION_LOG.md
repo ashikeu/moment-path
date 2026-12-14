@@ -1956,3 +1956,96 @@ filters matter more than the indexes: most Moments are private and most places h
 so unfiltered indexes would be mostly rows this surface can never return, paid for on every write.
 Still no `geography` column - a rectangle over two decimal columns is a range seek, and geography
 earns its place when the query stops being a rectangle.
+
+---
+
+### D-75 - Globe clusters on a world lattice, and the averaging is safe only because of D-72
+
+**Status: decided and implemented, 2026-12-14 (Phase 8, part 4).**
+
+The query that makes a whole-world view possible. It is also the query D-72 was written about, and
+that is the first thing to settle.
+
+**Clustering averages published points, which is the operation that would have leaked - and here it
+adds no sample.** A cluster renders at the mean of the points inside it, and the mean of repeated
+samples of one truth converges on that truth. Under A-02 as originally written, with a point per
+Moment, every cell holding several Moments at one place would have handed an observer a better
+estimate of that place than any single response contained, and would have recomputed it at every
+zoom. Keyed on the place (D-72), the points in a cell belong to distinct places and each was
+computed once and frozen, so there is nothing for a mean to converge on. Stated at its strongest:
+**every average this grid computes is one an observer could already compute from the point query's
+own responses**, because the points it averages are exactly the points that query returns.
+Clustering grants no capability that the surface did not already grant.
+
+The residual, written down because it is the part that is not zero: an anchor belongs to one user
+(D-49), so two people whose homes are the same house publish two independent points about one truth,
+and the mean of two is 1/root-2 of the error of one. That is about 700 m rather than 1 km, it
+requires knowing that the two anchors are the same house, and it is available from the point query
+without any clustering at all. A popular venue converges further as more people publish there, which
+is the one case where converging is harmless, because a venue is not private.
+
+It follows that `GlobeGrid` is the file that would become the leak if the public point ever went
+back to being per-Moment. The argument is written there as well as here, because that is the join
+R-04 and A-02 failed to make the first time.
+
+**A lattice fixed to the world, not distance-based clustering and not a lattice fixed to the
+request.** Supercluster-style agglomeration depends on the order points arrive and on which points
+are in the set, so panning a map by a pixel reshuffles the clusters and two people looking at one
+city see different ones. A lattice anchored at the south-west corner of the world gives one answer
+per cell per zoom, for everybody, forever. Anchoring it to the box instead - to make cells square on
+screen at the box's own latitude, say - would be a different lattice on every pan, which is the same
+defect wearing a grid's clothes.
+
+**Cells are square in degrees, which is not square on a Mercator screen.** A cell appears about 1.7
+times taller than wide in London and worse further north. The exact Mercator lattice was declined
+because it needs a logarithm and a tangent per row inside a `GROUP BY`, and because a client cannot
+reproduce the cell edges from the response without repeating that arithmetic in the same precision.
+A degree lattice has edges two multiplications away, each cluster carries its cell's bounds, and a
+client that wants square markers draws them square at the centroid.
+
+**The zoom range is derived, not chosen.** A cell at the finest zoom is still wider than the step
+between two published coordinates; one zoom finer is not. Below that point every cell holds at most
+one distinct published value, so the count is "how many Moments at this one place" and the centroid
+is that place's point - which the point query already returns, with the Moments attached.
+`GlobeGrid.MaxZoom` is computed from `PublicCoordinate.DecimalPlaces` rather than written down, so
+publishing to four places one day would move it without anybody remembering that the two were
+related. It is 17 today, where a cell is about 152 m.
+
+**The cluster query brakes on the question; the point query brakes on the answer.** "How many public
+Moments are in this box?" is only answerable by looking, so that query returns a capped page and
+admits it was cut. "How many cells does this box touch at this zoom?" is arithmetic on the request,
+so a request covering more than 1,024 cells is refused before the database is touched and everything
+else is answered in full. **There is therefore no `truncated` flag on a cluster response, and its
+absence is a promise**: every cell with anything in it is returned, and a client never has to wonder
+whether the counts it is drawing are all of them. Returning the thousand largest clusters instead
+would understate every sparse corner of the view, which is the same lie as a truncated list.
+
+1,024 is about twice what a correct client asks for - clusters 64 px apart over a 1080 by 1920 screen
+want roughly 500 cells - so a request for tens of thousands is a client asking for a lattice finer
+than its own screen, which is a bug or an abuse rather than a view. The world is available up to
+zoom 4, a 32 by 16 lattice, which is about what a globe view draws.
+
+**The two limits overlap by construction, and it is asserted.** Every box the point query accepts
+can be clustered at some zoom, every box it refuses can be clustered at some zoom, and the widest box
+it accepts still clusters down to zoom 9 - cells of a few tens of kilometres, a useful map rather
+than a formality. If the two rules had left a gap, a client would have found a zoom at which the map
+simply stopped.
+
+**What a cluster carries, and what it does not.** The centroid, the count of Moments, and the cell -
+indices for a key that survives a pan, bounds for the rectangle to ask about next. No author and no
+count of places: a place is one person's notion of one of their own haunts, so counting places would
+begin to describe who is in a cell rather than what is. The centroid is no more precise than the
+points it averages and is not a location - a cluster of two places renders where neither of them is,
+which is what a cluster marker means on any map.
+
+**The span limit moved out of `GlobeBounds.Create` and into the query that has it.** It was never a
+property of a rectangle; it was a property of the one query that had to answer without clustering.
+Two things now ask about boxes, and a cell's own bounds are a rectangle too - 180 degrees wide at the
+coarsest zoom, which a span-checking constructor would have refused to describe.
+
+**EF Core, including for the aggregate.** A-04 named clustering as the likely place hand-written SQL
+would start; it was not. The generated `GROUP BY FLOOR(...)` over the filtered index is the plan
+hand-written SQL would have asked for, and a string would have moved the lattice's arithmetic out of
+C# - where `GlobeGrid` defines it once and the domain tests check it - into a place where the two
+definitions could drift apart silently. SQL will earn its place at a stored aggregate that avoids
+scanning the box at all, which is a different change.

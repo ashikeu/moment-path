@@ -1,4 +1,5 @@
 using MomentPath.Application.Globe;
+using MomentPath.Domain.Common;
 using MomentPath.Domain.Globe;
 using MomentPath.Domain.Moments;
 
@@ -18,6 +19,11 @@ internal sealed class FakeGlobeStore(params PublicMoment[] moments) : IGlobeStor
 
     public int LastLimit { get; private set; }
 
+    public GlobeGrid? LastGrid { get; private set; }
+
+    /// <summary>Whether the cluster query was reached at all, which a refusal must not do.</summary>
+    public bool Clustered { get; private set; }
+
     public Task<IReadOnlyList<PublicMoment>> ListInBoundsAsync(
         GlobeBounds bounds,
         int limit,
@@ -27,6 +33,33 @@ internal sealed class FakeGlobeStore(params PublicMoment[] moments) : IGlobeStor
         LastLimit = limit;
 
         return Task.FromResult<IReadOnlyList<PublicMoment>>([.. moments.Take(limit)]);
+    }
+
+    public Task<IReadOnlyList<MomentCluster>> ListClustersAsync(
+        GlobeGrid grid,
+        GlobeBounds bounds,
+        CancellationToken cancellationToken)
+    {
+        LastBounds = bounds;
+        LastGrid = grid;
+        Clustered = true;
+
+        // One cluster per distinct published point, which is what the real store's GROUP BY
+        // produces for points far enough apart to be in different cells.
+        return Task.FromResult<IReadOnlyList<MomentCluster>>(
+        [
+            .. moments
+                .GroupBy(moment => (moment.Latitude, moment.Longitude))
+                .Select(cell => new MomentCluster(
+                    grid.ColumnOf(cell.Key.Longitude),
+                    grid.RowOf(cell.Key.Latitude),
+                    grid.CellBounds(
+                        grid.ColumnOf(cell.Key.Longitude),
+                        grid.RowOf(cell.Key.Latitude)),
+                    cell.Key.Latitude,
+                    cell.Key.Longitude,
+                    cell.Count())),
+        ]);
     }
 }
 
@@ -166,5 +199,124 @@ public sealed class GlobeServiceTests
             typeof(PublicMoment).GetProperties(),
             property => property.Name.Contains("Url", StringComparison.OrdinalIgnoreCase) ||
                         property.Name.Contains("StorageKey", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ABoxWiderThanThePointQueryAllowsIsRefusedByTheService()
+    {
+        // The limit moved out of GlobeBounds when clusters arrived, so this is now the test that it
+        // is still applied at all. Without it the rectangle would construct happily and the store
+        // would be handed a box spanning the world.
+        var store = new FakeGlobeStore(Many(1));
+
+        var refusal = await Assert.ThrowsAsync<DomainException>(() =>
+            new GlobeService(store).ListAsync(
+                GlobeBounds.Create(0, GlobeBounds.MaxPointQuerySpanDegrees + 1, 0, 1),
+                CancellationToken.None));
+
+        Assert.Contains("Zoom in", refusal.Message, StringComparison.Ordinal);
+
+        // Refused before the store was touched, so a bad question costs nothing.
+        Assert.Null(store.LastBounds);
+    }
+
+    [Fact]
+    public async Task AClusterViewIsNeverTruncatedBecauseItIsNeverCut()
+    {
+        // **The difference between the two queries in one assertion.** A point view carries a flag
+        // saying whether it was cut off; a cluster view has no such flag, because the request's own
+        // geometry bounds the answer before the query runs and nothing is ever dropped from it.
+        var store = new FakeGlobeStore(Many(5_000));
+
+        var view = await new GlobeService(store).ClusterAsync(
+            GlobeGrid.AtZoom(8),
+            Bounds(),
+            CancellationToken.None);
+
+        var cluster = Assert.Single(view.Clusters);
+
+        Assert.Equal(5_000, cluster.Count);
+
+        Assert.DoesNotContain(
+            typeof(GlobeClusterView).GetProperties(),
+            property => property.Name.Contains("Truncat", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ABoxCoveringTooManyCellsIsRefusedWithTheCountAndAdvice()
+    {
+        // The brake on the question rather than on the answer. Ten degrees at the finest zoom is
+        // about 53 million cells, so the refusal has to be arithmetic on the request - it cannot
+        // wait to see how many come back.
+        var store = new FakeGlobeStore(Many(1));
+
+        var refusal = await Assert.ThrowsAsync<DomainException>(() =>
+            new GlobeService(store).ClusterAsync(
+                GlobeGrid.AtZoom(GlobeGrid.MaxZoom),
+                GlobeBounds.Create(0, 10, 0, 10),
+                CancellationToken.None));
+
+        Assert.Contains("Zoom out", refusal.Message, StringComparison.Ordinal);
+
+        // Not "we found too much" - the store was never asked.
+        Assert.False(store.Clustered);
+    }
+
+    [Fact]
+    public async Task TheWholeWorldIsAnAnswerableQuestionAtACoarseEnoughZoom()
+    {
+        // The reason clusters exist: the box the point query refuses outright is the ordinary case
+        // here. Zoom 4 is a lattice of 32 by 16 cells over the world, which is 512 - inside the cap.
+        var store = new FakeGlobeStore(Many(3));
+
+        var view = await new GlobeService(store).ClusterAsync(
+            GlobeGrid.AtZoom(4),
+            GlobeBounds.Create(-90, 90, -180, 180),
+            CancellationToken.None);
+
+        Assert.Equal(4, view.Zoom);
+        Assert.NotEmpty(view.Clusters);
+    }
+
+    [Fact]
+    public async Task TheGridAndTheBoundsReachTheStoreUnchanged()
+    {
+        // The same property the point query is held to, and it matters more here: the grid decides
+        // both which cell a Moment counts towards and where that cell is drawn, so a service that
+        // adjusted either would move every marker on the map.
+        var store = new FakeGlobeStore(Many(1));
+        var grid = GlobeGrid.AtZoom(11);
+        var bounds = Bounds();
+
+        await new GlobeService(store).ClusterAsync(grid, bounds, CancellationToken.None);
+
+        Assert.Equal(grid, store.LastGrid);
+        Assert.Equal(bounds, store.LastBounds);
+    }
+
+    [Fact]
+    public async Task AnEmptyAreaIsNoClustersRatherThanEmptyOnes()
+    {
+        // Absent rather than present with a count of zero, so an ocean is a short response.
+        var view = await new GlobeService(new FakeGlobeStore()).ClusterAsync(
+            GlobeGrid.AtZoom(6),
+            Bounds(),
+            CancellationToken.None);
+
+        Assert.Empty(view.Clusters);
+    }
+
+    [Fact]
+    public void AClusterCarriesNoAuthorAndNoPlaceCount()
+    {
+        // What the cluster contract leaves out, asserted the way the point contract's absences are.
+        // A count of places would begin to describe who is in a cell rather than what is, since a
+        // place is one person's notion of one of their own haunts.
+        var properties = typeof(MomentCluster)
+            .GetProperties()
+            .Select(property => property.Name)
+            .ToList();
+
+        Assert.Equal(["Column", "Row", "Cell", "Latitude", "Longitude", "Count"], properties);
     }
 }
