@@ -1,6 +1,6 @@
 # Moment Path — API Conventions
 
-Last updated 2026-12-14 (Phase 8, part 5). Conventions established here apply to every endpoint added
+Last updated 2026-12-14 (Phase 8, part 7). Conventions established here apply to every endpoint added
 in later phases.
 
 ## 1. Versioning
@@ -143,6 +143,33 @@ implemented, tested and absent from it; they are described in `PROJECT_PROGRESS.
 
 See `AUTHENTICATION.md` for the session model, rotation and replay handling, and
 `LOCATION_TRACKING.md` for how the device produces what these endpoints receive.
+
+### The owner's Moment carries the approximation as well as the truth
+
+`GET /moments`, `GET /moments/{id}`, the capture response and the edit responses all carry
+`publicPoint` when the Moment's **place** has published: latitude, longitude, `radiusMeters`, and the
+time the place published.
+
+**This is the only response in the product where an approximated coordinate sits beside the exact
+one**, and it is defensible for one reason: the recipient is the person both numbers describe. A user
+who cannot see what was published cannot judge whether to publish again. The figure is derived from
+their own coordinate and shown to strangers, so withholding it protected nobody.
+
+Three things about the field are easy to get wrong when writing a client:
+
+- **It is a property of the place, not the Moment.** Every Moment at one anchor reports the identical
+  point (D-72). A client that keyed a marker on it would draw one marker for a place, which is
+  correct, and should not be surprised when forty Moments share a coordinate.
+- **It is present when the Moment is no longer public.** A place publishes once and never
+  un-publishes (D-73), so a Moment made private again still reports the point standing behind it.
+  Gating a disclosure on current visibility would hide the case an owner most wants to know about.
+  "Is public" and "has published" are different questions.
+- **`radiusMeters` is stated so a client need not remember it.** A circle of that radius around the
+  published point always contains the real coordinate. Drawing it to scale, in metres on the ground,
+  is what tells a user that a marker is not a position.
+
+No other account ever receives this shape, and the public contracts still carry no field an exact
+coordinate could be put in (D-74).
 
 ### Globe is two queries, and the limits are what divide them
 

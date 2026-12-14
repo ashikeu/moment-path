@@ -135,6 +135,7 @@ class CaptureMomentHandler implements OutboxHandler {
         mediaByteSize: outcome.moment.media?.byteSize,
         mediaDuration: outcome.moment.media?.duration,
         mediaOrientation: outcome.moment.media?.orientation,
+        publicPoint: outcome.moment.publicPoint,
       );
     } on ApiFailure catch (failure) {
       final outboxFailure = _asOutboxFailure(failure);

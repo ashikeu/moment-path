@@ -67,9 +67,63 @@ class CapturedPlace {
   bool get hasRefused =>
       moments.any((moment) => moment.serverRefusalCode != null);
 
-  /// Whether anything here is public, which is to say whether this place is on Globe.
+  /// Whether anything here is public, which is to say whether this place is on Globe **now**.
+  ///
+  /// Distinct from [publicPoint] being present: a place that was public once and is private again
+  /// still has a published point standing behind it (D-73). Both are shown, and they mean different
+  /// things.
   bool get isPublic =>
       moments.any((moment) => moment.visibility == MomentVisibility.public);
+
+  /// What Globe published about this place, as the server reported it (I-39, D-78).
+  ///
+  /// Null when the place has never published, **and also** when this device has not yet been told -
+  /// a Moment captured offline carries no answer until its upload is confirmed. The two are
+  /// deliberately not distinguished here, because the surface already distinguishes them better:
+  /// a Moment waiting to upload says so on its own pin.
+  ///
+  /// Read from any Moment here that has one. Every Moment at an anchor reports the identical point
+  /// (D-72), so there is nothing to reconcile - and that is asserted rather than assumed, because
+  /// if it ever stopped being true this is where the map would start lying.
+  PublicPoint? get publicPoint {
+    for (final moment in moments) {
+      if (moment.publicLatitude case final latitude?) {
+        if (moment.publicLongitude case final longitude?) {
+          return PublicPoint(
+            latitude: latitude,
+            longitude: longitude,
+
+            // The row does not store the radius: it is one number for the whole product, the
+            // server states it on every answer, and a column per row would be three hundred copies
+            // of a constant waiting to disagree with each other.
+            radiusMeters: PublicPoint.fallbackRadiusMeters,
+            publishedAt: moment.publicPublishedAt ?? moment.capturedAt,
+          );
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /// How far the published point is from the truth, for this place, in metres.
+  ///
+  /// The actual distance rather than the maximum - the thing a user wants to know is not "up to a
+  /// kilometre" but "how far, for *my* place", and only the owner can be told it.
+  double? get publishedOffsetMeters {
+    final point = publicPoint;
+
+    if (point == null) {
+      return null;
+    }
+
+    return Geo.distanceMeters(
+      position.latitude,
+      position.longitude,
+      point.latitude,
+      point.longitude,
+    );
+  }
 
   /// Groups captures into places.
   ///
@@ -141,17 +195,19 @@ class CapturedPlace {
     return grouped;
   }
 
-  /// What a stranger would see of this place on Globe, as far as this device can say.
+  /// What a stranger sees of this place on Globe, when the device has not been told where.
   ///
-  /// Which is: that there is something here, within about a kilometre of somewhere, and nothing
-  /// more precise. **The device cannot compute the published point** - it comes from
-  /// `HMAC(serverSecret, locationId)` and the key is deliberately not on the phone (D-73) - and the
-  /// server does not yet report it on the owner's own Moment, so this map cannot draw the circle
-  /// Globe actually drew. That is the honest gap, and it is why this says what is published rather
-  /// than where.
+  /// Shown for a public place whose published point has not reached this device yet - a Moment
+  /// captured offline, or a row from before the server began reporting it (I-39). Once the point
+  /// arrives the map draws it instead, which is a great deal more useful than this sentence.
   static const String whatGlobeShows =
       'Public Moments appear on Globe at an approximated point, up to about a '
       'kilometre away. Your own map always shows where you really were.';
+
+  /// What a stranger sees of this place, when the device knows exactly where.
+  static const String whereGlobeShows =
+      'The wide circle is where Globe puts this place for everybody else. It is '
+      'the same point for every Moment here, and it never moves.';
 }
 
 class _Grouping {

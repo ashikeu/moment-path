@@ -272,12 +272,51 @@ public sealed record MomentMediaResponse(
     DateTimeOffset StoredAt,
     DateTimeOffset UpdatedAt);
 
+/// <summary>What Globe shows of this Moment's place, told to the owner (I-39).</summary>
+/// <remarks>
+/// <para>
+/// <strong>This is the one direction in which disclosing an approximated point discloses
+/// nothing.</strong> It was derived from the owner's own coordinate, which they are already being
+/// sent in the same response, and it is shown to strangers - so the person with the strongest claim
+/// to see it was, until this existed, the only person who could not. A user who cannot see what was
+/// published cannot judge whether to publish again.
+/// </para>
+/// <para>
+/// It belongs to the <em>place</em> rather than to the Moment (D-72), so every Moment at one anchor
+/// reports the identical point - which is the property that makes clustering safe and is worth the
+/// owner being able to see for themselves.
+/// </para>
+/// <para>
+/// <see cref="RadiusMeters"/> is stated rather than left to the client, because the client draws a
+/// circle from it. It is the offset disc plus the slack rounding adds, so a circle of this radius
+/// around <see cref="Latitude"/> and <see cref="Longitude"/> always contains the real coordinate.
+/// </para>
+/// <para>
+/// <strong>Present whenever the place has ever published, including when nothing there is public
+/// any more.</strong> A place acquires its point the first time something at it becomes public and
+/// never loses it (D-73), so a Moment that has since been made private still has a published point
+/// standing behind it. Reporting it only for currently-public Moments would hide exactly the case a
+/// user would most want to know about.
+/// </para>
+/// </remarks>
+public sealed record PublicPointResponse(
+    double Latitude,
+    double Longitude,
+    double RadiusMeters,
+    DateTimeOffset PublishedAt);
+
 /// <summary>One Moment, as its owner sees it.</summary>
 /// <remarks>
+/// <para>
 /// This carries exact coordinates and is owner-only. It is not the shape any other account will
 /// ever receive: A-01 makes exact location owner-only, and A-02 requires a published Moment to
-/// carry an approximated coordinate instead. That second shape does not exist yet and is not
-/// faked here - there is no public surface to serve it to.
+/// carry an approximated coordinate instead.
+/// </para>
+/// <para>
+/// <see cref="PublicPoint"/> is the exception that proves the rule - it is the approximated shape,
+/// carried <em>alongside</em> the exact one rather than instead of it, because the recipient is the
+/// owner and the question it answers is "what did you tell everybody else?".
+/// </para>
 /// </remarks>
 public sealed record MomentResponse(
     string ClientMomentId,
@@ -292,7 +331,8 @@ public sealed record MomentResponse(
     int TextGraphemeLength,
     MomentMediaResponse? Media,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    PublicPointResponse? PublicPoint = null);
 
 /// <summary>The owner's Moments, newest capture first.</summary>
 public sealed record MomentListResponse(IReadOnlyList<MomentResponse> Moments);

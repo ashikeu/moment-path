@@ -26,6 +26,38 @@ class CapturedPlaceSheet extends StatelessWidget {
 
   final void Function(String clientMomentId)? onOpen;
 
+  /// What to say about Globe, or nothing.
+  ///
+  /// **Four cases, and three of them say something different.** A place that has never published
+  /// says nothing at all - most places, and a notice on every one of them would be noise that
+  /// teaches nobody anything. A public place whose point has not reached this device says *that*
+  /// an approximation is published. A place whose point is known says where, and how far: the
+  /// actual offset for this place, not "up to a kilometre", because the actual figure is the one
+  /// only its owner can ever be told.
+  ///
+  /// And a place that is **private now but has published before** says so in those words, because
+  /// a place never un-publishes (D-73) and a user who made something private is entitled to know
+  /// the point did not go with it.
+  static String? _globeNotice(CapturedPlace place) {
+    final point = place.publicPoint;
+
+    if (point == null) {
+      return place.isPublic ? CapturedPlace.whatGlobeShows : null;
+    }
+
+    final offset = place.publishedOffsetMeters;
+    final distance = offset == null ? null : AppFormats.distance(offset);
+
+    if (!place.isPublic) {
+      return 'Nothing here is public now, but this place was published once and '
+          'Globe still shows it${distance == null ? '' : ' $distance away'}. '
+          'A published point never moves and never goes away.';
+    }
+
+    return '${CapturedPlace.whereGlobeShows}'
+        '${distance == null ? '' : ' It is $distance from where you really were.'}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -51,7 +83,7 @@ class CapturedPlaceSheet extends StatelessWidget {
               style: theme.textTheme.bodySmall,
             ),
 
-            if (place.isPublic) ...[
+            if (_globeNotice(place) case final notice?) ...[
               const SizedBox(height: Spacing.sm),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -64,7 +96,7 @@ class CapturedPlaceSheet extends StatelessWidget {
                   const SizedBox(width: Spacing.sm),
                   Expanded(
                     child: Text(
-                      CapturedPlace.whatGlobeShows,
+                      notice,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.primary,
                       ),

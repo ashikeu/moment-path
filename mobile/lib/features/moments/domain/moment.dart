@@ -1,3 +1,4 @@
+import '../../../core/privacy/published_coordinate.dart';
 import 'moment_limits.dart';
 
 /// Who may see a Moment.
@@ -262,6 +263,68 @@ class MomentMedia {
   }
 }
 
+/// What Globe shows of a Moment's place, as the server reports it to the owner (I-39, D-78).
+///
+/// **The only approximated coordinate this app ever receives alongside the exact one.** Everywhere
+/// else that pairing would be the leak A-01 exists to prevent; here the recipient is the person both
+/// numbers describe, and the pair is the answer to "what did you tell everybody else?".
+///
+/// It belongs to the *place*, not the Moment (D-72), so every Moment at one anchor reports the
+/// identical point - and the owner can see that for themselves rather than being asked to believe
+/// it. [radiusMeters] is the server's own figure, which is why the app draws its circle from this
+/// rather than from a constant of its own.
+class PublicPoint {
+  const PublicPoint({
+    required this.latitude,
+    required this.longitude,
+    required this.radiusMeters,
+    required this.publishedAt,
+  });
+
+  final double latitude;
+  final double longitude;
+
+  /// The furthest the real coordinate can be from [latitude], [longitude]: the offset disc plus
+  /// the slack that rounding to three decimal places adds.
+  final double radiusMeters;
+
+  /// When the *place* published, which is neither when the Moment was captured nor when it was
+  /// made public.
+  final DateTime publishedAt;
+
+  static PublicPoint? fromJson(Object? value) {
+    if (value is! Map<String, dynamic>) {
+      return null;
+    }
+
+    final latitude = value['latitude'];
+    final longitude = value['longitude'];
+
+    // Both or neither. A half-read point would draw a circle somewhere on a meridian, which is
+    // worse than drawing nothing - a user would read it as where the server thinks they were.
+    if (latitude is! num || longitude is! num) {
+      return null;
+    }
+
+    return PublicPoint(
+      latitude: latitude.toDouble(),
+      longitude: longitude.toDouble(),
+
+      // Falls back to the published error this build knows about, so an older app against a newer
+      // server still draws a circle of the right size rather than one of radius zero.
+      radiusMeters: _readDouble(value['radiusMeters'], fallbackRadiusMeters),
+      publishedAt: _readTime(value['publishedAt']),
+    );
+  }
+
+  /// What the published error was when this build shipped: a 1 km offset plus 80 m of rounding.
+  ///
+  /// Used only when the server does not state it - an older row, or a server that stops sending the
+  /// field. The server's figure is authoritative precisely so that this copy cannot drift silently,
+  /// and an integration test asserts the server reports exactly this.
+  static const double fallbackRadiusMeters = PublishedCoordinate.maxErrorMeters;
+}
+
 /// A Moment as the server holds it.
 ///
 /// Carries exact coordinates, because this shape is only ever sent to the Moment's owner (A-01).
@@ -281,6 +344,7 @@ class Moment {
     required this.media,
     required this.createdAt,
     required this.updatedAt,
+    this.publicPoint,
   });
 
   final String clientMomentId;
@@ -306,6 +370,9 @@ class Moment {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// What Globe published about this Moment's place, or null if it never has.
+  final PublicPoint? publicPoint;
+
   bool get hasMedia => media != null;
 
   bool get hasText => text != null && text!.isNotEmpty;
@@ -324,6 +391,7 @@ class Moment {
         media: MomentMedia.fromJson(json['media']),
         createdAt: _readTime(json['createdAt']),
         updatedAt: _readTime(json['updatedAt']),
+        publicPoint: PublicPoint.fromJson(json['publicPoint']),
       );
 }
 

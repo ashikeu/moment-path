@@ -257,6 +257,11 @@ class MomentEditService {
       mediaDuration: moment.media?.duration,
       mediaPath: path,
       mediaOrientation: moment.media?.orientation,
+
+      // Carried through the edit path too, because making a Moment public *is* an edit: the
+      // response to a visibility change is the first moment the device can learn what was
+      // published, and dropping it here would leave the map silent until the next capture.
+      publicPoint: moment.publicPoint,
     );
 
     if (previousPath != null && previousPath != path) {

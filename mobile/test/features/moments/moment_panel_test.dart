@@ -60,6 +60,8 @@ void main() {
     double latitude = 23.8103,
     double longitude = 90.4125,
     double accuracyMeters = 8,
+    double? publicLatitude,
+    double? publicLongitude,
   }) async {
     await database.into(database.capturedMoments).insert(
           CapturedMomentsCompanion.insert(
@@ -75,6 +77,11 @@ void main() {
             isQueued: Value(isQueued),
             syncedAt: Value(syncedAt),
             serverRefusalCode: Value(refusalCode),
+            publicLatitude: Value(publicLatitude),
+            publicLongitude: Value(publicLongitude),
+            publicPublishedAt: Value(
+              publicLatitude == null ? null : DateTime(2026, 12, 13),
+            ),
             createdAt: DateTime(2026, 12, 11, 14, 5),
           ),
         );
@@ -580,6 +587,114 @@ void main() {
 
       expect(find.byType(MomentMap), findsNothing);
       expect(find.text('Back to the list'), findsOneWidget);
+    });
+
+    /// What the sheet says about Globe (I-39, D-78).
+    ///
+    /// **Four cases and three different sentences**, because "is public" and "has published" are
+    /// different questions about the same place: a place publishes the first time anything at it
+    /// becomes public and never un-publishes (D-73). A single notice covering all of them would
+    /// either over-claim for a private place or under-claim for a published one.
+    group('what the sheet says about Globe', () {
+      Future<void> openPlace(WidgetTester tester) async {
+        await tester.tap(find.text('2'));
+        await settleSheet(tester);
+      }
+
+      panelTest('a published public place says where, and how far', (tester) async {
+        // 0.0045 degrees of latitude is about 500 m, which is the figure only an owner can be told.
+        await insertMoment(
+          id: 'm-40',
+          text: 'Shared',
+          visibility: MomentVisibility.public,
+          latitude: 23.8100,
+          longitude: 90.4100,
+          publicLatitude: 23.8145,
+          publicLongitude: 90.4100,
+        );
+        await insertMoment(
+          id: 'm-41',
+          text: 'Shared again',
+          visibility: MomentVisibility.public,
+          latitude: 23.8100,
+          longitude: 90.4100,
+          publicLatitude: 23.8145,
+          publicLongitude: 90.4100,
+        );
+
+        await pumpPanel(tester);
+        await showMap(tester);
+        await openPlace(tester);
+
+        expect(find.textContaining('for everybody else'), findsOneWidget);
+        expect(find.textContaining('500 m from where you really were'), findsOneWidget);
+      });
+
+      panelTest('a place private again says the point did not go with it', (tester) async {
+        // The disclosure a user would not guess, and the reason this is worth a different sentence
+        // rather than silence.
+        await insertMoment(
+          id: 'm-42',
+          text: 'Was shared',
+          latitude: 23.8100,
+          longitude: 90.4100,
+          publicLatitude: 23.8145,
+          publicLongitude: 90.4100,
+        );
+        await insertMoment(
+          id: 'm-43',
+          text: 'Also was shared',
+          latitude: 23.8100,
+          longitude: 90.4100,
+          publicLatitude: 23.8145,
+          publicLongitude: 90.4100,
+        );
+
+        await pumpPanel(tester);
+        await showMap(tester);
+        await openPlace(tester);
+
+        expect(find.textContaining('Nothing here is public now'), findsOneWidget);
+        expect(find.textContaining('never goes away'), findsOneWidget);
+      });
+
+      panelTest('a public place not yet told says that, not where', (tester) async {
+        // A Moment captured offline. The app cannot compute the point and does not pretend to.
+        await insertMoment(
+          id: 'm-44',
+          text: 'Queued and public',
+          visibility: MomentVisibility.public,
+          latitude: 23.81,
+          longitude: 90.41,
+        );
+        await insertMoment(
+          id: 'm-45',
+          text: 'Also queued',
+          visibility: MomentVisibility.public,
+          latitude: 23.81,
+          longitude: 90.41,
+        );
+
+        await pumpPanel(tester);
+        await showMap(tester);
+        await openPlace(tester);
+
+        expect(find.textContaining('up to about a kilometre away'), findsOneWidget);
+        expect(find.textContaining('from where you really were'), findsNothing);
+      });
+
+      panelTest('a place that has never published says nothing about Globe', (tester) async {
+        await insertMoment(id: 'm-46', text: 'Mine', latitude: 23.81, longitude: 90.41);
+        await insertMoment(id: 'm-47', text: 'Also mine', latitude: 23.81, longitude: 90.41);
+
+        await pumpPanel(tester);
+        await showMap(tester);
+        await openPlace(tester);
+
+        // Most places. A notice on every one of them would be noise that teaches nobody anything.
+        expect(find.textContaining('Globe'), findsNothing);
+        expect(find.textContaining('kilometre'), findsNothing);
+      });
     });
   });
 }

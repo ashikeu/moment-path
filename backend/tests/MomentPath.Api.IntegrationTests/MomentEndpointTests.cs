@@ -7,8 +7,11 @@ using System.Text.Json.Serialization;
 using MomentPath.Application.Authentication;
 using MomentPath.Contracts.Authentication;
 using MomentPath.Contracts.Common;
+using MomentPath.Contracts.Globe;
 using MomentPath.Contracts.Moments;
 using MomentPath.Domain.Moments;
+using MomentPath.Domain.Privacy;
+using MomentPath.Domain.Tracking;
 
 namespace MomentPath.Api.IntegrationTests;
 
@@ -1047,5 +1050,288 @@ public sealed class MomentEndpointTests(MomentPathApiFactory factory)
         // Answering a different question than the one asked is worse than answering nothing.
         Assert.NotNull(listed);
         Assert.Empty(listed.Moments);
+    }
+
+    // ------------------------------------------- what Globe published (I-39)
+
+    /// <summary>
+    /// The owner is told what Globe shows of their place, and only once there is something to tell.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>These are the one place in this product where an approximated coordinate is served
+    /// alongside the exact one.</strong> Everywhere else that would be the leak A-01 exists to
+    /// prevent; here the recipient is the person both numbers describe, and the approximation is
+    /// the answer to "what did you tell everybody else?".
+    /// </para>
+    /// <para>
+    /// The assertion that carries the privacy claim is <see
+    /// cref="ThePublicPointIsTheApproximationAndNotTheCapture"/>: the reported point must differ
+    /// from the capture and must sit inside the radius it reports. A response that echoed the real
+    /// coordinate here would look perfectly correct to every other test in this file.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public async Task APrivateMomentHasNoPublishedPoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Kept to myself.");
+
+        // Null rather than a point at the origin, or the capture repeated: a place that has never
+        // published has nothing to report, and saying so is different from saying "here".
+        Assert.Null(moment.PublicPoint);
+    }
+
+    [Fact]
+    public async Task APublicCaptureReportsItsPublishedPointImmediately()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            visibility: "public",
+            text: "On the map.");
+
+        var response = await client.PostAsync("/api/v1/moments", form);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var moment = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        // In the capture response itself, not one request later. The place publishes inside the
+        // same transaction, so an owner who had to re-fetch to learn what was published would be
+        // learning it after the fact.
+        Assert.NotNull(moment!.PublicPoint);
+        Assert.Equal(
+            PublicLocationProjector.MaxPublishedErrorMeters,
+            moment.PublicPoint!.RadiusMeters);
+    }
+
+    [Fact]
+    public async Task ThePublicPointIsTheApproximationAndNotTheCapture()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            visibility: "public",
+            text: "Somewhere near here.");
+
+        var response = await client.PostAsync("/api/v1/moments", form);
+        var moment = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        var point = moment!.PublicPoint;
+
+        Assert.NotNull(point);
+
+        // Not the capture. An offset of zero is astronomically unlikely and would mean the
+        // projector was bypassed.
+        Assert.NotEqual(moment.Latitude, point!.Latitude);
+        Assert.NotEqual(moment.Longitude, point.Longitude);
+
+        // Three decimal places, like the column it came out of - so this is the stored published
+        // value rather than something recomputed on the way out.
+        Assert.Equal(Math.Round(point.Latitude, 3), point.Latitude);
+        Assert.Equal(Math.Round(point.Longitude, 3), point.Longitude);
+
+        // And inside the radius it reports, which is what makes the circle a drawable promise
+        // rather than a decoration.
+        var error = Geo.DistanceMeters(
+            moment.Latitude,
+            moment.Longitude,
+            point.Latitude,
+            point.Longitude);
+
+        Assert.InRange(error, 0, point.RadiusMeters);
+    }
+
+    [Fact]
+    public async Task EveryMomentAtOnePlaceReportsTheSamePublishedPoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var first = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            visibility: "public",
+            text: "First time here.");
+
+        using var second = CaptureForm(
+            NewClientId(),
+            CapturedAt.AddHours(2),
+            visibility: "public",
+            text: "Back again.");
+
+        var one = await (await client.PostAsync("/api/v1/moments", first))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        var two = await (await client.PostAsync("/api/v1/moments", second))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        // D-72, visible to the owner: the point belongs to the place, so repetition publishes
+        // nothing new. This is the property that makes Globe's clustering safe, and the owner can
+        // now check it rather than being asked to believe it.
+        Assert.Equal(one!.PublicPoint!.Latitude, two!.PublicPoint!.Latitude);
+        Assert.Equal(one.PublicPoint.Longitude, two.PublicPoint.Longitude);
+        Assert.Equal(one.PublicPoint.PublishedAt, two.PublicPoint.PublishedAt);
+    }
+
+    [Fact]
+    public async Task APlaceThatHasBeenMadePrivateAgainStillReportsItsPublishedPoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Shared, then not.");
+
+        Assert.Null(moment.PublicPoint);
+
+        var published = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/visibility",
+            new ChangeMomentVisibilityRequest { Visibility = MomentVisibilityDto.Public },
+            JsonOptions);
+
+        var shared = await published.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.NotNull(shared!.PublicPoint);
+
+        var retracted = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/visibility",
+            new ChangeMomentVisibilityRequest { Visibility = MomentVisibilityDto.OnlyMe },
+            JsonOptions);
+
+        var withdrawn = await retracted.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        // **The case an owner would most want to know about.** A place never un-publishes (D-73):
+        // the point stands whatever the Moment's visibility becomes afterwards, and reporting it
+        // only while something is public would hide exactly that. Unchanged, too - a withdrawal
+        // that moved the point would let an observer average two of them.
+        Assert.NotNull(withdrawn!.PublicPoint);
+        Assert.Equal(shared.PublicPoint!.Latitude, withdrawn.PublicPoint!.Latitude);
+        Assert.Equal(shared.PublicPoint.PublishedAt, withdrawn.PublicPoint.PublishedAt);
+    }
+
+    [Fact]
+    public async Task ThePublishedPointIsReportedByEveryWayOfReadingAMoment()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            visibility: "public",
+            text: "Everywhere the same.");
+
+        var captured = await (await client.PostAsync("/api/v1/moments", form))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        var fetched = await client.GetFromJsonAsync<MomentResponse>(
+            $"/api/v1/moments/{captured!.ClientMomentId}",
+            JsonOptions);
+
+        var listed = await client.GetFromJsonAsync<MomentListResponse>(
+            "/api/v1/moments",
+            JsonOptions);
+
+        var fromList = listed!.Moments
+            .Single(entry => entry.ClientMomentId == captured.ClientMomentId);
+
+        // Three readers, one answer. The detail and list queries each had to be told to load the
+        // place; a reader that forgot would report "never published" for a published place, which
+        // is the most misleading answer available.
+        Assert.Equal(captured.PublicPoint!.Latitude, fetched!.PublicPoint!.Latitude);
+        Assert.Equal(captured.PublicPoint.Latitude, fromList.PublicPoint!.Latitude);
+    }
+
+    [Fact]
+    public async Task AnotherPlaceGetsItsOwnPublishedPoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var here = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            visibility: "public",
+            text: "Here.");
+
+        using var there = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            latitude: FarLatitude,
+            visibility: "public",
+            text: "There.");
+
+        var one = await (await client.PostAsync("/api/v1/moments", here))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        var two = await (await client.PostAsync("/api/v1/moments", there))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        // Two anchors, two independent offsets. If these matched, the offset would not be keyed on
+        // the place at all.
+        Assert.NotEqual(one!.PublicPoint!.Latitude, two!.PublicPoint!.Latitude);
+    }
+
+    [Fact]
+    public async Task WhatTheOwnerIsToldIsExactlyWhatGlobeShows()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        // A caption nothing else in the suite can produce.
+        var caption = $"Owner and Globe agree {Guid.CreateVersion7():N}";
+
+        // **And a place of its own, somewhere nothing else in this suite captures.** The test
+        // database persists between runs and every other test here captures at the same anchor, so
+        // a box around a published point near it fills up with other runs' Moments - past a hundred
+        // of them the Globe query truncates, and this test fails having found nothing wrong. The
+        // same defect part 4 hit from the other side (D-75); the cure there was a tighter claim,
+        // and here it is a point nobody else is standing on.
+        var scatter = Random.Shared;
+        var latitude = scatter.NextDouble() * 120 - 60;
+        var longitude = scatter.NextDouble() * 360 - 180;
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            latitude: latitude,
+            longitude: longitude,
+            visibility: "public",
+            text: caption);
+
+        var moment = await (await client.PostAsync("/api/v1/moments", form))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        var point = moment!.PublicPoint;
+
+        Assert.NotNull(point);
+
+        // A box around the point the owner was told about. A tenth of a degree is wide enough to
+        // survive the rounding and narrow enough to stay inside the span limit.
+        var query = string.Create(
+            CultureInfo.InvariantCulture,
+            $"/api/v1/globe/moments?south={point!.Latitude - 0.05}&north={point.Latitude + 0.05}&west={point.Longitude - 0.05}&east={point.Longitude + 0.05}");
+
+        var globe = await client.GetFromJsonAsync<GlobeMomentsResponse>(query, JsonOptions);
+
+        // `Single` on the caption rather than on the response: another run could in principle have
+        // published within a tenth of a degree of a point chosen at random, and that would be a
+        // coincidence rather than a defect.
+        var published = globe!.Moments.Single(entry => entry.Text == caption);
+
+        // **The second guard on the privacy claim, and the one shaped differently from the
+        // first.** `ThePublicPointIsTheApproximationAndNotTheCapture` asks whether the reported
+        // point looks like an approximation; this asks whether it is *the* approximation - the same
+        // pair of numbers a stranger is served. A response that quietly echoed the real coordinate
+        // would satisfy neither, and a response that invented a different approximation would
+        // satisfy only the first.
+        Assert.Equal(point.Latitude, published.Latitude);
+        Assert.Equal(point.Longitude, published.Longitude);
+
+        // And the exact coordinate is not what Globe was given, which is the claim the whole
+        // surface rests on - asserted here too because this test is the one that holds both
+        // responses at once.
+        Assert.NotEqual(moment.Latitude, published.Latitude);
     }
 }

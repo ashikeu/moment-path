@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moment_path/core/privacy/published_coordinate.dart';
 import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/data/local/dao/outbox_dao.dart';
 import 'package:moment_path/features/moments/data/moment_dao.dart';
@@ -256,5 +257,105 @@ void main() {
       unsynced.map((moment) => moment.clientMomentId),
       ['waiting', 'refused'],
     );
+  });
+
+  /// Tests for the published point arriving and never leaving (I-39, D-78).
+  ///
+  /// **The rule worth writing down: this is the one field that is never written as null.** Every
+  /// other column on `applyServerState` is set from the server's answer *including* its nulls,
+  /// because a caption or a file the owner deleted has to come back as absent. A published point
+  /// cannot be deleted - a place publishes once and never un-publishes (D-73) - so "the server did
+  /// not mention one" means the place has never published, and overwriting a point the row already
+  /// holds with null would be the app forgetting a disclosure that still stands.
+  group('what Globe published', () {
+    final publishedAt = DateTime.utc(2026, 12, 13, 8);
+
+    final point = PublicPoint(
+      latitude: 23.8145,
+      longitude: 90.4100,
+      radiusMeters: PublishedCoordinate.maxErrorMeters,
+      publishedAt: publishedAt,
+    );
+
+    test('a confirmation that carries a point stores it', () async {
+      await capture();
+
+      await dao.markSynced(
+        clientMomentId: 'm1',
+        syncedAt: now,
+        publicPoint: point,
+      );
+
+      final stored = (await dao.find('m1'))!;
+
+      expect(stored.publicLatitude, 23.8145);
+      expect(stored.publicLongitude, 90.4100);
+      expect(stored.publicPublishedAt, publishedAt);
+    });
+
+    test('a confirmation that carries none leaves the row as it was', () async {
+      await capture();
+
+      await dao.markSynced(clientMomentId: 'm1', syncedAt: now);
+
+      expect((await dao.find('m1'))!.publicLatitude, isNull);
+    });
+
+    test('a later confirmation with no point does not erase one', () async {
+      // The sequence that would otherwise lose it: a place publishes, then a caption is rewritten
+      // and the row is confirmed again. The second answer says nothing about publishing because
+      // nothing about publishing changed.
+      await capture();
+
+      await dao.markSynced(
+        clientMomentId: 'm1',
+        syncedAt: now,
+        publicPoint: point,
+      );
+
+      await dao.markSynced(clientMomentId: 'm1', syncedAt: now);
+
+      expect((await dao.find('m1'))!.publicLatitude, 23.8145);
+    });
+
+    test('an edit that mentions no point does not erase one either', () async {
+      // `applyServerState` writes nulls deliberately everywhere else, which is exactly why this
+      // one field had to be excepted from its own rule.
+      await capture();
+
+      await dao.markSynced(
+        clientMomentId: 'm1',
+        syncedAt: now,
+        publicPoint: point,
+      );
+
+      await dao.applyServerState(
+        clientMomentId: 'm1',
+        visibility: MomentVisibility.onlyMe,
+        syncedAt: now,
+        text: 'Rewritten, and no longer public.',
+      );
+
+      final stored = (await dao.find('m1'))!;
+
+      // Made private, and still published. That pairing is the whole of D-73 in one row.
+      expect(stored.visibility, MomentVisibility.onlyMe);
+      expect(stored.publicLatitude, 23.8145);
+    });
+
+    test('an edit that carries a point writes it', () async {
+      // The visibility change is the first answer a Moment made public after capture ever gets.
+      await capture();
+
+      await dao.applyServerState(
+        clientMomentId: 'm1',
+        visibility: MomentVisibility.public,
+        syncedAt: now,
+        text: 'Now public.',
+        publicPoint: point,
+      );
+
+      expect((await dao.find('m1'))!.publicLatitude, 23.8145);
+    });
   });
 }

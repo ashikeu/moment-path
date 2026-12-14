@@ -101,6 +101,18 @@ class _MomentMapState extends State<MomentMap> {
     }
   }
 
+  /// Everything that has to be on screen: the places, and where Globe put the public ones.
+  ///
+  /// The published point can be a kilometre from its place, so a camera fitted to the places alone
+  /// would open with half the explanation off the edge.
+  List<LatLng> get _everything => [
+        for (final place in widget.places) ...[
+          place.position,
+          if (place.publicPoint case final point?)
+            LatLng(point.latitude, point.longitude),
+        ],
+      ];
+
   /// The view that shows everything, computed once rather than tracked.
   ///
   /// There is no camera state here and no query behind one: the places are already in memory, so
@@ -114,12 +126,14 @@ class _MomentMapState extends State<MomentMap> {
   /// Atlantic with no error on it. The centre is now always the answer and the fit is only used
   /// where there is a rectangle worth fitting.
   CameraFit? _fitAll() {
-    if (widget.places.length < 2) {
+    final coordinates = _everything;
+
+    if (coordinates.length < 2) {
       return null;
     }
 
     return CameraFit.coordinates(
-      coordinates: [for (final place in widget.places) place.position],
+      coordinates: coordinates,
       padding: const EdgeInsets.all(Spacing.xl),
     );
   }
@@ -150,6 +164,52 @@ class _MomentMapState extends State<MomentMap> {
           borderColor: theme.colorScheme.secondary.withValues(alpha: 0.35),
           borderStrokeWidth: 1,
         ),
+    ];
+  }
+
+  /// Where Globe puts each public place, for everybody else (I-39, D-78).
+  ///
+  /// **The two circles on one map are the point of this part.** The small one is where the user
+  /// was; the large one, a kilometre of it away, is where strangers are told they were. Nothing
+  /// else this product could show explains A-02 as well, because the explanation is the picture:
+  /// the circles do not even overlap at street zoom, and the user can see that the approximation is
+  /// an approximation rather than a rounding.
+  ///
+  /// Drawn in the outline style rather than filled, and under everything else, so it reads as a
+  /// region of the map rather than as a thing at a location - which is exactly what it is.
+  List<CircleMarker> _buildPublishedCircles() {
+    final theme = Theme.of(context);
+
+    return [
+      for (final place in widget.places)
+        if (place.publicPoint case final point?)
+          CircleMarker(
+            point: LatLng(point.latitude, point.longitude),
+            radius: point.radiusMeters,
+            useRadiusInMeter: true,
+            color: theme.colorScheme.primary.withValues(alpha: 0.06),
+            borderColor: theme.colorScheme.primary.withValues(alpha: 0.40),
+            borderStrokeWidth: 1,
+          ),
+    ];
+  }
+
+  /// A line from the truth to what was published, for each public place.
+  ///
+  /// Without it the two circles are two unrelated marks on a map and the user has to guess which
+  /// published point belongs to which place - which is unguessable the moment two places are within
+  /// a kilometre of each other, and a kilometre is the scale this whole feature operates at.
+  List<Polyline> _buildOffsetLines() {
+    final theme = Theme.of(context);
+
+    return [
+      for (final place in widget.places)
+        if (place.publicPoint case final point?)
+          Polyline(
+            points: [place.position, LatLng(point.latitude, point.longitude)],
+            strokeWidth: 1,
+            color: theme.colorScheme.primary.withValues(alpha: 0.35),
+          ),
     ];
   }
 
@@ -200,6 +260,9 @@ class _MomentMapState extends State<MomentMap> {
           ),
           reset: _tiles.resetStream,
         ),
+        // Published first, so the user's own place is drawn on top of what was said about it.
+        CircleLayer(circles: _buildPublishedCircles()),
+        PolylineLayer(polylines: _buildOffsetLines()),
         CircleLayer(circles: _buildAccuracyCircles()),
         MarkerLayer(markers: _buildPlaceMarkers()),
         MapAttributionBadge(text: source.attribution),

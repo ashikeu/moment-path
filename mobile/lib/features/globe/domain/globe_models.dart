@@ -1,5 +1,6 @@
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/privacy/published_coordinate.dart';
 import 'globe_area.dart';
 
 /// Reads a value the contract declares as a number, without trusting that it is one.
@@ -178,15 +179,14 @@ class PublicPlace {
   }
 
   /// How many decimal places a published coordinate carries (A-02).
-  static const int publishedDecimalPlaces = 3;
+  ///
+  /// Aliases of [PublishedCoordinate], kept because this surface reads better for them and because
+  /// the call sites and their tests were written against these names. The numbers live in `core/`
+  /// since Your Moment's map needed them too (D-78).
+  static const int publishedDecimalPlaces = PublishedCoordinate.decimalPlaces;
 
   /// How far a published point can be from the capture it stands for, in metres.
-  ///
-  /// The projector's one-kilometre disc plus the slack that rounding to three places adds. **Drawn
-  /// to scale on the map**, which is the only way a user can be told that a pin is not a position:
-  /// the number in a caption is read once and forgotten, and a circle is there every time they
-  /// look.
-  static const double publishedErrorMeters = 1080;
+  static const double publishedErrorMeters = PublishedCoordinate.maxErrorMeters;
 
   final LatLng position;
 

@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/core/network/api_failure.dart';
+import 'package:moment_path/core/privacy/published_coordinate.dart';
 import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/data/local/dao/outbox_dao.dart';
 import 'package:moment_path/features/moments/data/moment_dao.dart';
@@ -297,6 +298,76 @@ void main() {
       expect(result, isA<MomentEditApplied>());
       expect(api.sentVisibility, MomentVisibility.public);
       expect((await row()).visibility, MomentVisibility.public);
+    });
+
+    test('making a Moment public records what Globe published about its place', () async {
+      // **The other of the two frames in which the device can learn this** (the first is the
+      // upload's own answer). Making a Moment public is the moment its place publishes, so this
+      // response carries the point for the first time - and dropping it here would leave the map
+      // silent about a place the user has just put on Globe.
+      await seed();
+
+      api.momentResult = testMoment(
+        text: 'As it was',
+        visibility: MomentVisibility.public,
+        publicPoint: PublicPoint(
+          latitude: 23.8145,
+          longitude: 90.4100,
+          radiusMeters: PublishedCoordinate.maxErrorMeters,
+          publishedAt: DateTime.utc(2026, 12, 13, 8),
+        ),
+      );
+
+      await service.changeVisibility(
+        clientMomentId: 'm-1',
+        visibility: MomentVisibility.public,
+      );
+
+      final stored = await row();
+
+      expect(stored.publicLatitude, 23.8145);
+      expect(stored.publicPublishedAt, DateTime.utc(2026, 12, 13, 8));
+    });
+
+    test('taking it private again keeps the published point, because the place keeps it',
+        () async {
+      // D-73 through the edit path: the response to a withdrawal carries the point that still
+      // stands, and `applyServerState` writes nulls everywhere else - so this is the field that had
+      // to be excepted from that rule, and this is the test that would catch it not being.
+      await seed(visibility: MomentVisibility.public);
+
+      api.momentResult = testMoment(
+        text: 'As it was',
+        visibility: MomentVisibility.public,
+        publicPoint: PublicPoint(
+          latitude: 23.8145,
+          longitude: 90.4100,
+          radiusMeters: PublishedCoordinate.maxErrorMeters,
+          publishedAt: DateTime.utc(2026, 12, 13, 8),
+        ),
+      );
+
+      await service.changeVisibility(
+        clientMomentId: 'm-1',
+        visibility: MomentVisibility.public,
+      );
+
+      // The withdrawal, answered without a point - which is not what the server does, and is the
+      // shape of answer that would silently erase one if the DAO wrote nulls here.
+      api.momentResult = testMoment(
+        text: 'As it was',
+        visibility: MomentVisibility.onlyMe,
+      );
+
+      await service.changeVisibility(
+        clientMomentId: 'm-1',
+        visibility: MomentVisibility.onlyMe,
+      );
+
+      final stored = await row();
+
+      expect(stored.visibility, MomentVisibility.onlyMe);
+      expect(stored.publicLatitude, 23.8145);
     });
   });
 

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/core/network/api_failure.dart';
 import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/data/local/dao/outbox_dao.dart';
+import 'package:moment_path/core/privacy/published_coordinate.dart';
 import 'package:moment_path/features/moments/data/moment_dao.dart';
 import 'package:moment_path/features/moments/data/moment_sync_handlers.dart';
 import 'package:moment_path/features/moments/data/moments_api.dart';
@@ -122,6 +123,37 @@ void main() {
       // if this device ever has to download it back, the row is the only thing that knows which
       // way up it goes.
       expect(stored.orientation, MediaOrientation.rotate90);
+    });
+
+    test('records what Globe published about the place the upload reached', () async {
+      // **The one frame in which the device can learn this.** The point is
+      // HMAC(serverSecret, locationId) and the key is deliberately not on the phone (D-73), so the
+      // upload's own answer is the first and cheapest chance to be told - and a Moment captured
+      // offline has no circle on the map until exactly this runs.
+      await store();
+
+      api.nextPublicPoint = PublicPoint(
+        latitude: 23.8145,
+        longitude: 90.4100,
+        radiusMeters: PublishedCoordinate.maxErrorMeters,
+        publishedAt: DateTime.utc(2026, 12, 13, 8),
+      );
+
+      await capture.handle(payload());
+
+      final stored = (await dao.find('m1'))!;
+
+      expect(stored.publicLatitude, 23.8145);
+      expect(stored.publicPublishedAt, DateTime.utc(2026, 12, 13, 8));
+    });
+
+    test('a confirmation with no published point leaves the row saying nothing', () async {
+      // The ordinary case, and it must not be confused with a point at the origin.
+      await store();
+
+      await capture.handle(payload());
+
+      expect((await dao.find('m1'))!.publicLatitude, null);
     });
 
     test('a Moment deleted on the device before it uploaded is not an error', () async {
@@ -312,6 +344,9 @@ class _FakeMomentsApi extends MomentsApi {
   /// found instead, so this is the only place the device can learn which way to turn the copy it
   /// may later download.
   MediaOrientation nextOrientation = MediaOrientation.normal;
+
+  /// What the server says Globe published about this Moment's place, if anything (I-39).
+  PublicPoint? nextPublicPoint;
   String? sentText;
   int? mediaByteSize;
   Duration? mediaDuration;
@@ -365,6 +400,7 @@ class _FakeMomentsApi extends MomentsApi {
               ),
         createdAt: capturedAt,
         updatedAt: capturedAt,
+        publicPoint: nextPublicPoint,
       ),
     );
   }

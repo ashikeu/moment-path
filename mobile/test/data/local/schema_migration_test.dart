@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moment_path/core/privacy/published_coordinate.dart';
 import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/data/local/dao/outbox_dao.dart';
 import 'package:moment_path/features/moments/data/captured_moment_media.dart';
@@ -178,7 +179,37 @@ void main() {
     final database = sqlite.sqlite3.open(file.path);
 
     database.execute('ALTER TABLE captured_moments DROP COLUMN media_orientation');
+    dropPublishedColumns(database);
     database.execute('PRAGMA user_version = 3');
+    database.close();
+  }
+
+  /// Builds a database in the state schema 4 would have left it, with a Moment already captured.
+  ///
+  /// The state of every device that has opened the app since Phase 5's orientation fix and before
+  /// the published point existed - which, the day this was written, is every device there is.
+  Future<void> createSchemaFourDatabase() async {
+    final seeded = AppDatabase(NativeDatabase(file));
+    final moments = MomentDao(seeded, OutboxDao(seeded));
+
+    await moments.enqueueCapture(
+      clientMomentId: 'legacy-moment',
+      capturedAt: DateTime.utc(2026, 12, 11, 9),
+      latitude: 23.8103,
+      longitude: 90.4125,
+      accuracyMeters: 8,
+      isMocked: false,
+      visibility: MomentVisibility.public,
+      now: DateTime.utc(2026, 12, 11, 9, 0, 30),
+      text: 'Captured under schema 4, and public.',
+    );
+
+    await seeded.close();
+
+    final database = sqlite.sqlite3.open(file.path);
+
+    dropPublishedColumns(database);
+    database.execute('PRAGMA user_version = 4');
     database.close();
   }
 
@@ -243,6 +274,50 @@ void main() {
       reason: 'createdAt was ${due.single.createdAt}',
     );
     expect(due.single.createdAt.isUtc, isTrue);
+
+    await upgraded.close();
+  });
+
+  test('upgrading from schema 1 runs every step in order', () async {
+    // **The path that has broken twice now.** `createTable` builds the table from the class as it
+    // stands today, so a device arriving from schema 1 is handed every later column at once - and
+    // each later step then has to be bounded below, or it adds a column that is already there and
+    // SQLite fails the whole upgrade. Schema 4 found that the hard way; schema 5 was written with
+    // the same bound for the same reason, and this is the test that says so.
+    createSchemaOneDatabase();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    final moments = MomentDao(upgraded, OutboxDao(upgraded));
+
+    await moments.enqueueCapture(
+      clientMomentId: 'after-upgrade',
+      capturedAt: DateTime.utc(2026, 12, 14, 9),
+      latitude: 23.8103,
+      longitude: 90.4125,
+      accuracyMeters: 8,
+      isMocked: false,
+      visibility: MomentVisibility.public,
+      now: DateTime.utc(2026, 12, 14, 9, 0, 30),
+      text: 'Captured after a full upgrade.',
+    );
+
+    await moments.markSynced(
+      clientMomentId: 'after-upgrade',
+      syncedAt: DateTime.utc(2026, 12, 14, 10),
+      mediaOrientation: MediaOrientation.rotate90,
+      publicPoint: PublicPoint(
+        latitude: 23.8145,
+        longitude: 90.4100,
+        radiusMeters: PublishedCoordinate.maxErrorMeters,
+        publishedAt: DateTime.utc(2026, 12, 13, 8),
+      ),
+    );
+
+    final stored = (await moments.find('after-upgrade'))!;
+
+    // Every column from every step, writable on a database that started at schema 1.
+    expect(stored.orientation, MediaOrientation.rotate90);
+    expect(stored.publicLatitude, 23.8145);
 
     await upgraded.close();
   });
@@ -348,6 +423,46 @@ void main() {
     await upgraded.close();
   });
 
+  test('upgrading from schema 4 adds the published point and keeps captured Moments', () async {
+    // The step every device takes on the build that added I-39, which is the common path rather
+    // than a legacy one.
+    await createSchemaFourDatabase();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    final moments = MomentDao(upgraded, OutboxDao(upgraded));
+
+    final legacy = await moments.find('legacy-moment');
+
+    expect(legacy?.momentText, 'Captured under schema 4, and public.');
+
+    // **Public, and with no published point.** There is no backfill and there cannot be one: the
+    // point is the server's to compute. Until the next server answer arrives this row is a public
+    // Moment whose published circle this device does not know - which the map renders as no circle
+    // rather than as a guess.
+    expect(legacy!.visibility, MomentVisibility.public);
+    expect(legacy.publicLatitude, null);
+    expect(legacy.publicPublishedAt, null);
+
+    // The columns are really there and really writable, which `find` alone would not prove.
+    await moments.markSynced(
+      clientMomentId: 'legacy-moment',
+      syncedAt: DateTime.utc(2026, 12, 14, 10),
+      publicPoint: PublicPoint(
+        latitude: 23.8145,
+        longitude: 90.4100,
+        radiusMeters: PublishedCoordinate.maxErrorMeters,
+        publishedAt: DateTime.utc(2026, 12, 13, 8),
+      ),
+    );
+
+    final told = (await moments.find('legacy-moment'))!;
+
+    expect(told.publicLatitude, 23.8145);
+    expect(told.publicPublishedAt, DateTime.utc(2026, 12, 13, 8));
+
+    await upgraded.close();
+  });
+
   test('a fresh install stores timestamps with their precision and offset', () async {
     // The fresh-install path and the upgrade path must agree, or a bug appears only for users
     // who have had the app since Phase 1.
@@ -385,4 +500,15 @@ void main() {
 
     await fresh.close();
   });
+}
+
+/// Removes the columns schema 5 added, so a fixture can claim to predate them.
+///
+/// Top-level rather than a local function, because the fixtures that call it are declared above
+/// where a local one could be. The schema-3 fixture needs it as well as the schema-4 one: both are
+/// built by today's code, which creates every column.
+void dropPublishedColumns(sqlite.Database database) {
+  database.execute('ALTER TABLE captured_moments DROP COLUMN public_latitude');
+  database.execute('ALTER TABLE captured_moments DROP COLUMN public_longitude');
+  database.execute('ALTER TABLE captured_moments DROP COLUMN public_published_at');
 }

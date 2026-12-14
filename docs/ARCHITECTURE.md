@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-14 (Phase 8, part 6).
+Last updated 2026-12-14 (Phase 8, part 7).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -105,6 +105,14 @@ per-Moment, and the argument is written there as well as here. The published pre
 out to set the lattice's own limit - a cell finer than the 0.001-degree step between two published
 points cannot group anything - so `GlobeGrid.MaxZoom` is computed from
 `PublicCoordinate.DecimalPlaces` rather than chosen.
+
+**Part 7 is where it becomes checkable** (I-39, D-78). The owner's own Moment response carries the
+published point alongside the exact one - the only place in this product where those two numbers sit
+together, and defensible only because the recipient is the person both describe. It is reported
+whenever the *place* has a point, including when nothing there is public any more, because a place
+never un-publishes (D-73). The map draws both circles with a line between them, so a user can see for
+themselves the two properties this whole section rests on: that every Moment at one place shares one
+point, and that the point never moves. Those were previously things to be believed.
 
 **Part 5 is where this reaches the eye** (D-76). The stored point is the thing a user actually sees,
 so the device never draws it as a point: a place is a circle of 1,080 m - the offset disc plus the
@@ -211,6 +219,7 @@ lib/
                   formatting/ app-wide distance, duration and date formats
                   geo/        the haversine, shared by anything that measures a distance
                   map/        tile sources, tile-failure tracking, attribution and offline chrome
+                  privacy/    the published coordinate's precision and error, read by both maps
   design_system/  tokens and reusable components (buttons, cards, state views, sheets, viewers)
   data/
     local/        Drift database, DAOs, outbox and queue tables
@@ -232,8 +241,9 @@ into another feature's `presentation/` - and one such import makes the layering 
 every import after it. `core/formatting/app_formats.dart` and `core/map/` both arrived this way:
 the formats file had already been reached across for by diagnostics, and the tile chrome was about to
 be reached across for by Globe. `core/geo/` followed in part 6, having been reached across for by Your
-Moment since Phase 5. Neither move changed behaviour; each was made as a separate step, verified
-green, before the feature that needed it was written.
+Moment since Phase 5, and `core/privacy/` in part 7, when Your Moment's map needed the published
+error Globe already drew with. Neither move changed behaviour; each was made as a separate step,
+verified green, before the feature that needed it was written.
 
 ### 3.2 Feed state restoration — `PROPOSED`
 

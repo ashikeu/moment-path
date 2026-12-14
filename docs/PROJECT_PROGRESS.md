@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-14 (Phase 8, part 6).
+Last updated 2026-12-14 (Phase 8, part 7).
 
 ---
 
@@ -2358,3 +2358,123 @@ a gap on a map reads as "I was never there".
 
 **Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
 unchanged and still the reason the public half is not shippable.
+
+### What Globe published, told to the owner, added 2026-12-14 (part 7)
+
+**Status: I-39 is closed.** The person a published point was derived from can now see it. Your
+Moment's map draws two circles for a public place - where the user was, and where Globe tells
+everybody else they were - with a line between them.
+
+| Side | What changed |
+|---|---|
+| Contract | `PublicPointResponse` (latitude, longitude, radiusMeters, publishedAt), carried as `publicPoint` on the owner's `MomentResponse` |
+| Store | `MomentStore` includes `Location` on the detail and list queries |
+| Controller | `ToPublicPoint`, which reports the place's point whenever it has one |
+| Device schema | schema 5: `public_latitude`, `public_longitude`, `public_published_at`, additive and nullable |
+| Device | `PublicPoint` on the contract, the point threaded through both write-back paths, `CapturedPlace.publicPoint` and `publishedOffsetMeters`, the second circle and the offset line on `MomentMap`, and four different sentences in `CapturedPlaceSheet` |
+| Shared | `core/privacy/published_coordinate.dart` - two features now need the published error, so it moved out of Globe's domain |
+
+### Why this is a disclosure and not a leak
+
+Every other place in this product where an approximated coordinate sits beside the exact one would
+be the breach A-01 exists to prevent. Here the recipient is **the person both numbers describe**,
+and the pair is the answer to a question only they can ask: *what did you tell everybody else?*
+
+A user who cannot see what was published cannot judge whether to publish again. That is the whole
+argument, and it is why the figure the sheet shows is the **actual offset for this place** rather
+than "up to a kilometre" - the actual number is the one nobody but the owner can ever be given.
+
+### Two circles explain A-02 better than any settings screen could
+
+The small circle is the fix's own accuracy, usually a few metres. The large one is 1,080 m, centred
+up to a kilometre away. **At street zoom they do not overlap at all**, so a user can see that the
+approximation is an approximation rather than a rounding - and the line between them is what makes
+the pairing legible once two places are within a kilometre of each other, which is exactly the scale
+this feature operates at.
+
+The camera opens on both. A fit over the places alone would open with half the explanation off the
+edge of the screen, which is the sort of thing that makes a feature look broken rather than subtle.
+
+### "Is public" and "has published" are different questions
+
+A place publishes the first time anything at it becomes public and **never un-publishes** (D-73). So
+a place can be entirely private today and still be on Globe, and that is the case its owner would
+most want to be told about. The sheet therefore has four cases and three sentences:
+
+| State | What it says |
+|---|---|
+| never published | nothing at all - most places, and a notice on each would be noise |
+| public, point not yet known | *that* an approximation is published, not where |
+| public, point known | where, and how far it is from the truth |
+| private now, published before | that the point did not go with the withdrawal, and never will |
+
+### The one field that is never written as null
+
+`applyServerState` sets every column from the server's answer **including its nulls**, because a
+caption or a file the owner deleted has to come back as absent - that rule was written in Phase 5
+and is load-bearing. The published point is the single exception. It cannot be deleted, so "the
+server did not mention one" means the place has never published; writing null would be the app
+forgetting a disclosure that still stands. Both write-back paths use `Value.absent()`, and two tests
+hold the sequences that would otherwise lose it.
+
+### What this part got wrong, and what it found
+
+**Nothing in the implementation, which is worth saying plainly** - the migration bound was written
+correctly the first time *because* schema 4 got it wrong, and removing it on purpose fails five
+tests. The two problems were both in tests.
+
+**A new test flaked on the shared test database.** `WhatTheOwnerIsToldIsExactlyWhatGlobeShows`
+captured at the same anchor as every other test in its file, so the box it asked Globe about filled
+with other runs' published points - past a hundred the query truncates and the test fails having
+found nothing wrong. It now captures at a point chosen at random from the whole world, which is a
+place nobody else is standing on.
+
+**An older test was already flaking the same way, and this part is how it was noticed.**
+`AMediaMomentSaysSoWithoutOfferingAWayToFetchIt` asserted its box held exactly one Moment with
+media; two runs that happen to pick points within a tenth of a degree of each other break it. It
+failed once in several full-suite runs, which is how a flake of this kind announces itself. Fixed
+the way part 4 fixed its sibling: by claiming something about *this* Moment - a unique caption -
+rather than about everything in a shared patch of ocean. The suite then ran clean three times.
+
+### Verification
+
+- `dotnet build MomentPath.slnx` - 0 warnings, 0 errors
+- `dotnet test MomentPath.slnx` - **947 passed** (939 before, 8 new), run three times after the
+  flake fixes, clean each time
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **673 passed, 0 failures** (639 before, 34 new)
+- The leak introduced on purpose, twice: reporting the real coordinate as the published point fails
+  both of its guards, and dropping the schema-5 migration bound fails five migration tests
+
+### How the privacy property was verified
+
+| Leak introduced | Tests that failed |
+|---|---|
+| `ToPublicPoint` reports `location.Latitude` / `.Longitude` | `ThePublicPointIsTheApproximationAndNotTheCapture`, `WhatTheOwnerIsToldIsExactlyWhatGlobeShows` |
+
+Only two of the eight new tests fail on it, and that is by design rather than by weakness: the other
+six assert things that stay true of a leaked coordinate - every Moment at one place still reports
+the same point, two places still differ, and a withdrawn Moment still reports one. **The two that do
+fail are shaped differently from each other**, which is the part worth keeping. The first asks
+whether the reported point looks like an approximation at all; the second asks whether it is *the*
+approximation, by fetching the same place from Globe and comparing. A response that echoed the real
+coordinate fails both; one that invented a different approximation would fail only the second.
+
+### Still owed after part 7
+
+**A published point reaches the device only on a server answer.** A Moment captured offline draws no
+published circle until its upload is confirmed, and a Moment captured before this build draws none
+until something about it is next confirmed. There is no backfill and there cannot be one locally -
+the point is the server's to compute - but a "refresh my Moments" sync would close it, and nothing
+yet asks the list endpoint for its own sake.
+
+**The published point is not shown in the Moment viewer**, only on the map and in the place sheet. A
+user who never opens the map never sees it, which is a reasonable place to stop and not an obviously
+right one.
+
+**Globe's filters, pagination and stored aggregate**, unchanged since part 5.
+
+**The device's place grouping is still a second implementation of D-49** (I-40), unchanged.
+
+**Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
+unchanged, and still the reason the public half is not shippable.

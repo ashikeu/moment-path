@@ -257,6 +257,26 @@ class CapturedMoments extends Table {
   /// the account rather than from this phone's camera.
   IntColumn get mediaOrientation => integer().nullable()();
 
+  /// What Globe published about this Moment's **place**, as the server reported it (I-39, D-78).
+  ///
+  /// Null until the place has published anything, which is the ordinary case: a place acquires its
+  /// approximated point the first time something at it becomes public, and never loses it (D-73).
+  /// So a Moment that has since been made private can still have a point here, and that is the case
+  /// its owner would most want shown.
+  ///
+  /// **The device cannot compute these and never tries.** The point is
+  /// `HMAC(serverSecret, locationId)` and the key is deliberately not on the phone, so this column
+  /// is a cache of an answer rather than a derivation - which is also why a Moment captured offline
+  /// has nothing here until its upload is confirmed, even when its visibility is public. The map
+  /// says "waiting to upload" for such a Moment anyway, so there is no state in which the user is
+  /// shown a published circle that does not exist.
+  RealColumn get publicLatitude => real().nullable()();
+
+  RealColumn get publicLongitude => real().nullable()();
+
+  /// When the place published, which is not when this Moment was captured or made public.
+  DateTimeColumn get publicPublishedAt => dateTime().nullable()();
+
   /// True once this Moment has been handed to the outbox.
   BoolColumn get isQueued => boolean().withDefault(const Constant(false))();
 
@@ -291,7 +311,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'moment_path'));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   /// Timestamps are stored as ISO-8601 text, not as unix timestamps.
   ///
@@ -356,6 +376,21 @@ class AppDatabase extends _$AppDatabase {
           // is missing the column. The tests for the two older paths are what caught this.
           if (from >= 3 && from < 4) {
             await migrator.addColumn(capturedMoments, capturedMoments.mediaOrientation);
+          }
+
+          // Schema 5 adds what Globe published about a Moment's place, which the server started
+          // reporting to the owner on 2026-12-14 (I-39, D-78). Additive and nullable, with the same
+          // lower bound and for the same reason as schema 4's: `createTable` has already given this
+          // column to anybody arriving from schema 1 or 2.
+          //
+          // No backfill. The values arrive the next time each Moment's server answer is applied,
+          // and until then a public place simply does not draw its published circle - which is the
+          // honest rendering of "this device has not been told yet", and is distinguishable from
+          // "nothing was published" only by asking the server, which is what the next sync does.
+          if (from >= 3 && from < 5) {
+            await migrator.addColumn(capturedMoments, capturedMoments.publicLatitude);
+            await migrator.addColumn(capturedMoments, capturedMoments.publicLongitude);
+            await migrator.addColumn(capturedMoments, capturedMoments.publicPublishedAt);
           }
         },
         beforeOpen: (details) async {

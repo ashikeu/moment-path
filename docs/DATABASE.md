@@ -1,6 +1,6 @@
 # Moment Path — Database
 
-Last updated 2026-12-13 (Phase 5, part 10).
+Last updated 2026-12-14 (Phase 8, part 7).
 
 ## 1. Server and connection
 
@@ -198,8 +198,8 @@ Moment at it, because the free tier is spent once per place and never refills.
 | GridCellKey | nvarchar(32) | a search hint, never a membership rule |
 | FreeUploadsUsed | int | rises on the first 2 uploads here. **Never falls** |
 | StoredMediaCount | int | rises on every upload, falls on every delete |
-| PublicLatitude, PublicLongitude | decimal(6,3) | null until something here is made public. The approximated point Globe may show (A-02, D-72) |
-| PublicLocationPublishedAt | datetimeoffset | null, or when the public point was computed |
+| PublicLatitude, PublicLongitude | decimal(6,3) | null until something here is made public. The approximated point Globe may show (A-02, D-72), and since part 7 the one figure the **owner** is also told about their own place (D-78) |
+| PublicLocationPublishedAt | datetimeoffset | null, or when the public point was computed. Written once; a place never un-publishes (D-73), so these three are **set from null exactly once and never cleared** |
 | CreatedAt, UpdatedAt | datetimeoffset | server clock |
 
 Index: IX_MomentLocations_UserId_GridCellKey.
@@ -371,7 +371,22 @@ dotnet ef migrations script --project src/MomentPath.Infrastructure --startup-pr
 
 ## 5. On-device database (SQLite via Drift)
 
-Separate from SQL Server and never a replacement for it. **Schema version 2.**
+Separate from SQL Server and never a replacement for it. **Schema version 5.**
+
+| Version | Added | Phase |
+|---|---|---|
+| 1 | settings and the outbox, with integer timestamps | 1 |
+| 2 | ISO-8601 text timestamps; the tracking tables | 3 |
+| 3 | `captured_moments` | 5 |
+| 4 | `media_orientation` | 5 |
+| 5 | `public_latitude`, `public_longitude`, `public_published_at` | 8 (part 7) |
+
+**Every step from 3 onward is bounded below as well as above**, which is not a stylistic
+preference. `createTable` builds a table from the class as it stands *today*, so the step that
+creates `captured_moments` hands a device arriving from schema 1 or 2 every later column at once -
+and an unbounded `addColumn` then adds a column that is already there, which SQLite refuses and
+which fails the whole upgrade. Schema 4 shipped that bug and schema 5 was written with the bound
+from the start; removing it fails five migration tests with `duplicate column name`.
 
 - **`app_settings`** - key/value device settings. Holds the API base URL override and the
   selected tracking profile. Non-sensitive values only; authentication tokens live in platform
@@ -389,6 +404,26 @@ Separate from SQL Server and never a replacement for it. **Schema version 2.**
   accepted the batch but would not store this fix).
 - **`tracking_gaps`** - `client_gap_id` as the primary key. `is_queued` is reset to false when a
   gap closes, so the close is sent as well as the open.
+- **`captured_moments`** - `client_moment_id` as the primary key, the capture's own coordinate and
+  accuracy, its visibility, text, media kind and local file path, `is_queued`, `synced_at`,
+  `refusal_code`, `media_orientation`, and - since schema 5 - the three published-point columns
+  below. There is no server id column, for the same reason `journeys` has none.
+
+#### The three published-point columns
+
+`public_latitude`, `public_longitude` and `public_published_at` hold **what Globe tells everybody
+else** about this Moment's place: the approximated point the server derived from the exact
+coordinate in the same row (A-02, D-72). All three are nullable and there is **no backfill**, because
+the point is the server's to compute - the key is deliberately not on the device (D-73) - so a row
+that has never had a server answer simply has no point, and the map draws no published circle rather
+than a guess.
+
+**They are the only columns `applyServerState` will not write as null.** Everything else there is set
+from the server's answer including its nulls, because a caption or a file the owner deleted has to
+come back as absent. A published point cannot be deleted - a place publishes once and never
+un-publishes - so a silent server means "never published", and writing null would be this device
+forgetting a disclosure that still stands. Both write-back paths use `Value.absent()`, and the DAO
+tests hold the sequences that would otherwise lose it.
 
 Indexes are created explicitly, on both the fresh-install and the upgrade path so they provably
 match: `idx_location_fixes_journey_recorded`, `idx_location_fixes_queued`,

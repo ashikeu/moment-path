@@ -306,6 +306,7 @@ Moment testMoment({
   Duration? mediaDuration,
   MediaOrientation orientation = MediaOrientation.normal,
   MomentVisibility visibility = MomentVisibility.onlyMe,
+  PublicPoint? publicPoint,
 }) {
   final now = DateTime.utc(2026, 12, 12, 10);
 
@@ -334,6 +335,7 @@ Moment testMoment({
           ),
     createdAt: now,
     updatedAt: now,
+    publicPoint: publicPoint,
   );
 }
 

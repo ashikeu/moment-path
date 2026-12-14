@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moment_path/core/privacy/published_coordinate.dart';
 import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/features/moments/domain/moment.dart';
 import 'package:moment_path/features/moments/domain/moment_limits.dart';
@@ -32,6 +33,9 @@ void main() {
     DateTime? syncedAt,
     String? refusalCode,
     MomentVisibility visibility = MomentVisibility.onlyMe,
+    double? publicLatitude,
+    double? publicLongitude,
+    DateTime? publicPublishedAt,
   }) {
     sequence++;
 
@@ -48,6 +52,9 @@ void main() {
       isQueued: true,
       syncedAt: syncedAt,
       serverRefusalCode: refusalCode,
+      publicLatitude: publicLatitude,
+      publicLongitude: publicLongitude,
+      publicPublishedAt: publicPublishedAt,
       createdAt: capturedAt ?? DateTime(2026, 12, 14, 9, sequence),
     );
   }
@@ -260,5 +267,128 @@ void main() {
 
   test('nothing captured is no places', () {
     expect(CapturedPlace.group(const []), isEmpty);
+  });
+
+  /// Tests for what the place knows about its own published point (I-39, D-78).
+  ///
+  /// **The distinction these hold is between "is public" and "has published", which are not the
+  /// same question and have different answers for the same place.** A place publishes the first time
+  /// anything at it becomes public and never un-publishes (D-73), so a place can be entirely private
+  /// today and still be on Globe - and that is the case its owner would most want to be shown.
+  group('what Globe published about this place', () {
+    test('a place with no answer yet has no point', () {
+      // A Moment captured offline carries nothing here until its upload is confirmed: the point is
+      // HMAC(serverSecret, locationId) and the key is deliberately not on the phone (D-73).
+      final places = CapturedPlace.group([
+        momentAt(
+          latitude: 23.81,
+          longitude: 90.41,
+          visibility: MomentVisibility.public,
+        ),
+      ]);
+
+      expect(places.single.isPublic, isTrue);
+      expect(places.single.publicPoint, isNull);
+      expect(places.single.publishedOffsetMeters, isNull);
+    });
+
+    test('the point is read from whichever Moment here carries it', () {
+      // Every Moment at an anchor reports the identical point (D-72), so there is nothing to
+      // reconcile - but a Moment captured after the place published may be the only one that has
+      // been told, and the place is on Globe either way.
+      final places = CapturedPlace.group([
+        momentAt(
+          latitude: 23.81,
+          longitude: 90.41,
+          visibility: MomentVisibility.public,
+        ),
+        momentAt(
+          latitude: 23.81,
+          longitude: 90.41,
+          visibility: MomentVisibility.public,
+          publicLatitude: 23.815,
+          publicLongitude: 90.414,
+          publicPublishedAt: DateTime(2026, 12, 13),
+        ),
+      ]);
+
+      final point = places.single.publicPoint;
+
+      expect(point, isNotNull);
+      expect(point!.latitude, 23.815);
+      expect(point.publishedAt, DateTime(2026, 12, 13));
+    });
+
+    test('the radius is the published error, not a guess', () {
+      final places = CapturedPlace.group([
+        momentAt(
+          latitude: 23.81,
+          longitude: 90.41,
+          visibility: MomentVisibility.public,
+          publicLatitude: 23.815,
+          publicLongitude: 90.414,
+        ),
+      ]);
+
+      expect(
+        places.single.publicPoint!.radiusMeters,
+        PublishedCoordinate.maxErrorMeters,
+      );
+    });
+
+    test('the offset is the real distance for this place, not the maximum', () {
+      // "Up to a kilometre" is what a stranger can be told. The actual figure is the one only an
+      // owner can ever be given, and it is the one that makes the circle mean something.
+      final places = CapturedPlace.group([
+        momentAt(
+          latitude: 23.8100,
+          longitude: 90.4100,
+          visibility: MomentVisibility.public,
+          publicLatitude: 23.8145,
+          publicLongitude: 90.4100,
+        ),
+      ]);
+
+      final offset = places.single.publishedOffsetMeters;
+
+      // 0.0045 degrees of latitude is about 500 m.
+      expect(offset, isNotNull);
+      expect(offset, closeTo(500, 10));
+      expect(offset, lessThan(PublishedCoordinate.maxErrorMeters));
+    });
+
+    test('a place that is private now can still have published', () {
+      // **The disclosure a user is entitled to and would not guess.** Nothing here is public, and
+      // Globe still shows this place.
+      final places = CapturedPlace.group([
+        momentAt(
+          latitude: 23.81,
+          longitude: 90.41,
+          visibility: MomentVisibility.onlyMe,
+          publicLatitude: 23.815,
+          publicLongitude: 90.414,
+          publicPublishedAt: DateTime(2026, 12, 13),
+        ),
+      ]);
+
+      expect(places.single.isPublic, isFalse);
+      expect(places.single.publicPoint, isNotNull);
+    });
+
+    test('a point with no published time falls back to the capture rather than failing', () {
+      // Only reachable from a row written before the column existed. A date that is merely early
+      // is better than a place that cannot be drawn.
+      final moment = momentAt(
+        latitude: 23.81,
+        longitude: 90.41,
+        visibility: MomentVisibility.public,
+        publicLatitude: 23.815,
+        publicLongitude: 90.414,
+      );
+
+      final places = CapturedPlace.group([moment]);
+
+      expect(places.single.publicPoint!.publishedAt, moment.capturedAt);
+    });
   });
 }

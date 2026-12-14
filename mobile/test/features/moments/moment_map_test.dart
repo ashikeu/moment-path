@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/core/map/map_chrome.dart';
+import 'package:moment_path/core/privacy/published_coordinate.dart';
 import 'package:moment_path/features/globe/domain/globe_models.dart';
 import 'package:moment_path/features/moments/domain/moment.dart';
 import 'package:moment_path/features/moments/domain/moment_place.dart';
@@ -27,6 +28,8 @@ void main() {
     DateTime? syncedAt,
     String? refusalCode,
     MomentVisibility visibility = MomentVisibility.onlyMe,
+    double? publicLatitude,
+    double? publicLongitude,
   }) {
     sequence++;
 
@@ -43,6 +46,9 @@ void main() {
       isQueued: true,
       syncedAt: syncedAt,
       serverRefusalCode: refusalCode,
+      publicLatitude: publicLatitude,
+      publicLongitude: publicLongitude,
+      publicPublishedAt: publicLatitude == null ? null : DateTime(2026, 12, 13),
       createdAt: DateTime(2026, 12, 14, 9, sequence),
     );
   }
@@ -287,6 +293,146 @@ void main() {
       );
 
       expect(find.byType(MapAttributionBadge), findsOneWidget);
+    });
+  });
+
+  /// Tests for the two circles (I-39, D-78).
+  ///
+  /// **This is the part of the product that explains A-02 as a picture rather than as a sentence.**
+  /// The small circle is where the user was; the large one, up to a kilometre away, is where
+  /// strangers are told they were. At street zoom the two do not even overlap, so a user can see
+  /// that the approximation is an approximation rather than a rounding - and the line between them
+  /// is what makes the pairing legible once two places are within a kilometre of each other, which
+  /// is the scale this whole feature operates at.
+  group('what Globe published, drawn', () {
+    List<Polyline<Object>> linesOf(WidgetTester tester) => [
+          for (final layer in tester
+              .widgetList<PolylineLayer<Object>>(find.byType(PolylineLayer<Object>)))
+            ...layer.polylines,
+        ];
+
+    testWidgets('a published point is a second circle, at the published radius', (tester) async {
+      final places = CapturedPlace.group([
+        momentAt(
+          latitude: 23.8100,
+          longitude: 90.4100,
+          accuracyMeters: 8,
+          visibility: MomentVisibility.public,
+          publicLatitude: 23.8145,
+          publicLongitude: 90.4100,
+        ),
+      ]);
+
+      await pumpMap(tester, places: places);
+
+      final radii = circlesOf(tester).map((circle) => circle.radius).toList()..sort();
+
+      // The fix's own accuracy and the published error, both on the ground, both to scale.
+      expect(radii, [8, PublishedCoordinate.maxErrorMeters]);
+      expect(
+        circlesOf(tester).every((circle) => circle.useRadiusInMeter),
+        isTrue,
+      );
+    });
+
+    testWidgets('the published circle sits where Globe put it, not on the place', (tester) async {
+      final places = CapturedPlace.group([
+        momentAt(
+          latitude: 23.8100,
+          longitude: 90.4100,
+          visibility: MomentVisibility.public,
+          publicLatitude: 23.8145,
+          publicLongitude: 90.4100,
+        ),
+      ]);
+
+      await pumpMap(tester, places: places);
+
+      final published = circlesOf(tester).firstWhere(
+        (circle) => circle.radius == PublishedCoordinate.maxErrorMeters,
+      );
+
+      // **If this ever drew on the place itself, the map would be claiming Globe shows the truth.**
+      expect(published.point.latitude, 23.8145);
+      expect(published.point.latitude, isNot(places.single.position.latitude));
+    });
+
+    testWidgets('a line joins the place to what was published about it', (tester) async {
+      await pumpMap(
+        tester,
+        places: CapturedPlace.group([
+          momentAt(
+            latitude: 23.8100,
+            longitude: 90.4100,
+            visibility: MomentVisibility.public,
+            publicLatitude: 23.8145,
+            publicLongitude: 90.4100,
+          ),
+        ]),
+      );
+
+      final line = linesOf(tester).single;
+
+      expect(line.points.first.latitude, 23.8100);
+      expect(line.points.last.latitude, 23.8145);
+    });
+
+    testWidgets('a place with no published point draws one circle and no line', (tester) async {
+      await pumpMap(
+        tester,
+        places: CapturedPlace.group([
+          momentAt(latitude: 23.81, longitude: 90.41),
+        ]),
+      );
+
+      expect(circlesOf(tester), hasLength(1));
+      expect(linesOf(tester), isEmpty);
+    });
+
+    testWidgets('the camera opens on both, not just the place', (tester) async {
+      // A kilometre is far enough that a camera fitted to the places alone would open with half the
+      // explanation off the edge of the screen.
+      final places = CapturedPlace.group([
+        momentAt(
+          latitude: 23.8100,
+          longitude: 90.4100,
+          visibility: MomentVisibility.public,
+          publicLatitude: 23.8190,
+          publicLongitude: 90.4100,
+        ),
+      ]);
+
+      await pumpMap(tester, places: places);
+
+      // Two coordinates to cover, so a fit rather than a centre - which is the branch that would
+      // have been skipped if the published point had been left out of the reckoning.
+      expect(
+        tester.widget<FlutterMap>(find.byType(FlutterMap)).options.initialCameraFit,
+        isNotNull,
+      );
+    });
+
+    testWidgets('a place private again still shows what Globe kept', (tester) async {
+      // D-73 at the surface: the point stands whatever the Moment's visibility became afterwards.
+      await pumpMap(
+        tester,
+        places: CapturedPlace.group([
+          momentAt(
+            latitude: 23.8100,
+            longitude: 90.4100,
+            visibility: MomentVisibility.onlyMe,
+            publicLatitude: 23.8145,
+            publicLongitude: 90.4100,
+          ),
+        ]),
+      );
+
+      expect(
+        circlesOf(tester).where(
+          (circle) => circle.radius == PublishedCoordinate.maxErrorMeters,
+        ),
+        hasLength(1),
+      );
     });
   });
 }

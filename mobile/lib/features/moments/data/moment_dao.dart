@@ -180,6 +180,7 @@ class MomentDao {
     int? mediaByteSize,
     Duration? mediaDuration,
     MediaOrientation? mediaOrientation,
+    PublicPoint? publicPoint,
   }) {
     return (_db.update(_db.capturedMoments)
           ..where((row) => row.clientMomentId.equals(clientMomentId)))
@@ -200,6 +201,19 @@ class MomentDao {
       mediaOrientation: mediaOrientation == null
           ? const Value.absent()
           : Value(mediaOrientation.index),
+
+      // Absent rather than null, like the three above. A confirmation carries a published point
+      // only when the place has one; a null here would erase a point this row already knew about,
+      // and a place never un-publishes (D-73), so erasing one is never correct.
+      publicLatitude: publicPoint == null
+          ? const Value.absent()
+          : Value(publicPoint.latitude),
+      publicLongitude: publicPoint == null
+          ? const Value.absent()
+          : Value(publicPoint.longitude),
+      publicPublishedAt: publicPoint == null
+          ? const Value.absent()
+          : Value(publicPoint.publishedAt),
     ));
   }
 
@@ -226,6 +240,7 @@ class MomentDao {
     Duration? mediaDuration,
     String? mediaPath,
     MediaOrientation? mediaOrientation,
+    PublicPoint? publicPoint,
   }) {
     final normalised = MomentText.normalise(text);
     final storedText = normalised.isEmpty ? null : normalised;
@@ -241,6 +256,23 @@ class MomentDao {
       mediaByteSize: Value(mediaByteSize),
       mediaDurationMs: Value(mediaDuration?.inMilliseconds),
       mediaOrientation: Value(mediaOrientation?.index),
+
+      // **The one field on this method that is absent rather than null when the server is silent**,
+      // against the rule the rest of it follows. Everything else here is written from the server's
+      // answer *including* the nulls, because a caption or a file the owner deleted must come back
+      // as absent. A published point cannot be deleted: a place publishes once and never
+      // un-publishes (D-73), so "the server did not mention one" means this place has never
+      // published - and overwriting a point this row already holds with null would be the app
+      // forgetting a disclosure that still stands.
+      publicLatitude: publicPoint == null
+          ? const Value.absent()
+          : Value(publicPoint.latitude),
+      publicLongitude: publicPoint == null
+          ? const Value.absent()
+          : Value(publicPoint.longitude),
+      publicPublishedAt: publicPoint == null
+          ? const Value.absent()
+          : Value(publicPoint.publishedAt),
       isQueued: const Value(false),
       syncedAt: Value(syncedAt),
       serverRefusalCode: const Value(null),

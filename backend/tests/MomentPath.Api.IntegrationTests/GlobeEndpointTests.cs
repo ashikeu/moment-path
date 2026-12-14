@@ -366,6 +366,15 @@ public sealed class GlobeEndpointTests(MomentPathApiFactory factory)
         var client = await ArrangeSignedInClientAsync();
         var (latitude, longitude) = SomewhereOfItsOwn();
 
+        // A caption nothing else can produce. **Not decoration: this test asserted that its box
+        // held exactly one Moment with media, and the test database persists between runs** - so
+        // once two runs happened to pick points within a tenth of a degree of each other, the
+        // assertion failed having found nothing wrong. Observed on 2026-12-14, after holding for
+        // several days. The same defect, and the same cure, as part 4's
+        // `APrivateMomentIsCountedNowhere`: claim something about *this* Moment rather than about
+        // everything in a shared patch of ocean.
+        var caption = $"A photograph of somewhere {Guid.CreateVersion7():N}";
+
         using var form = new MultipartFormDataContent
         {
             { new StringContent(NewClientId()), "ClientMomentId" },
@@ -374,6 +383,7 @@ public sealed class GlobeEndpointTests(MomentPathApiFactory factory)
             { new StringContent(longitude.ToString(CultureInfo.InvariantCulture)), "Longitude" },
             { new StringContent("8"), "AccuracyMeters" },
             { new StringContent("public"), "Visibility" },
+            { new StringContent(caption), "Text" },
         };
 
         var file = new ByteArrayContent(TestMedia.Jpeg());
@@ -389,7 +399,7 @@ public sealed class GlobeEndpointTests(MomentPathApiFactory factory)
             $"/api/v1/globe/moments?{BoxAround(latitude, longitude)}");
 
         var view = await GlobeAsync(client, BoxAround(latitude, longitude));
-        var moment = Assert.Single(view.Moments, found => found.HasMedia);
+        var moment = Assert.Single(view.Moments, found => found.Text == caption);
 
         Assert.True(moment.HasMedia);
         Assert.Equal(MomentMediaKindDto.Photo, moment.MediaKind);

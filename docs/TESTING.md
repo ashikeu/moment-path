@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-14 (Phase 8, part 6).
+Last updated 2026-12-14 (Phase 8, part 7).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 639 tests. No external dependencies.
+# Flutter: 673 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -168,6 +168,70 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-14 (Phase 8, part 7)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test (x3 consecutively) → 947 total, 0 failures (8 new)
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  673 tests (34 new), in 63s
+flutter test test/features/moments test/data/local
+  (x2 further runs)            → 295, 0 failures each time
+```
+
+**1,620 tests across the project.** The 42 new ones close I-39 (D-78):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `MomentEndpointTests.cs` | 53 (+8) | The owner being told, including both leak guards |
+| `public_point_test.dart` | 7 (new) | Reading the field, and that half a point is no point |
+| `moment_place_test.dart` | 19 (+6) | "Is public" and "has published" being different questions |
+| `moment_map_test.dart` | 19 (+6) | The two circles, the line, and the camera that holds both |
+| `moment_panel_test.dart` | 31 (+4) | The four states a place can be in, and the three sentences |
+| `moment_dao_test.dart` | 19 (+5) | The one field that is never written as null |
+| `moment_sync_handlers_test.dart` | 17 (+2) | The upload's answer being where the point arrives |
+| `moment_edit_service_test.dart` | 20 (+2) | The visibility change being the other place it arrives |
+| `schema_migration_test.dart` | 8 (+2) | Schema 5, and the full schema-1-to-5 path |
+
+### Two guards on one leak, shaped differently on purpose
+
+Reporting the real coordinate as the published point was introduced deliberately. **Only two of the
+eight new server tests failed**, and that is the design rather than a weakness - the other six assert
+things that stay true of a leaked coordinate (every Moment at one place still reports the same point,
+two places still differ, a withdrawn Moment still reports one).
+
+| Guard | The question it asks |
+|---|---|
+| `ThePublicPointIsTheApproximationAndNotTheCapture` | Does the reported point *look* like an approximation - different from the capture, rounded to three places, inside the radius it reports? |
+| `WhatTheOwnerIsToldIsExactlyWhatGlobeShows` | Is it *the* approximation - the same pair of numbers a stranger is served, fetched from Globe and compared? |
+
+A response that echoed the real coordinate fails both. A response that invented a *different*
+approximation - a recomputation, say - would fail only the second, which is why the second exists.
+
+### The migration bound, proved load-bearing again
+
+Removing `from >= 3` from the schema-5 step fails **five** migration tests with
+`duplicate column name: public_latitude`. `createTable` builds the table from the class as it stands
+today, so a device arriving from schema 1 or 2 already has every later column. Schema 4 found this
+the hard way; schema 5 was written with the bound from the start, and part 7 added a schema-1-to-5
+test that captures, confirms and reads back every column from every step - because "each step works"
+is still not the same statement as "the sequence works".
+
+### A flake that had been there for days, and how it surfaced
+
+`AMediaMomentSaysSoWithoutOfferingAWayToFetchIt` asserted its box held exactly one Moment with media.
+Its location is random within a four-degree patch and **the test database persists between runs**, so
+two runs picking points within a tenth of a degree of each other break it. It failed once in several
+full-suite runs - which is exactly how a flake of this kind announces itself, and why part 4's rule
+about running the suite more than once keeps earning its place.
+
+Fixed the way part 4 fixed its sibling: the capture now carries a unique caption and the assertion
+selects on it, so the claim is about *this* Moment rather than about everything in a shared patch of
+ocean. A new test in this part had the same defect in a stronger form - it captured at the same anchor
+as every other test in its file, where published points accumulate until the Globe query truncates -
+and now captures at a point chosen at random from the whole world. The suite then ran clean three
+times in a row.
 
 ### Results actually observed on 2026-12-14 (Phase 8, part 6)
 

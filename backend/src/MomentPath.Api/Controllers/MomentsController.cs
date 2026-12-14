@@ -5,6 +5,7 @@ using MomentPath.Application.Moments;
 using MomentPath.Contracts.Common;
 using MomentPath.Contracts.Moments;
 using MomentPath.Domain.Moments;
+using MomentPath.Domain.Privacy;
 using MomentPath.Infrastructure.Authentication;
 
 namespace MomentPath.Api.Controllers;
@@ -565,7 +566,32 @@ public sealed class MomentsController(MomentService moments) : ControllerBase
                 asset.UpdatedAt)
             : null,
         moment.CreatedAt,
-        moment.UpdatedAt);
+        moment.UpdatedAt,
+        ToPublicPoint(moment.Location));
+
+    /// <summary>What Globe published about this Moment's place, if anything (I-39).</summary>
+    /// <remarks>
+    /// <para>
+    /// Null means the place has never published, which is the ordinary case: a place acquires its
+    /// point the first time something at it becomes public (A-02, D-72). It is deliberately *not*
+    /// gated on this Moment's own visibility - a place never un-publishes (D-73), so a Moment made
+    /// private again still has a published point standing behind it, and that is precisely the case
+    /// an owner would want to be told about.
+    /// </para>
+    /// <para>
+    /// The radius is the server's own figure rather than a number the client remembers, because the
+    /// client draws a circle from it and the two copies would otherwise drift silently.
+    /// </para>
+    /// </remarks>
+    private static PublicPointResponse? ToPublicPoint(MomentLocation? location) =>
+        location is { PublicLatitude: { } latitude, PublicLongitude: { } longitude,
+                      PublicLocationPublishedAt: { } publishedAt }
+            ? new PublicPointResponse(
+                latitude,
+                longitude,
+                PublicLocationProjector.MaxPublishedErrorMeters,
+                publishedAt)
+            : null;
 
     private static DeviceFix? ToDomain(DeviceFixPayload? fix) => fix is null
         ? null

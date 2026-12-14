@@ -2176,3 +2176,68 @@ reached the server, because M-08's rule holds on every surface, not only in the 
 See also [D-49](#d-49---one-location-is-a-100-m-anchor-and-the-free-allowance-is-spent-once-per-place),
 [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
 [D-76](#d-76---globe-asks-the-cheap-question-first-and-draws-no-coordinate-as-a-point).
+
+---
+
+### D-78 - The owner is told what Globe published about them, and the map draws both circles
+
+**Context.** I-39, raised at the end of part 6. `MomentResponse` carried exact coordinates and
+nothing about the approximation published from them, so the only person who could not see a
+published point was the person it described. The point is `HMAC(serverSecret, locationId)` and the
+key is deliberately off the device (D-73), so the client cannot derive it; only the server can say.
+
+**The response carries the approximation alongside the exact coordinate.** `publicPoint` on the
+owner's own Moment: latitude, longitude, radius and the time the *place* published. Everywhere else
+in this product that pairing would be the breach A-01 exists to prevent. Here the recipient is the
+person both numbers describe, and the pair answers a question only they can ask. **A user who cannot
+see what was published cannot judge whether to publish again** - that is the whole argument.
+
+**It is reported whenever the place has one, not when the Moment is public.** A place publishes the
+first time anything at it becomes public and never un-publishes (D-73), so a Moment made private
+again still has a point standing behind it. Gating the field on current visibility would hide exactly
+the case an owner would most want to know about. The surface says it in those words: *nothing here is
+public now, but this place was published once and Globe still shows it.*
+
+**The radius is the server's figure, not the client's.** The device draws a circle from it, and two
+copies of 1,080 would be a number waiting to disagree with itself. The client keeps a fallback for an
+older row or a newer server, and an integration test asserts the server reports exactly
+`PublicLocationProjector.MaxPublishedErrorMeters`.
+
+**The map draws both circles and a line between them.** The small one is the fix's own accuracy; the
+large one is the published error, centred up to a kilometre away. At street zoom they do not overlap
+at all, which is the point: a user can see that the approximation is an approximation rather than a
+rounding, and no settings screen explains A-02 as well as the picture does. The line exists because
+two places within a kilometre of each other make the pairing unguessable otherwise, and a kilometre
+is the scale this feature works at. The camera opens on both, or half the explanation is off-screen.
+
+**The offset the sheet quotes is the real one for that place.** Not "up to a kilometre", which is
+what a stranger can be told - the actual distance, which is the figure only an owner can ever have.
+
+**The published point is the one field never written as null.** `applyServerState` sets every column
+from the server's answer *including* its nulls, because a caption or a file the owner deleted must
+come back as absent (Phase 5, and load-bearing). A published point cannot be deleted, so "the server
+did not mention one" means the place has never published; writing null would be the app forgetting a
+disclosure that still stands. Both write-back paths use `Value.absent()`.
+
+**Schema 5 is additive, nullable and has no backfill**, bounded below at schema 3 for the reason
+schema 4 discovered: `createTable` hands a device arriving from an older schema every column at once,
+so an unbounded `addColumn` fails the whole upgrade. Removing the bound fails five migration tests.
+There is no backfill because the point is the server's to compute - a public Moment from before this
+build simply draws no published circle until something about it is next confirmed, which is the honest
+rendering of "this device has not been told".
+
+**`core/privacy/published_coordinate.dart`.** Globe reads the published error to draw other people's
+places; Your Moment now reads it to draw what Globe published about the user's own. Two features, so
+it moves to `core/` under the rule part 5 wrote down, and `PublicPlace.publishedErrorMeters` becomes
+an alias.
+
+**Consequences.** The approximation is now checkable rather than merely asserted: an owner can see
+that every Moment at their place shares one point (D-72) and that the point never moves (D-73),
+instead of being asked to believe both. And there is one more surface that would have to be got wrong
+for an exact coordinate to escape - which is why the two tests guarding it are shaped differently from
+each other, one asking whether the point looks like an approximation and one asking whether it is the
+same one Globe serves.
+
+See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
+[D-73](#d-73---the-public-location-key-base64-checked-at-start-up-and-never-un-published),
+[D-77](#d-77---your-own-map-draws-the-truth-and-is-written-as-the-inverse-of-globe).

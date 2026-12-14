@@ -23,9 +23,16 @@ public sealed class MomentStore(MomentPathDbContext db) : IMomentStore
     /// One Moment by its device identifier, with its asset loaded.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The asset is included because every caller needs it: to serve it, to replace it, to delete
     /// its bytes, or to know there is none. Fetching it lazily would be one query per Moment, and
     /// leaving it out would make <c>moment.Media is null</c> mean two different things.
+    /// </para>
+    /// <para>
+    /// The place is included for the same reason, since 2026-12-14: the owner's response reports
+    /// what Globe published about it (I-39), and a null <c>Location</c> would make "this place has
+    /// never published" indistinguishable from "nobody asked the database".
+    /// </para>
     /// </remarks>
     public Task<Moment?> FindMomentAsync(
         Guid userId,
@@ -33,6 +40,7 @@ public sealed class MomentStore(MomentPathDbContext db) : IMomentStore
         CancellationToken cancellationToken) =>
         db.Moments
             .Include(moment => moment.Media)
+            .Include(moment => moment.Location)
             .FirstOrDefaultAsync(
                 moment => moment.UserId == userId && moment.ClientMomentId == clientMomentId,
                 cancellationToken);
@@ -111,6 +119,7 @@ public sealed class MomentStore(MomentPathDbContext db) : IMomentStore
     {
         var query = db.Moments
             .Include(moment => moment.Media)
+            .Include(moment => moment.Location)
             .Where(moment => moment.UserId == userId);
 
         if (filter.From is { } from)
