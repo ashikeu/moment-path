@@ -1,4 +1,4 @@
-import 'geo.dart';
+import '../../../core/geo/geo.dart';
 import 'location_fix.dart';
 import 'tracking_profile.dart';
 

@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-14 (Phase 8, part 5).
+Last updated 2026-12-14 (Phase 8, part 6).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 603 tests. No external dependencies.
+# Flutter: 639 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -168,6 +168,51 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-14 (Phase 8, part 6)
+
+```
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  639 tests (36 new), in 68s
+flutter test test/features/moments test/features/globe
+  (x2 further runs)            → 310, 0 failures each time
+```
+
+**1,578 tests across the project.** The 36 new ones are Your Moment's map (M-09, D-77):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `moment_place_test.dart` | 13 (new) | The device replaying D-49: the radius boundary, and that the *oldest* capture decides where a place is |
+| `moment_map_test.dart` | 13 (new) | That this map draws the truth - the group is called "the opposite of Globe" |
+| `moment_panel_test.dart` | 27 (+10) | The toggle, the sheet, and that a pin holding one Moment opens it directly |
+
+### The test that stops two maps becoming one
+
+`GlobeMap` and `MomentMap` share a tile source, a failure tracker, an attribution badge and an
+offline panel, and disagree about every choice that touches a coordinate (D-77). The shared half will
+keep growing, so the disagreement is asserted rather than left to a doc comment:
+
+```dart
+expect(radii, [6, 65]);                                   // the two fixes' own accuracies
+expect(radii, isNot(contains(PublicPlace.publishedErrorMeters)));
+```
+
+The second line is the one that matters. It names the specific way these two could silently become
+one map - this one starting to draw the manufactured 1,080 m uncertainty instead of the measured one -
+and it fails on the change that would do it.
+
+### Three testing problems this part found, two of them in the harness
+
+| Symptom | Cause |
+|---|---|
+| Eleven tests reported "did not complete", eight minutes of stall | `panelTest` unmounted the tree *after* the body, so one throwing assertion left a drift stream's close timer pending and every test after it inherited it. The unmount is now in a `finally` |
+| A test hung until its ten-minute timeout | `pumpAndSettle` never returns once a map is in the tree: the tile layer keeps scheduling frames for tiles a test will never be given. The map group waits out a fixed 400 ms for the sheet transition instead |
+| A regression test passed with the bug reintroduced | It asserted what was *drawn*, and in a fixed 400x600 box the markers are on screen whatever the camera did. Rewritten to assert `MapOptions.initialCenter`, and confirmed to fail when the bug is put back |
+
+The third is the one worth remembering. The bug was that a user with all their Moments at one place
+opened on the null island - a fit over a single coordinate is a fit over a rectangle of zero size and
+moves nothing, so the camera stayed on an `initialCenter` set only for the no-places case. The panel
+tests caught it; the widget test *claimed* to and did not, which is worse than not having one.
 
 ### Results actually observed on 2026-12-14 (Phase 8, part 5)
 

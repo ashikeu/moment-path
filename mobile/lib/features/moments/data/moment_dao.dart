@@ -142,6 +142,22 @@ class MomentDao {
         .watch();
   }
 
+  /// Every Moment this device holds, newest capture first, with no limit.
+  ///
+  /// **Unlimited on purpose, and only for the map.** A list is scrolled, so showing the fifty most
+  /// recent and stopping is honest - the user can see there is more below. A map has no scroll bar:
+  /// a limit there would quietly leave places off and the user would have no way to tell that the
+  /// gap was a limit rather than a year they went nowhere.
+  ///
+  /// The cost is a row per Moment in memory, which at the scale one phone captures is a few hundred
+  /// kilobytes. If it ever stops being, the fix is a bounds query against the camera rather than a
+  /// limit - the same shape Globe uses, and the reason that shape is worth recognising here.
+  Stream<List<CapturedMoment>> watchAll() {
+    return (_db.select(_db.capturedMoments)
+          ..orderBy([(row) => OrderingTerm.desc(row.capturedAt)]))
+        .watch();
+  }
+
   /// Moments this device is still holding: queued, refused, or never handed over.
   Stream<List<CapturedMoment>> watchUnsynced() {
     return (_db.select(_db.capturedMoments)

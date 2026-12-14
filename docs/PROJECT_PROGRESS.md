@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-14 (Phase 8, part 5).
+Last updated 2026-12-14 (Phase 8, part 6).
 
 ---
 
@@ -2229,3 +2229,132 @@ until there is a moderation policy to open it under, and it is the most visible 
 sensitive locations (I-09, S-06), and the moderation policy (I-14). Part 4 noted that clustering made
 the world cheap to sweep without disclosing anything new. A map that draws it makes the sweep
 pleasant, which is the point of the feature and the reason those three cannot be deferred past it.
+
+### Your Moment on a map, added 2026-12-14 (part 6)
+
+**Status: the folded Phase 7 exists.** This phase owns two maps, and the second one is now built -
+the user's own Moments, pinned where they actually happened. Your Moment has a List/Map toggle, and
+the map is drawn entirely from the device's own database.
+
+| Piece | What it is |
+|---|---|
+| `core/geo/geo.dart` | the haversine, moved out of `features/tracking/domain/` - a second feature had been reaching across for it since Phase 5 |
+| `CapturedPlace` | the device replaying D-49's anchor rule over its own rows, so captures group into places without asking the server |
+| `MomentDao.watchAll` | every row, no limit, for the map |
+| `capturedPlacesProvider` | the grouped places, live over the same table the list reads |
+| `MomentMap` | pins at the real coordinate, accuracy circles, upload state on the marker |
+| `CapturedPlaceSheet` | what is at one of your own places, opened when a pin holds more than one |
+| `MomentTile` | the list's row, made public so the sheet shows the same row the list does |
+
+### The whole design is one contrast, held by a test
+
+**`MomentMap` is the deliberate inverse of `GlobeMap`, and every difference has the same cause.**
+Globe draws other people's Moments and so may not draw a coordinate as a point; this draws the
+user's own, to the user, so it draws them exactly. An approximation here would be a privacy measure
+protecting somebody from themselves.
+
+| | Globe | Your Moment |
+|---|---|---|
+| the point | published, ~1 km off, frozen (A-02, D-72) | the GPS fix, exact |
+| the circle | a constant 1,080 m: the uncertainty the scheme manufactures | the fix's own accuracy, which varies per capture |
+| the marker | never a pin; a count or a circle's centre | a pin, because here a pin is true |
+| offline | no backdrop **and** no Moments | no backdrop; the Moments are in SQLite |
+| moving the camera | a request, debounced | nothing at all |
+
+The two maps share a tile source, a failure tracker, an attribution badge and an offline panel, so
+the shared code will keep growing - which is exactly why `moment_map_test.dart` has a group called
+"the opposite of Globe" that asserts each row of that table. One test checks the drawn radii are the
+two fixes' own accuracies **and** that neither is `PublicPlace.publishedErrorMeters`, which is the
+specific way these two could silently become one map.
+
+### What the grouping is, and what it is not
+
+A pin holds a place, not a Moment, because the free tier is two media per place and the ceiling is
+five (D-49) - Moments *are* clustered at a handful of coordinates by design, and a user's café would
+otherwise be five markers within a few metres, overlapping into something that looks like one pin
+and cannot be tapped apart.
+
+`CapturedPlace.group` walks the captures **oldest first** and seeds a place from each capture that
+is not already near one, which is the server's own algorithm: the first capture creates the anchor
+and the anchor never moves. A grouping seeded from the newest capture would have pinned places where
+the server's anchors are not, with both inside a hundred metres of the truth and neither agreeing
+with the other. A capture inside two radii joins the **nearer** place, so the grouping depends on
+where the capture was rather than on which anchor happens to be earlier in a list.
+
+**It is for drawing and nothing else, and the file says so twice.** The server matches a fix against
+anchors in the nine grid cells around it and then by distance, so a capture near a cell boundary can
+group differently there than here; and this device holds only what this device captured, so a place
+filled from another phone is a place this map does not know is full. Every allowance question still
+goes to `GET /moments/allowance`, which is the authority (M-02).
+
+### Three smaller decisions
+
+**The map loads every row, with no limit.** A list may show the fifty most recent and stop, because
+a list is scrolled and the user can see there is more below. A map has no scroll bar: a limit there
+would leave places off with no way to tell the gap was a limit rather than a year spent at home. The
+cost is one row per Moment in memory, and the fix if that ever stops being acceptable is a bounds
+query against the camera - the shape Globe already uses, which is the reason it is worth recognising
+here rather than reaching for a limit.
+
+**Upload state is on the pin.** A refusal colours it with the error colour, a pending upload with the
+tertiary, and the semantics label says which - because the map is the one surface where a user is
+hunting for a particular Moment rather than reading a list of them, and M-08's rule that pending data
+never looks delivered has to hold there too.
+
+**The view choice is widget state, not a provider.** The Moment/Path choice one level up survives
+leaving the product area because the approved structure requires it; this is a preference about one
+panel, and a panel whose own state outlived the screen would surprise a user returning to the list
+they left.
+
+### What this part got wrong
+
+**A user whose Moments were all at one place saw the Atlantic.** The map fitted the camera to its
+places, and a fit over a single coordinate is a fit over a rectangle of zero size - it moves nothing,
+so the camera stayed on `initialCenter`, which the first version set only for the no-places case: the
+null island. No error, no empty state, just an empty ocean. One place is now centred rather than
+fitted, and the centre is always the answer.
+
+**The first regression test for it guarded nothing.** Written against what was drawn, it passed in
+both states, because in a test with a fixed 400x600 box the markers are on screen regardless of where
+the camera opened. It now asserts `MapOptions.initialCenter` directly, and reintroducing the bug fails
+it - which is how it is known to be a test rather than a decoration. The panel tests caught the bug;
+the widget test had to be rewritten to be able to.
+
+**One failing assertion read as eleven broken tests.** `panelTest` unmounts the widget tree so a
+drift stream's close timer has a frame to fire in. It did that *after* the body, so a test that threw
+never unmounted, the next test inherited a pending timer, and every test after it reported "did not
+complete" - eight minutes of stall for one wrong finder. The unmount is now in a `finally`.
+
+**`pumpAndSettle` does not return once a map is in the tree.** The tile layer keeps scheduling frames
+for tiles a test will never be given, so "settled" is a state the tree never reaches and the call
+sits there until its ten-minute timeout. The map group waits out a fixed 400 ms for the sheet's
+transition instead, with the reason written where the next person will hit it.
+
+### Verification
+
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **639 passed, 0 failures** (603 before this part, 36 new)
+- `flutter test test/features/moments test/features/globe` run twice more - 310 each time
+- The single-place bug reintroduced on purpose, to confirm its test now fails
+
+### Still owed after part 6
+
+**The owner cannot see what Globe published about them** (I-39). This is the gap worth naming first. A
+public place's sheet says that Globe shows an approximated point up to a kilometre away; it cannot
+show *where*, because the published point comes from `HMAC(serverSecret, locationId)`, the key is
+deliberately not on the phone (D-73), and `MomentResponse` has no field for it. The owner is
+unambiguously entitled to that figure - it is derived from their own coordinate and shown to
+strangers - and the natural next part is the server reporting it and this map drawing both circles at
+once, which would teach A-02 better than any settings screen could.
+
+**The map has no filters and no time window**, while the list has neither either. Every Moment ever
+captured is drawn at once, which is right for a thousand and wrong for twenty thousand.
+
+**A place filled from another phone looks empty here** (I-40), because the grouping sees only this
+device's rows. The list has the same limit and has had it since Phase 5; a map makes it more visible, because
+a gap on a map reads as "I was never there".
+
+**Globe's filters, pagination and stored aggregate**, unchanged from part 5.
+
+**Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
+unchanged and still the reason the public half is not shippable.

@@ -10,6 +10,8 @@ import 'package:moment_path/data/local/providers.dart';
 import 'package:moment_path/features/moments/data/moment_payloads.dart';
 import 'package:moment_path/features/moments/data/moments_api.dart';
 import 'package:moment_path/features/moments/domain/moment.dart';
+import 'package:moment_path/features/moments/presentation/captured_place_sheet.dart';
+import 'package:moment_path/features/moments/presentation/moment_map.dart';
 import 'package:moment_path/features/moments/presentation/moment_panel.dart';
 import 'package:moment_path/features/moments/state/moment_providers.dart';
 
@@ -55,14 +57,17 @@ void main() {
     String? refusalCode,
     bool isQueued = true,
     MomentVisibility visibility = MomentVisibility.onlyMe,
+    double latitude = 23.8103,
+    double longitude = 90.4125,
+    double accuracyMeters = 8,
   }) async {
     await database.into(database.capturedMoments).insert(
           CapturedMomentsCompanion.insert(
             clientMomentId: id,
             capturedAt: capturedAt ?? DateTime(2026, 12, 11, 14, 5),
-            latitude: 23.8103,
-            longitude: 90.4125,
-            accuracyMeters: 8,
+            latitude: latitude,
+            longitude: longitude,
+            accuracyMeters: accuracyMeters,
             visibility: visibility,
             momentText: Value(text),
             mediaKind: Value(mediaKind),
@@ -87,13 +92,19 @@ void main() {
   /// not fail on its own: it takes the rest of the file down with it.
   void panelTest(String description, Future<void> Function(WidgetTester) body) {
     testWidgets(description, (tester) async {
-      await body(tester);
+      try {
+        await body(tester);
+      } finally {
+        // In a `finally`, because a test that fails must still take its tree down. Without it one
+        // failing assertion leaves the stream mounted, the next test inherits a pending timer, and
+        // every test after it reports "did not complete" - so a single wrong `expect` reads as the
+        // whole file being broken. Learned on 2026-12-14, the expensive way.
+        await tester.pumpWidget(const SizedBox.shrink());
 
-      await tester.pumpWidget(const SizedBox.shrink());
-
-      // A duration, not a bare pump: `pump()` with no argument schedules a frame without
-      // advancing the fake clock, so a zero-duration timer stays exactly as pending as it was.
-      await tester.pump(const Duration(milliseconds: 1));
+        // A duration, not a bare pump: `pump()` with no argument schedules a frame without
+        // advancing the fake clock, so a zero-duration timer stays exactly as pending as it was.
+        await tester.pump(const Duration(milliseconds: 1));
+      }
     });
   }
 
@@ -381,6 +392,194 @@ void main() {
       // accepted - it is waiting to be gone.
       expect(row.isQueued, isTrue);
       expect(row.serverRefusalCode, isNull);
+    });
+  });
+
+  /// Tests for the map half of this panel.
+  ///
+  /// The map itself is tested in `moment_map_test.dart` against places handed to it. What is left
+  /// here is the wiring: that the toggle shows it, that it is fed from the same local table the
+  /// list reads, and that tapping a pin reaches the right Moment - including the rule that a place
+  /// holding one Moment opens it directly rather than opening a sheet with one row in it.
+  group('the map', () {
+    Future<void> showMap(WidgetTester tester) async {
+      await tester.tap(find.text('Map'));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    /// Runs out a sheet's entrance or exit animation.
+    ///
+    /// **Not `pumpAndSettle`, which never returns once a map is in the tree.** The tile layer keeps
+    /// scheduling frames for tiles it will never be given in a test, so "settled" is a state this
+    /// widget tree does not reach - the call sits there until its ten-minute timeout, and the file
+    /// stalls behind it. A fixed duration is enough: the only thing being waited for is a 300 ms
+    /// Material transition.
+    Future<void> settleSheet(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    panelTest('with nothing captured the map says so rather than showing an ocean',
+        (tester) async {
+      await pumpPanel(tester);
+      await showMap(tester);
+
+      expect(find.text('Nothing on your map yet'), findsOneWidget);
+      expect(find.byType(MomentMap), findsNothing);
+    });
+
+    panelTest('the map draws what this device holds, with no connection involved',
+        (tester) async {
+      // The same rows the list reads, from SQLite. Nothing in this test provides an API.
+      await insertMoment(id: 'm-20', text: 'At the lake', latitude: 23.81, longitude: 90.41);
+      await insertMoment(id: 'm-21', text: 'In the hills', latitude: 24.90, longitude: 91.80);
+
+      await pumpPanel(tester);
+      await showMap(tester);
+
+      expect(find.byType(MomentMap), findsOneWidget);
+
+      final map = tester.widget<MomentMap>(find.byType(MomentMap));
+
+      expect(map.places, hasLength(2));
+      expect(map.isOffline, isFalse);
+    });
+
+    panelTest('a pin holding one Moment opens that Moment', (tester) async {
+      final opened = <String>[];
+
+      await insertMoment(id: 'm-22', text: 'Alone here', latitude: 23.81, longitude: 90.41);
+
+      await pumpPanel(tester, onOpen: opened.add);
+      await showMap(tester);
+
+      // The pin itself: a place holding one text Moment shows the notes icon.
+      await tester.tap(find.byIcon(Icons.notes_outlined));
+      await tester.pump();
+
+      expect(opened, ['m-22']);
+    });
+
+    panelTest('a pin holding several opens a sheet listing them', (tester) async {
+      await insertMoment(id: 'm-23', text: 'First here', latitude: 23.81, longitude: 90.41);
+      await insertMoment(id: 'm-24', text: 'Again here', latitude: 23.81, longitude: 90.41);
+
+      await pumpPanel(tester);
+      await showMap(tester);
+
+      await tester.tap(find.text('2'));
+      await settleSheet(tester);
+
+      expect(find.byType(CapturedPlaceSheet), findsOneWidget);
+      expect(find.text('2 Moments at one place'), findsOneWidget);
+      expect(find.text('First here'), findsOneWidget);
+      expect(find.text('Again here'), findsOneWidget);
+    });
+
+    panelTest('the sheet says how well the place is located', (tester) async {
+      await insertMoment(
+        id: 'm-25',
+        text: 'Indoors',
+        latitude: 23.81,
+        longitude: 90.41,
+        accuracyMeters: 6,
+      );
+      await insertMoment(
+        id: 'm-26',
+        text: 'Indoors again',
+        latitude: 23.81,
+        longitude: 90.41,
+        accuracyMeters: 48,
+      );
+
+      await pumpPanel(tester);
+      await showMap(tester);
+
+      await tester.tap(find.text('2'));
+      await settleSheet(tester);
+
+      // The worst fix here, because the figure is a claim about the place rather than about one
+      // capture, and the honest claim is the weakest one that covers every fix.
+      expect(find.textContaining('within 48 m'), findsOneWidget);
+    });
+
+    panelTest('a public place says what Globe shows of it', (tester) async {
+      // The one direction in which a user of their own map is missing information: this map shows
+      // the truth, and Globe shows something a kilometre away that the device cannot compute.
+      await insertMoment(
+        id: 'm-27',
+        text: 'Shared this one',
+        latitude: 23.81,
+        longitude: 90.41,
+        visibility: MomentVisibility.public,
+      );
+      await insertMoment(id: 'm-28', text: 'Kept this one', latitude: 23.81, longitude: 90.41);
+
+      await pumpPanel(tester);
+      await showMap(tester);
+
+      await tester.tap(find.text('2'));
+      await settleSheet(tester);
+
+      expect(find.textContaining('up to about a kilometre away'), findsOneWidget);
+    });
+
+    panelTest('a private place says nothing about Globe', (tester) async {
+      await insertMoment(id: 'm-29', text: 'Mine', latitude: 23.81, longitude: 90.41);
+      await insertMoment(id: 'm-30', text: 'Also mine', latitude: 23.81, longitude: 90.41);
+
+      await pumpPanel(tester);
+      await showMap(tester);
+
+      await tester.tap(find.text('2'));
+      await settleSheet(tester);
+
+      expect(find.textContaining('kilometre'), findsNothing);
+    });
+
+    panelTest('opening from the sheet closes it and opens the Moment', (tester) async {
+      final opened = <String>[];
+
+      await insertMoment(id: 'm-31', text: 'One', latitude: 23.81, longitude: 90.41);
+      await insertMoment(id: 'm-32', text: 'Two', latitude: 23.81, longitude: 90.41);
+
+      await pumpPanel(tester, onOpen: opened.add);
+      await showMap(tester);
+
+      await tester.tap(find.text('2'));
+      await settleSheet(tester);
+
+      await tester.tap(find.byKey(const Key('open-m-32')));
+      await settleSheet(tester);
+
+      expect(opened, ['m-32']);
+      expect(find.byType(CapturedPlaceSheet), findsNothing);
+    });
+
+    panelTest('the camera is still offered on the map', (tester) async {
+      // The one control that must be reachable from either view: a map is where a user notices a
+      // place they have nothing at.
+      await insertMoment(id: 'm-33', text: 'Here', latitude: 23.81, longitude: 90.41);
+
+      await pumpPanel(tester);
+      await showMap(tester);
+
+      expect(find.byKey(const Key('open-capture')), findsOneWidget);
+    });
+
+    panelTest('going back to the list shows the list again', (tester) async {
+      await insertMoment(id: 'm-34', text: 'Back to the list', latitude: 23.81, longitude: 90.41);
+
+      await pumpPanel(tester);
+      await showMap(tester);
+
+      await tester.tap(find.text('List'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(MomentMap), findsNothing);
+      expect(find.text('Back to the list'), findsOneWidget);
     });
   });
 }

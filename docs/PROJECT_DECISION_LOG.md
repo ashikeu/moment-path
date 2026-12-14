@@ -2111,3 +2111,68 @@ they were all of them. And no pixel on this surface that asserts a position.
 See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
 [D-74](#d-74---globe-filters-on-the-published-coordinate-and-refuses-the-world),
 [D-75](#d-75---globe-clusters-on-a-world-lattice-and-the-averaging-is-safe-only-because-of-d-72).
+
+---
+
+### D-77 - Your own map draws the truth, and is written as the inverse of Globe
+
+**Context.** Phase 7 (Moment Map) is folded into Phase 8 (A-06) because both maps sit on the same
+spatial machinery. Having built the public one first, the temptation on the private one is to reuse
+its widget: the same place markers, the same circle, the same grouping, one `isPublic` flag deciding
+whether to approximate. That would be the wrong reuse, and the right one is harder to see.
+
+**The user's own Moments are drawn exactly.** At the fix the phone recorded, with the accuracy that
+fix reported, with a pin - a pin asserts a position, and here the position is asserted. Approximating
+a user's own captures to the user would be a privacy measure protecting somebody from themselves, and
+it would break the only question the map exists to answer: *where was I?*
+
+**So the two maps agree on nothing that touches a coordinate**, and each disagreement has the same
+cause:
+
+| | Globe | Your Moment |
+|---|---|---|
+| the point | published, ~1 km off, frozen | the GPS fix |
+| the circle | constant 1,080 m - manufactured uncertainty | the fix's accuracy - measured uncertainty |
+| the marker | never a pin | a pin |
+| offline | nothing to draw | the Moments are local; only the backdrop is missing |
+| camera movement | a request | nothing |
+
+They share the tile source, the failure tracker, the attribution badge and the offline panel - the
+chrome, which has no opinion about coordinates. The shared part will keep growing, so the contrast is
+held by a test group named after it, including one that asserts the drawn radii are the fixes' own
+accuracies *and* that neither equals `PublicPlace.publishedErrorMeters`.
+
+**The device groups captures into places by replaying D-49.** Oldest capture first, seeding a place
+from each capture not already within `MomentLimits.sameLocationRadiusMeters` of one - the server's own
+algorithm, because the server's anchor is created by the first capture and never moves. Grouping at
+all is necessary rather than cosmetic: the free tier is two media per place and the ceiling five, so
+Moments cluster at a handful of coordinates by design and drawing them individually makes a café into
+five overlapping markers that cannot be tapped apart. A capture inside two radii joins the nearer.
+
+**This is a second implementation of a server rule, which this project otherwise refuses.** It is
+unavoidable here - the phone must draw its map on a train - and the mitigations are stated rather than
+assumed: the rule is one constant both sides read, the boundary is tested on both sides, the file says
+twice that it is for drawing only, and every allowance decision still goes to `GET /moments/allowance`.
+The known divergences are written down: the server matches through grid cells first, so a capture near
+a cell boundary can group differently; and the device sees only its own rows, so a place filled from
+another phone looks empty.
+
+**The map loads every row with no limit.** A list may stop at fifty because a list is scrolled and the
+user can see there is more; a map has no scroll bar, so a limit leaves places off with nothing to
+indicate it. The scaling answer, when it is needed, is a bounds query against the camera - Globe's
+shape - not a limit.
+
+**What the owner still cannot see, and should.** A public place's sheet says Globe shows an
+approximated point up to a kilometre away, and cannot say where, because the point is
+`HMAC(serverSecret, locationId)` and the key is deliberately not on the device (D-73). The owner is
+entitled to that figure: it is derived from their own coordinate and shown to strangers. Reporting it
+on the owner's own `MomentResponse` and drawing both circles at once is the next thing this map wants,
+and it would teach A-02 better than any settings screen.
+
+**Consequences.** Two maps that cannot be collapsed into one without a test failing. A map that works
+with no connection, because its data never left the phone. And a map whose pins say whether a Moment
+reached the server, because M-08's rule holds on every surface, not only in the list.
+
+See also [D-49](#d-49---one-location-is-a-100-m-anchor-and-the-free-allowance-is-spent-once-per-place),
+[D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
+[D-76](#d-76---globe-asks-the-cheap-question-first-and-draws-no-coordinate-as-a-point).

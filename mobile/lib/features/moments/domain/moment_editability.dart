@@ -1,4 +1,4 @@
-import '../../tracking/domain/geo.dart';
+import '../../../core/geo/geo.dart';
 import '../../tracking/domain/location_fix.dart';
 import 'moment_limits.dart';
 

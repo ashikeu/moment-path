@@ -7,6 +7,7 @@ import '../../../data/local/providers.dart';
 import '../data/moment_dao.dart';
 import '../data/moment_media_store.dart';
 import '../data/moments_api.dart';
+import '../domain/moment_place.dart';
 import '../service/moment_camera.dart';
 import '../service/moment_capture_service.dart';
 import '../service/moment_edit_service.dart';
@@ -69,6 +70,22 @@ final momentCaptureServiceProvider = Provider<MomentCaptureService>(
 /// feature is built for.
 final capturedMomentsProvider = StreamProvider<List<CapturedMoment>>(
   (ref) => ref.watch(momentDaoProvider).watchRecent(),
+);
+
+/// Every Moment this device holds, grouped into the places they happened at.
+///
+/// Separate from [capturedMomentsProvider] because the two want different things from the same
+/// table: a list wants the recent ones, a map wants all of them (see `MomentDao.watchAll`). Both
+/// are live queries over the same rows, so a capture appears on the list and on the map in the same
+/// frame.
+///
+/// The grouping is done here rather than in the widget so that the map is handed values and a test
+/// can hand it others.
+final capturedPlacesProvider = StreamProvider<List<CapturedPlace>>(
+  (ref) => ref
+      .watch(momentDaoProvider)
+      .watchAll()
+      .map(CapturedPlace.group),
 );
 
 /// One captured Moment, watched by its identifier.

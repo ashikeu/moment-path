@@ -1,7 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../../data/local/app_database.dart';
-import '../domain/geo.dart';
+import '../../../core/geo/geo.dart';
 import '../domain/location_fix.dart';
 
 /// Data access for recorded journeys, fixes and gaps.

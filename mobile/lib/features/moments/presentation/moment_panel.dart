@@ -6,9 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../data/local/app_database.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
+import '../../../core/map/map_chrome.dart';
 import '../data/moments_api.dart';
 import '../domain/moment.dart';
+import '../domain/moment_place.dart';
 import '../state/moment_providers.dart';
+import 'captured_place_sheet.dart';
+import 'moment_map.dart';
 
 /// Your Moment: what this device has captured.
 ///
@@ -20,7 +24,13 @@ import '../state/moment_providers.dart';
 /// Which means each row has to say where it stands, honestly (M-08). Three states exist and all
 /// three are shown: on this device and confirmed, on this device and waiting, and refused with a
 /// reason the user can act on.
-class MomentPanel extends ConsumerWidget {
+///
+/// **Two views of the same rows since 2026-12-14** - a list and a map - because a Moment has two
+/// handles on it and neither is the other. A list answers "what have I recorded lately"; a map
+/// answers "what did I record *there*", which is the question a Moment is actually filed under in
+/// a person's memory. Both read the same local table, so a capture appears on both in the same
+/// frame and neither needs a connection.
+class MomentPanel extends ConsumerStatefulWidget {
   const MomentPanel({super.key, this.onCapture, this.onOpen});
 
   /// Opens the capture screen. Passed in rather than navigated to from here, because this panel
@@ -31,23 +41,146 @@ class MomentPanel extends ConsumerWidget {
   final void Function(String clientMomentId)? onOpen;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MomentPanel> createState() => _MomentPanelState();
+}
+
+enum MomentPanelView { list, map }
+
+class _MomentPanelState extends ConsumerState<MomentPanel> {
+  /// Which view is showing.
+  ///
+  /// Widget state, not a provider - unlike the Moment/Path choice one level up, which survives
+  /// leaving the product area because the approved structure requires it. This is a preference
+  /// about one panel, and a panel whose own state outlived the screen would be the kind of thing
+  /// that surprises a user who returns expecting the list they left.
+  MomentPanelView _view = MomentPanelView.list;
+
+  @override
+  Widget build(BuildContext context) {
+    return switch (_view) {
+      MomentPanelView.list => _buildList(),
+      MomentPanelView.map => _buildMap(),
+    };
+  }
+
+  Widget _buildToggle() => Padding(
+        padding: const EdgeInsets.fromLTRB(Spacing.md, 0, Spacing.md, Spacing.md),
+        child: SegmentedButton<MomentPanelView>(
+          segments: const [
+            ButtonSegment(
+              value: MomentPanelView.list,
+              icon: Icon(Icons.view_list_outlined),
+              label: Text('List'),
+            ),
+            ButtonSegment(
+              value: MomentPanelView.map,
+              icon: Icon(Icons.map_outlined),
+              label: Text('Map'),
+            ),
+          ],
+          selected: {_view},
+          onSelectionChanged: (selection) =>
+              setState(() => _view = selection.first),
+        ),
+      );
+
+  Widget _buildHeader() => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Spacing.md,
+              Spacing.md,
+              Spacing.md,
+              Spacing.md,
+            ),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const Key('open-capture'),
+                onPressed: widget.onCapture,
+                icon: const Icon(Icons.camera_alt_outlined),
+                label: const Text('Capture a Moment'),
+              ),
+            ),
+          ),
+          _buildToggle(),
+        ],
+      );
+
+  /// The map of this device's places.
+  ///
+  /// The empty state is the list's, not a map of nowhere: a user with no Moments would otherwise be
+  /// shown the Atlantic and left to work out that the ocean was not the problem.
+  Widget _buildMap() {
+    final places = ref.watch(capturedPlacesProvider);
+
+    return Column(
+      children: [
+        _buildHeader(),
+        Expanded(
+          child: places.when(
+            loading: () => const LoadingView(),
+            error: (error, stackTrace) => const ErrorView(
+              title: 'Your Moments could not be read',
+              body: 'The Moments on this device could not be loaded. Capturing still works.',
+            ),
+            data: (grouped) => grouped.isEmpty
+                ? const EmptyView(
+                    icon: Icons.map_outlined,
+                    title: 'Nothing on your map yet',
+                    body:
+                        'Every Moment you capture is pinned where it happened, exactly where it '
+                        'happened. The map works with no connection; only the backdrop needs one.',
+                  )
+                : MomentMap(
+                    places: grouped,
+                    isOffline: _mapIsOffline(places),
+                    onPlaceTapped: _openPlace,
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Whether to say the backdrop needs a network before trying to draw one.
+  ///
+  /// There is nothing to ask here: the places came from SQLite and cannot fail for want of a
+  /// connection. So this is always false, and the parameter is passed anyway to keep the one place
+  /// that decides it visible - a map that silently grew a hidden offline state would be the kind of
+  /// difference between these two maps that nobody wrote down.
+  bool _mapIsOffline(AsyncValue<List<CapturedPlace>> places) =>
+      places.hasError && isOfflineFailure(places.error);
+
+  /// Opens a place: the Moment itself when there is one, the sheet when there are several.
+  ///
+  /// A sheet over a single row would be a tap that asks for another tap.
+  void _openPlace(CapturedPlace place) {
+    if (place.count == 1) {
+      widget.onOpen?.call(place.newest.clientMomentId);
+      return;
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => CapturedPlaceSheet(
+        place: place,
+        onOpen: (clientMomentId) {
+          Navigator.of(sheetContext).pop();
+          widget.onOpen?.call(clientMomentId);
+        },
+      ),
+    );
+  }
+
+  Widget _buildList() {
     final moments = ref.watch(capturedMomentsProvider);
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.all(Spacing.md),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              key: const Key('open-capture'),
-              onPressed: onCapture,
-              icon: const Icon(Icons.camera_alt_outlined),
-              label: const Text('Capture a Moment'),
-            ),
-          ),
-        ),
+        _buildHeader(),
         Expanded(
           child: moments.when(
             loading: () => const LoadingView(),
@@ -68,7 +201,7 @@ class MomentPanel extends ConsumerWidget {
                     itemCount: rows.length,
                     separatorBuilder: (context, index) => const SizedBox(height: Spacing.sm),
                     itemBuilder: (context, index) =>
-                        _MomentTile(moment: rows[index], onOpen: onOpen),
+                        MomentTile(moment: rows[index], onOpen: widget.onOpen),
                   ),
           ),
         ),
@@ -77,8 +210,14 @@ class MomentPanel extends ConsumerWidget {
   }
 }
 
-class _MomentTile extends ConsumerWidget {
-  const _MomentTile({required this.moment, this.onOpen});
+/// One Moment, as a card.
+///
+/// Public since 2026-12-14 so the map's place sheet shows the same row the list does - the status,
+/// the caption, the delete confirmation and the tap target all behave identically whether a Moment
+/// was reached by scrolling or by tapping a pin. Two presentations of one row would have drifted,
+/// and the one that drifts is always the one with fewer tests.
+class MomentTile extends ConsumerWidget {
+  const MomentTile({super.key, required this.moment, this.onOpen});
 
   final CapturedMoment moment;
   final void Function(String clientMomentId)? onOpen;

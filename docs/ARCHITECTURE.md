@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-14 (Phase 8, part 5).
+Last updated 2026-12-14 (Phase 8, part 6).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -209,6 +209,7 @@ lib/
   app/            bootstrap, dependency injection, router, theme, environment config
   core/           errors, result types, network, logging, permissions, utilities
                   formatting/ app-wide distance, duration and date formats
+                  geo/        the haversine, shared by anything that measures a distance
                   map/        tile sources, tile-failure tracking, attribution and offline chrome
   design_system/  tokens and reusable components (buttons, cards, state views, sheets, viewers)
   data/
@@ -230,8 +231,9 @@ it, and the move happens then rather than later, because the alternative is an i
 into another feature's `presentation/` - and one such import makes the layering rule decorative for
 every import after it. `core/formatting/app_formats.dart` and `core/map/` both arrived this way:
 the formats file had already been reached across for by diagnostics, and the tile chrome was about to
-be reached across for by Globe. Neither move changed behaviour; both were made as a separate step,
-verified green, before the feature that needed them was written.
+be reached across for by Globe. `core/geo/` followed in part 6, having been reached across for by Your
+Moment since Phase 5. Neither move changed behaviour; each was made as a separate step, verified
+green, before the feature that needed it was written.
 
 ### 3.2 Feed state restoration — `PROPOSED`
 

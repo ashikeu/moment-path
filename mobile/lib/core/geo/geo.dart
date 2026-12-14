@@ -1,11 +1,16 @@
 import 'dart:math' as math;
 
-/// Geographic arithmetic for on-device route measurement.
+/// Geographic arithmetic, shared by everything on the device that measures a distance.
 ///
 /// The same haversine formula and the same Earth radius as the backend uses, so the distance the
 /// phone shows while walking and the distance the server accumulates cannot drift apart for
 /// arithmetic reasons. If they ever disagree it will be because of which fixes each one saw,
 /// which is a question worth asking, rather than because two formulas were used.
+///
+/// In `core/` since 2026-12-14, because a second feature needed it: Your Moment uses it to decide
+/// whether a caption may still be rewritten (D-52) and to group captures into places for its map,
+/// and an import reaching into `features/tracking/domain/` for a haversine is the import that makes
+/// the layering rule decorative for every import after it.
 abstract final class Geo {
   /// Mean Earth radius in metres, matching the backend's `Geo.EarthRadiusMeters`.
   static const double earthRadiusMeters = 6371008.8;
