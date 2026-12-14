@@ -126,7 +126,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Nothing to discover yet'), findsOneWidget);
+
+      // That the Moment/Path screen is gone, rather than anything Globe shows: Globe is a live map
+      // now, and what it says depends on what its request did. This test is about the shell.
+      expect(find.text('Your Moment & Path'), findsNothing);
 
       await tester.tap(
         find.descendant(

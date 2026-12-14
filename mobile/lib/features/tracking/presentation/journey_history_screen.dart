@@ -4,14 +4,15 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/router/routes.dart';
 import '../../../core/diagnostics/map_tile_error_log.dart';
+import '../../../core/map/map_chrome.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
 import '../domain/journey_filter.dart';
 import '../domain/journey_route.dart';
 import '../state/journey_history_providers.dart';
 import 'journey_map.dart';
-import 'map_tiles.dart';
-import 'tracking_formats.dart';
+import '../../../core/map/map_tiles.dart';
+import '../../../core/formatting/app_formats.dart';
 
 /// Your Path history: every recorded journey, on one map and in a list.
 ///
@@ -129,8 +130,8 @@ class _FilterBar extends ConsumerWidget {
               child: Text(
                 // The stored end is the start of the day after the last chosen one, so the label
                 // steps back a day to show the range the user actually picked.
-                '${TrackingFormats.date(filter.from!)} to '
-                '${TrackingFormats.date(filter.to!.subtract(const Duration(days: 1)))}',
+                '${AppFormats.date(filter.from!)} to '
+                '${AppFormats.date(filter.to!.subtract(const Duration(days: 1)))}',
                 style: theme.textTheme.bodySmall,
               ),
             ),
@@ -271,7 +272,7 @@ class _HistoryBody extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.only(top: Spacing.lg, bottom: Spacing.sm),
           child: Text(
-            TrackingFormats.count(journeys.length, 'journey'),
+            AppFormats.count(journeys.length, 'journey'),
             style: theme.textTheme.titleMedium,
           ),
         ),
@@ -304,11 +305,11 @@ class _HistoryTile extends StatelessWidget {
     final subtitle = [
       // Qualified, because this is the server's running total and not the authoritative figure.
       // The detail screen shows the gap-aware distance, where there is room to explain it.
-      '~${TrackingFormats.distance(journey.distanceMeters)}',
+      '~${AppFormats.distance(journey.distanceMeters)}',
       if (endedAt != null)
-        TrackingFormats.duration(endedAt.difference(journey.startedAt)),
-      TrackingFormats.count(journey.acceptedPointCount, 'point'),
-      if (journey.hasGaps) TrackingFormats.count(journey.gapCount, 'gap'),
+        AppFormats.duration(endedAt.difference(journey.startedAt)),
+      AppFormats.count(journey.acceptedPointCount, 'point'),
+      if (journey.hasGaps) AppFormats.count(journey.gapCount, 'gap'),
     ].join(' · ');
 
     return Card(
@@ -316,8 +317,8 @@ class _HistoryTile extends StatelessWidget {
       child: ListTile(
         leading: _JourneyLeading(state: journey.state, colour: colour),
         title: Text(
-          '${TrackingFormats.date(journey.startedAt)} at '
-          '${TrackingFormats.timeOfDay(journey.startedAt)}',
+          '${AppFormats.date(journey.startedAt)} at '
+          '${AppFormats.timeOfDay(journey.startedAt)}',
         ),
         subtitle: Text(subtitle, style: theme.textTheme.bodySmall),
         trailing: const Icon(Icons.chevron_right),

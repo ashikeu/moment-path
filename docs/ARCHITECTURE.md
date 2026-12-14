@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-14 (Phase 8, part 4).
+Last updated 2026-12-14 (Phase 8, part 5).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -106,6 +106,15 @@ out to set the lattice's own limit - a cell finer than the 0.001-degree step bet
 points cannot group anything - so `GlobeGrid.MaxZoom` is computed from
 `PublicCoordinate.DecimalPlaces` rather than chosen.
 
+**Part 5 is where this reaches the eye** (D-76). The stored point is the thing a user actually sees,
+so the device never draws it as a point: a place is a circle of 1,080 m - the offset disc plus the
+slack three decimal places add - measured in metres on the ground rather than pixels on the screen,
+so the uncertainty becomes *more* visible as the user zooms in, which is when a marker would
+otherwise start reading as an address. A cluster centroid gets no circle at all, because the mean of
+several kilometre-wide approximations has no radius that would mean anything. And because one place
+publishes one point, the device groups Moments into places before drawing: forty Moments at a cafe
+are one circle and one tappable marker, not forty identical circles stacked on each other.
+
 ### 2.4 Three-tier location data — `PROPOSED` (A-03)
 
 ```
@@ -199,6 +208,8 @@ idempotency keys).
 lib/
   app/            bootstrap, dependency injection, router, theme, environment config
   core/           errors, result types, network, logging, permissions, utilities
+                  formatting/ app-wide distance, duration and date formats
+                  map/        tile sources, tile-failure tracking, attribution and offline chrome
   design_system/  tokens and reusable components (buttons, cards, state views, sheets, viewers)
   data/
     local/        Drift database, DAOs, outbox and queue tables
@@ -212,6 +223,15 @@ lib/
 
 No significant business logic in widgets. No giant files. Packages are added only when a
 concrete need exists.
+
+**What moves into `core/` and when** - added 2026-12-14, after Phase 8 part 5 moved two files there.
+A file starts in the feature that needs it. It moves to `core/` the moment a *second* feature needs
+it, and the move happens then rather than later, because the alternative is an import that reaches
+into another feature's `presentation/` - and one such import makes the layering rule decorative for
+every import after it. `core/formatting/app_formats.dart` and `core/map/` both arrived this way:
+the formats file had already been reached across for by diagnostics, and the tile chrome was about to
+be reached across for by Globe. Neither move changed behaviour; both were made as a separate step,
+verified green, before the feature that needed them was written.
 
 ### 3.2 Feed state restoration — `PROPOSED`
 

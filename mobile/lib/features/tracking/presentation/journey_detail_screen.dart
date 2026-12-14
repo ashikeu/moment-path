@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/diagnostics/map_tile_error_log.dart';
+import '../../../core/map/map_chrome.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
 import '../domain/journey_route.dart';
 import '../state/journey_history_providers.dart';
 import 'journey_map.dart';
-import 'tracking_formats.dart';
+import '../../../core/formatting/app_formats.dart';
 
 /// One journey: its route, its gaps, and what can honestly be said about it.
 class JourneyDetailScreen extends ConsumerWidget {
@@ -66,8 +67,8 @@ class _JourneyDetail extends StatelessWidget {
       padding: const EdgeInsets.all(Spacing.md),
       children: [
         Text(
-          '${TrackingFormats.date(route.startedAt)} at '
-          '${TrackingFormats.timeOfDay(route.startedAt)}',
+          '${AppFormats.date(route.startedAt)} at '
+          '${AppFormats.timeOfDay(route.startedAt)}',
           style: theme.textTheme.titleLarge,
         ),
         Padding(
@@ -119,7 +120,7 @@ class _JourneyDetail extends StatelessWidget {
       },
       '${route.profileName} profile',
       if (route.endedAt != null)
-        'ended ${TrackingFormats.timeOfDay(route.endedAt!)}',
+        'ended ${AppFormats.timeOfDay(route.endedAt!)}',
     ];
 
     return parts.join(' · ');
@@ -152,20 +153,20 @@ class JourneyStatisticsCard extends StatelessWidget {
             const SizedBox(height: Spacing.sm),
             _StatRow(
               label: 'Distance recorded',
-              value: TrackingFormats.distance(stats.distanceMeters),
+              value: AppFormats.distance(stats.distanceMeters),
             ),
             _StatRow(
               label: 'Time recording',
-              value: TrackingFormats.duration(stats.recordedDuration),
+              value: AppFormats.duration(stats.recordedDuration),
             ),
             _StatRow(
               label: 'Total elapsed',
-              value: TrackingFormats.duration(stats.observedDuration),
+              value: AppFormats.duration(stats.observedDuration),
             ),
             if (stats.closedGapDuration > Duration.zero)
               _StatRow(
                 label: 'Time not recorded',
-                value: TrackingFormats.duration(stats.closedGapDuration),
+                value: AppFormats.duration(stats.closedGapDuration),
               ),
             _StatRow(
               label: 'Average while recording',
@@ -182,16 +183,16 @@ class JourneyStatisticsCard extends StatelessWidget {
               ),
             _StatRow(
               label: 'Positions used',
-              value: TrackingFormats.count(stats.acceptedPointCount, 'position'),
+              value: AppFormats.count(stats.acceptedPointCount, 'position'),
             ),
             if (stats.excludedPointCount > 0)
               _StatRow(
                 label: 'Positions set aside',
-                value: TrackingFormats.count(stats.excludedPointCount, 'position'),
+                value: AppFormats.count(stats.excludedPointCount, 'position'),
               ),
             _StatRow(
               label: 'Unbroken stretches',
-              value: TrackingFormats.count(stats.segmentCount, 'stretch', 'stretches'),
+              value: AppFormats.count(stats.segmentCount, 'stretch', 'stretches'),
             ),
             const SizedBox(height: Spacing.sm),
             Text(
@@ -303,7 +304,7 @@ class _GapList extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            TrackingFormats.count(gaps.length, 'interruption'),
+            AppFormats.count(gaps.length, 'interruption'),
             style: theme.textTheme.titleMedium,
           ),
           const SizedBox(height: Spacing.sm),
@@ -332,13 +333,13 @@ class _GapList extends StatelessWidget {
   /// An open gap says so instead of showing a duration measured against the current time, which
   /// would be a number the data does not support.
   static String _window(RouteGap gap) {
-    final from = TrackingFormats.timeOfDay(gap.startedAt);
+    final from = AppFormats.timeOfDay(gap.startedAt);
     final duration = gap.duration;
 
     if (duration == null) {
       return 'From $from, still unresolved';
     }
 
-    return '$from for ${TrackingFormats.duration(duration)}';
+    return '$from for ${AppFormats.duration(duration)}';
   }
 }

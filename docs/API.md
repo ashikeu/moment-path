@@ -1,6 +1,6 @@
 # Moment Path — API Conventions
 
-Last updated 2026-11-26 (Phase 3). Conventions established here apply to every endpoint added
+Last updated 2026-12-14 (Phase 8, part 5). Conventions established here apply to every endpoint added
 in later phases.
 
 ## 1. Versioning
@@ -181,6 +181,16 @@ cell indices, which are a key that stays the same between requests at one zoom.
 
 Neither endpoint's response has any field for an exact coordinate, for an accuracy or mocked flag,
 for an author, or for a route to the media. See D-74 and D-75 for why each absence is load-bearing.
+
+**How a client is expected to use the pair** (D-76, as the Flutter app does since 2026-12-14): ask
+`/globe/clusters` first, always, and ask `/globe/moments` only when the cluster totals say the answer
+will be complete *and* the box is inside the ten-degree span. Choosing by zoom instead fails on
+density - a city block can hold four hundred public Moments and a county none - so a zoom rule asks
+for Moments and is handed a hundred with `truncated: true`, which has to be handled anyway. Honour
+`truncated` regardless, as a net under your own copy of the limits. And note that a client that draws
+clusters needs the same cell arithmetic this server uses: the two implementations were compared over
+404 rectangles when the Flutter one was written, and that comparison is worth repeating if the
+lattice ever changes.
 
 ### The route response is segments, not a point list
 

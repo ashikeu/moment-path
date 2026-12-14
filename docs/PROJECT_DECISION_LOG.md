@@ -1,6 +1,6 @@
 # Moment Path — Decision Log
 
-Durable record of significant decisions. Last updated 2026-12-13.
+Durable record of significant decisions. Last updated 2026-12-14.
 
 **Approval states used in this file:**
 `USER-APPROVED` · `AWAITING APPROVAL` (assistant recommendation, not yet decided) ·
@@ -2049,3 +2049,65 @@ hand-written SQL would have asked for, and a string would have moved the lattice
 C# - where `GlobeGrid` defines it once and the domain tests check it - into a place where the two
 definitions could drift apart silently. SQL will earn its place at a stored aggregate that avoids
 scanning the box at all, which is a different change.
+
+---
+
+### D-76 - Globe asks the cheap question first, and draws no coordinate as a point
+
+**Context.** Part 4 left the client with two endpoints and no guidance about which to call. The
+obvious rule is a zoom threshold - counts when zoomed out, Moments when zoomed in - and the obvious
+rendering is a marker per Moment. Both are wrong, for different reasons, and the second is wrong in a
+way that undoes the whole of D-72.
+
+**The query is chosen by the answer to a cheaper question, not by the zoom.** The cluster query is
+asked first, always; the Moment query is asked only when the counts say the answer will be complete
+*and* the box is inside the point query's span limit. A zoom threshold fails on density: a city block
+at street zoom can hold four hundred public Moments and a county at the same zoom can hold none, so
+the threshold asks for Moments in the first case and is given a hundred of them with `truncated:
+true`. **Globe never draws a partial map**, so that flag has to be handled regardless - and handling
+it means falling back to counts after a wasted round trip. Asking the cheap question first is the
+same fallback, arrived at before the waste rather than after it. The flag is still honoured, as a net
+under the client's own copy of the server's cap.
+
+**Approximation is drawn as area, not as a point.** A place is a circle of 1,080 m - the 1 km offset
+disc plus the slack three decimal places add - with a small marker at its centre, measured in metres
+on the ground rather than pixels on the screen. In pixels the circle would shrink as the user zoomed
+in, which is backwards: the uncertainty is a kilometre at every zoom, and it has to become visible
+precisely when the user has zoomed in far enough to mistake a marker for an address. The idiom is
+borrowed deliberately from GPS accuracy, which users already read as "somewhere in here".
+
+**A cluster gets a banded bubble and no circle.** A radius proportional to the count would claim a
+precision nobody can read by eye and would make a popular city a disc covering the screen; four bands
+and a magnitude label past a thousand say what a count can honestly say. No circle at all, because a
+centroid is the mean of several points each already a kilometre wide, and there is no radius that
+would mean anything. Tapping one moves the camera to that cell's own bounds - the only movement a
+count justifies.
+
+**Moments are grouped into places before anything is drawn.** D-72 guarantees every Moment at a place
+shares one published coordinate, so forty Moments drawn individually are forty identical circles
+stacked exactly on top of each other: a map that looks like one Moment and cannot be tapped apart.
+The surface therefore counts Moments and places separately and says both, because a user told only
+"forty Moments" would go looking for the other thirty-nine.
+
+**Riverpod's automatic retry is switched off for the view provider.** The default retries a failed
+provider on an exponential curve. On a public, unauthenticated, read-everyone's-data endpoint that
+means every device looking at a failed Globe retrying in step - the herd a rate limit exists to stop -
+and panning the map refetches anyway, so the screen already has a retry the user can see and control.
+Passing `retry: null` does not switch it off; null means "unspecified" and falls through to the
+container's default. A callback returning no delay does.
+
+**The lattice is now defined twice and was checked against itself.** `GlobeLattice` (Dart) and
+`GlobeGrid` (C#) compute the same cell indices and counts, and a drift between them shows up as an
+empty map with no explanation. 404 camera rectangles were emitted from the client's rule and fed to
+the server's grid: every cell count matched exactly, every rectangle was accepted, and none exceeded
+the 1,024-cell cap. Breaking the Dart cell size on purpose failed the check. Both throwaway tests
+were deleted afterwards - the result is a proof about today's arithmetic, not a suite fixture. If the
+server's lattice ever changes, this is the check to run again.
+
+**Consequences.** One extra request in the sparse case. A client that cannot be made to ask a
+question the server will refuse. No state in which some of the Moments in an area are shown as though
+they were all of them. And no pixel on this surface that asserts a position.
+
+See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
+[D-74](#d-74---globe-filters-on-the-published-coordinate-and-refuses-the-world),
+[D-75](#d-75---globe-clusters-on-a-world-lattice-and-the-averaging-is-safe-only-because-of-d-72).

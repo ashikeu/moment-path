@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-14 (Phase 8, part 4).
+Last updated 2026-12-14 (Phase 8, part 5).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 531 tests. No external dependencies.
+# Flutter: 603 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -55,7 +55,7 @@ list.
 | `test/features/tracking/tracking_dao_test.dart` | The on-device store: counters, distance accumulation, duplicate fixes, excluded fixes kept intact, one open gap at a time, queue flags, cascade delete |
 | `test/features/tracking/tracking_recorder_test.dart` | The recorder: start, pause, resume, stop, batching thresholds, gap detection by elapsed time, stream faults and retry, restart recovery, snapshot emission |
 | `test/features/tracking/tracking_sync_handlers_test.dart` | Which failures are worth retrying and which are not, plus recording what the server refused |
-| `test/features/tracking/tracking_formats_test.dart` | Distance and duration formatting, including never rendering negative time |
+| `test/core/formatting/app_formats_test.dart` | Distance and duration formatting, including never rendering negative time |
 | `test/features/tracking/path_panel_test.dart` | Your Path in each permission state, and what it says in each |
 | `test/features/moments/moment_capture_controller_test.dart` | The capture rules: the fix, the allowance, the 15-second cap, retake, no camera at all, and what is on the disk after a save |
 | `test/features/moments/moment_capture_screen_test.dart` | The capture screen: **no picker**, the allowance before the shutter, the grapheme counter, the controls on screen without scrolling |
@@ -168,6 +168,72 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-14 (Phase 8, part 5)
+
+```
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  603 tests (72 new), in 55s
+flutter test test/features/globe
+  (x3 further runs)            → 72, 0 failures each time
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → 939 total, 0 failures (the server is untouched)
+```
+
+**1,542 tests across the project.** The 72 new ones are the Globe map (G-01, D-76):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `globe_lattice_test.dart` | 9 | That no viewport asks a question the server will refuse |
+| `globe_area_test.dart` | 10 | The camera as a rectangle: the wrap, the Mercator clamp, the span limit |
+| `globe_models_test.dart` | 18 | Tolerant parsing, and the grouping that turns Moments into places |
+| `globe_providers_test.dart` | 12 | Which query is asked, and which is not - the central rule of this part |
+| `globe_map_test.dart` | 12 | That nothing is drawn as a point, and a count is not a place |
+| `globe_screen_test.dart` | 11 | What the screen says it is showing, in every state it can be in |
+
+The provider tests are the ones to read. `FakeGlobeApi` records `clusterCalls` and `momentCalls`
+precisely so a test can assert **what was asked and what was not**: a wide view asks only for counts,
+a busy narrow view asks only for counts, a sparse narrow view asks for both, and a response that
+comes back truncated when the counts said it would fit falls back to the counts rather than drawing a
+map that is missing Moments and looks finished.
+
+### The client's lattice against the server's, and then deliberately broken
+
+`GlobeLattice` (Dart) and `GlobeGrid` (C#) are one lattice written twice, and a drift between them
+appears to a user as an empty map with no explanation rather than as a failure.
+
+A throwaway Dart test emitted 404 camera rectangles - spans from 0.002 to 359 degrees, random
+centres, the whole world, the widest box the Moment query accepts, and four antimeridian crossings -
+each with the zoom the client would ask for and the cell count it computed. A throwaway xUnit test
+fed the same rectangles to `GlobeBounds.Create` and `GlobeGrid.CellsWithin`.
+
+```
+404 cases → every cell count matched exactly
+          → every rectangle accepted by GlobeBounds.Create
+          → no view over the 1,024-cell cap
+```
+
+Then the Dart `cellSizeAt` was changed from `180 / 2^zoom` to `360 / 2^zoom` and the cross-check
+failed, which is how it is known to have had teeth. Both tests were deleted afterwards: the result is
+a proof about today's arithmetic, not a fixture either suite can keep. **If the server's lattice ever
+changes, this is the check to run again.**
+
+### Three test-harness problems that were product problems
+
+| What the test complained about | What it had actually found |
+|---|---|
+| A timer still pending at teardown | Riverpod's automatic retry, hammering a public endpoint from every device showing a failed Globe |
+| The strip said "Looking for public Moments" over a failed request | A failure arrives as a loading state *carrying* an error, so a type test on `AsyncError` misses it |
+| A pre-set camera kept being overwritten | `onMapReady` published the pre-fit camera, so opening the tab made two requests, the first for nowhere |
+
+None of the three was fixed in the test. The second time this phase that a test complaining about
+something small named something real.
+
+### One existing test changed
+
+`navigation_state_test.dart` asserted the Globe placeholder's "Nothing to discover yet" to prove the
+shell had left the Moment/Path area. It now asserts the Moment/Path screen is gone, which is what the
+test is about: Globe is a live map and what it says depends on what its request did.
 
 ### Results actually observed on 2026-12-14 (Phase 8, part 4)
 

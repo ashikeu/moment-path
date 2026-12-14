@@ -1,10 +1,15 @@
-/// Formatting for the tracking screens.
+/// Formatting shared by every screen that shows a figure or a time.
 ///
 /// Kept apart from the widgets so the choices below are testable, because two of them are
 /// honesty decisions rather than cosmetics: a distance is never shown with more precision than
 /// the fixes justify, and a journey that has recorded nothing says so instead of showing a
 /// confident `0.00 km`.
-abstract final class TrackingFormats {
+///
+/// **Moved out of the tracking feature in Phase 8 part 5**, where it had lived since Phase 3. It
+/// was never tracking's: the diagnostics screen was already reaching across a feature boundary for
+/// it, and Globe would have been the second to do so. None of these functions knows what a journey
+/// is.
+abstract final class AppFormats {
   /// A distance, at a precision the data supports.
   ///
   /// Under a kilometre is shown in whole metres. GPS accuracy is a handful of metres at best, so

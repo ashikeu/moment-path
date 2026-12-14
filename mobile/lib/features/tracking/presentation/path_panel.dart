@@ -12,7 +12,7 @@ import '../domain/tracking_snapshot.dart';
 import '../service/location_permissions.dart';
 import '../state/tracking_controller.dart';
 import '../state/tracking_providers.dart';
-import 'tracking_formats.dart';
+import '../../../core/formatting/app_formats.dart';
 
 /// Your Path: start, pause, resume and stop recording, and what has been recorded so far.
 ///
@@ -223,10 +223,10 @@ class _LiveStats extends StatelessWidget {
       spacing: Spacing.lg,
       runSpacing: Spacing.sm,
       children: [
-        _Stat(label: 'Elapsed', value: TrackingFormats.duration(elapsed)),
+        _Stat(label: 'Elapsed', value: AppFormats.duration(elapsed)),
         _Stat(
           label: 'Distance',
-          value: TrackingFormats.distance(snapshot.distanceMeters),
+          value: AppFormats.distance(snapshot.distanceMeters),
 
           // Labelled approximate because it is: it accumulates from fixes that arrived in
           // order, and a journey still syncing reports less than its final length.
@@ -322,7 +322,7 @@ class _OpenGapNotice extends StatelessWidget {
                 Text(
                   since == null
                       ? 'A gap is open'
-                      : 'A gap has been open since ${TrackingFormats.timeOfDay(since)}',
+                      : 'A gap has been open since ${AppFormats.timeOfDay(since)}',
                   style: theme.textTheme.labelLarge,
                 ),
                 Text(
@@ -697,10 +697,10 @@ class _JourneyTile extends StatelessWidget {
     final duration = (endedAt ?? DateTime.now()).difference(journey.startedAt);
 
     final subtitle = [
-      TrackingFormats.distance(journey.distanceMeters),
-      TrackingFormats.duration(duration),
-      TrackingFormats.count(journey.acceptedPointCount, 'point'),
-      if (journey.gapCount > 0) TrackingFormats.count(journey.gapCount, 'gap'),
+      AppFormats.distance(journey.distanceMeters),
+      AppFormats.duration(duration),
+      AppFormats.count(journey.acceptedPointCount, 'point'),
+      if (journey.gapCount > 0) AppFormats.count(journey.gapCount, 'gap'),
     ].join(' · ');
 
     return Card(
@@ -715,8 +715,8 @@ class _JourneyTile extends StatelessWidget {
               : AppColors.trackingActive,
         ),
         title: Text(
-          '${TrackingFormats.date(journey.startedAt)} at '
-          '${TrackingFormats.timeOfDay(journey.startedAt)}',
+          '${AppFormats.date(journey.startedAt)} at '
+          '${AppFormats.timeOfDay(journey.startedAt)}',
         ),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

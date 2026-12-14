@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-14 (Phase 8, part 4).
+Last updated 2026-12-14 (Phase 8, part 5).
 
 ---
 
@@ -2070,3 +2070,162 @@ what a discovery surface is for and exactly why the policies above have to exist
 **No favourite, comment, report, block or hide** (G-02), unchanged.
 
 **A video's track rotation**, unchanged.
+
+### The Globe map, added 2026-12-14 (part 5)
+
+**Status: Globe draws.** The tab that held a placeholder since Phase 8 opened is now a map of the
+public surface: a world view of counts, a close view of places, and one rule that decides which of
+them the user is looking at.
+
+| Piece | What it is |
+|---|---|
+| `GlobeArea` | the camera as a rectangle - wrap-aware longitude, latitude clamped to Web Mercator, and the two questions a rectangle has to answer: is it drawable, and will the Moment query accept it |
+| `GlobeLattice` | the client's copy of the server's grid: cell sizes, cell counts, and the zoom to ask for given a camera |
+| `globe_models.dart` | the public contract, read tolerantly, plus `PublicPlace.group` - the grouping that turns a list of Moments into a list of places |
+| `GlobeApi` | two calls, one per endpoint |
+| `globe_providers.dart` | the camera selection with its settle delay, and the provider that decides which query to ask |
+| `GlobeMap` | circles for places, banded bubbles for counts, tap to open or to zoom |
+| `PublicPlaceSheet` | what is at a place, and what the coordinate does and does not mean |
+| `GlobeScreen` | the map, and the strip that says what is being shown |
+
+### The query the app asks is decided by an answer, not by the zoom
+
+**The cluster query is asked first, always.** Its total says how many public Moments are in view, and
+only when that total fits in one Moment response - and the box is narrow enough for the Moment query
+to accept at all - does the app ask for the Moments themselves.
+
+The obvious design is a zoom threshold: counts above zoom *n*, Moments below it. It is wrong for a
+reason the data makes plain. A city block at street zoom can hold four hundred public Moments and a
+county at the same zoom can hold none; a threshold asks for Moments in the first case and is given a
+hundred of them with a flag saying so. **Globe never draws a partial map**, so that flag would have
+to be handled anyway - and handling it means falling back to counts after a wasted round trip, which
+is the design below arrived at late instead of first.
+
+The cost is one extra request in the sparse case, against an endpoint built to be cheap: a count per
+cell over a filtered index, capped at 1,024 cells. The benefit is that the app never asks a question
+whose answer it will have to throw away, and never shows some of the Moments in an area as though
+they were all of them.
+
+**The truncated flag is still honoured, as a net under the app's own arithmetic.** If a Moment
+response comes back truncated when the counts said it would fit, the app's copy of the server's cap
+is wrong - and the right behaviour is to draw the complete thing rather than the incomplete one that
+looks finished. A test holds that path.
+
+### Nothing on this surface is drawn as a point
+
+Every coordinate Globe has is an approximation: a place's published point, up to about a kilometre
+from where anything happened, or a centroid of several such points, which is not a location at all.
+
+**A place is drawn as a circle of 1,080 m with a small marker at its centre** - deliberately the GPS
+accuracy idiom, which users already read as "somewhere in here". `useRadiusInMeter: true`, so the
+circle is a kilometre on the ground at every zoom: it looks like a dot from orbit and fills the
+screen at street level, which is exactly when a user would otherwise start reading the marker as an
+address. The radius is the offset disc plus the slack that rounding to three decimal places adds, so
+the drawn circle is never smaller than the real uncertainty.
+
+**A cluster is drawn as a banded bubble and no circle.** A radius proportional to the count would
+claim a precision the eye cannot read - nobody tells 60 from 70 by area - and would make a popular
+city a circle covering the screen. Four bands, and a label rounded to a magnitude past a thousand.
+No circle, because a centroid has no radius that would mean anything.
+
+**Tapping a cluster moves the camera to that cell's own bounds**, which is the one movement that
+answers the question a count raises without pretending to know where in the cell anything is.
+
+### What the screen says it is showing
+
+A strip along the bottom, in every state, carrying two things: what the request is doing, and what
+the figures mean. A sparse view counts Moments and places separately, because they differ and the
+difference is D-72 at the surface - forty Moments at one café are one circle, and a user told only
+"forty Moments" would look for the other thirty-nine. The approximation notice is present in every
+state including the first, before any figure it will later show.
+
+The sheet behind a place says the same thing in full before it lists anything, names no author
+because the contract carries none, and says a photograph exists while offering no way to open it -
+because a blank space where a photograph should be invites a bug report, and this is not a bug
+(I-14).
+
+### Three fixes this part made to code it did not write
+
+**Two files moved out of `features/tracking/`**, because Globe needed them and a feature reaching
+into another feature's `presentation/` is the import that makes a layering rule decorative:
+`map_tiles.dart` to `core/map/`, and `tracking_formats.dart` to `core/formatting/app_formats.dart`
+with `TrackingFormats` renamed to `AppFormats` across 52 references. The formats file had already
+been reached across for by `diagnostics_screen.dart`, so the boundary was already broken.
+
+**The tile chrome was extracted to `core/map/map_chrome.dart`** - `TileFailureTracker`, the
+attribution badge, the failure banner, the offline panel, and `isOfflineFailure` - which took 197
+lines out of `journey_map.dart` and gave the two maps one answer to "the tiles are not loading"
+rather than two that would drift.
+
+**Riverpod's automatic retry is off for `globeViewProvider`.** The default retries a failed provider
+on an exponential curve; here that means every device looking at a failed Globe retrying a public,
+unauthenticated, read-everyone's-data endpoint in step, which is the herd a rate limit exists to
+stop. Panning the map refetches anyway, so the screen already has a retry the user can see.
+
+### What this part got wrong
+
+**The map published a camera the map was about to leave.** `onMapReady` fired before `flutter_map`
+applied `initialCameraFit`, so the first area published was the pre-fit camera and the fitted one
+arrived a frame later as a movement - two requests on opening the tab, the first for somewhere
+nobody was looking. The first camera the widget reports is now the first *position*, not the ready
+callback.
+
+**A test caught the retry timer rather than the retry.** The failure tests ended with a pending
+timer, which is how Riverpod's automatic retry announces itself; `retry: null` does not switch it off
+(null means "unspecified" and falls through to the container default) and the fix is a callback that
+returns no delay. The behaviour it exposed was worth changing on its own merits, which is the second
+time in this phase that a test complaining about something small has named something real.
+
+**An error reached the screen as a loading state carrying an error**, so a type test on `AsyncError`
+showed "Looking for public Moments" over a request that had already failed. Keying on `hasError`
+fixes it and is better anyway: a retry in flight now keeps showing the failure rather than flickering
+back to "looking" and returning to it.
+
+### The lattice is defined twice, and the two definitions were checked against each other
+
+`GlobeLattice` in Dart and `GlobeGrid` in C# compute the same cell indices and the same cell counts,
+and nothing in either codebase would notice if they stopped agreeing - a client asking a zoom the
+server refuses is an empty map with no explanation.
+
+So they were compared directly. A throwaway Dart test emitted 404 camera rectangles with the zoom
+the client would ask for and the cell count it computed; a throwaway xUnit test fed the same
+rectangles to `GlobeBounds.Create` and `GlobeGrid.CellsWithin`. **Every count matched exactly, every
+rectangle was accepted, and none exceeded the 1,024-cell cap** - so no view the client can reach asks
+a question the server refuses. Breaking the Dart cell size on purpose failed the cross-check, which
+is how it is known to have teeth. Both throwaway tests were then deleted: the check is a proof about
+today's arithmetic, not a test that could run in either suite.
+
+### Verification
+
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **603 passed, 0 failures** (531 before this part, 72 new)
+- `flutter test test/features/globe` run three further times - 72 each time
+- `dotnet build MomentPath.slnx` - 0 warnings, 0 errors; `dotnet test MomentPath.slnx` - 939 passed
+- The cross-check above, and its deliberate break
+
+One existing test changed: `navigation_state_test.dart` asserted the Globe placeholder's "Nothing to
+discover yet". It now asserts that the Moment/Path screen is gone, which is what that test is
+actually about - Globe is a live map now and what it says depends on what its request did.
+
+### Still owed after part 5
+
+**No filters and no pagination**, unchanged from part 4. The map now gives a dense box somewhere to
+go - zoom in on a number - which is not the same as a next page.
+
+**No stored aggregate**, unchanged. A whole-world cluster request still scans every published row in
+the box.
+
+**The map does not say when a count is stale.** Pan away and back and the figures are refetched;
+stay still and they are not. For a discovery surface that is right, and the day Globe has to show
+something closer to live it will need more than a settle delay.
+
+**Nothing on this surface can be reported, hidden or blocked** (G-02, I-14). The sheet names what a
+Moment is and offers no action on it, which is honest and is not enough.
+
+**No media.** A public photograph is reported as existing and cannot be opened. That is deliberate
+until there is a moderation policy to open it under, and it is the most visible hole in the surface.
+
+**It is still not shippable, and the gap is still policy rather than code** - the home radius (I-16),
+sensitive locations (I-09, S-06), and the moderation policy (I-14). Part 4 noted that clustering made
+the world cheap to sweep without disclosing anything new. A map that draws it makes the sweep
+pleasant, which is the point of the feature and the reason those three cannot be deferred past it.

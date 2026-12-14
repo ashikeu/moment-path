@@ -9,7 +9,7 @@ import '../../../data/local/providers.dart';
 import '../../../data/remote/diagnostics_api.dart';
 import '../../../design_system/components/state_views.dart';
 import '../../../design_system/tokens.dart';
-import '../../tracking/presentation/tracking_formats.dart';
+import '../../../core/formatting/app_formats.dart';
 import '../../tracking/state/tracking_controller.dart';
 
 /// In-app diagnostics.
@@ -172,7 +172,7 @@ class DiagnosticsScreen extends ConsumerWidget {
                     ),
                     _Row(
                       label: 'Distance (approximate)',
-                      value: TrackingFormats.distance(tracking.snapshot.distanceMeters),
+                      value: AppFormats.distance(tracking.snapshot.distanceMeters),
                     ),
                     _Row(
                       label: 'Gaps',
@@ -307,7 +307,7 @@ class _TileErrorRow extends StatelessWidget {
             ),
           ),
           Text(
-            TrackingFormats.timeOfDay(failure.at),
+            AppFormats.timeOfDay(failure.at),
             style: theme.textTheme.labelSmall,
           ),
         ],

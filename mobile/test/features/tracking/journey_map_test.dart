@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/features/tracking/domain/journey_route.dart';
 import 'package:moment_path/core/network/api_failure.dart';
 import 'package:moment_path/features/tracking/presentation/journey_map.dart';
-import 'package:moment_path/features/tracking/presentation/map_tiles.dart';
+import 'package:moment_path/core/map/map_chrome.dart';
+import 'package:moment_path/core/map/map_tiles.dart';
 
 /// Tests for drawing a journey.
 ///
