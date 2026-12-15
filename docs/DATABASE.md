@@ -1,6 +1,6 @@
 # Moment Path — Database
 
-Last updated 2026-12-14 (Phase 8, part 7).
+Last updated 2026-12-15 (Phase 8, part 8).
 
 ## 1. Server and connection
 
@@ -232,6 +232,12 @@ Index: IX_MomentLocations_UserId_GridCellKey.
 - **The filters are worth more than the indexes.** Most Moments are private and most places have
   never published, so unfiltered versions of both would be mostly rows the public surface can never
   return - and would be paid for on every write to either table.
+- **Part 8's capture-window filter needed no migration** (D-79), and the reason is a coincidence worth
+  naming: `IX_Moments_Visibility_CapturedAt` was built for the Moment query's *ordering*, and leading
+  on visibility and then capture time makes it a seek for a capture range as well. The media filter
+  reaches `MomentAssets` through its existing unique index on `MomentId`. **No column, no index and no
+  migration was added for filters** - which is also why the stored aggregate Globe will eventually need
+  is still about the unfiltered whole-world count and not about these.
 - **Still no `geography` column and no spatial index.** A rectangle over two decimal columns is a
   range seek, which these serve. Geography earns its place when the query stops being a rectangle: a
   radius, a distance ordering, a polygon. Three phases have now declined to add one.

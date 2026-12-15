@@ -57,6 +57,17 @@ public sealed record GlobeClusterView(int Zoom, IReadOnlyList<MomentCluster> Clu
 /// </description></item>
 /// </list>
 /// <para>
+/// <strong>A filter never relaxes either brake, and that is a rule about this class rather than an
+/// accident of where the checks sit.</strong> Both limits are applied before the filter is looked
+/// at, so "the box is too wide, but I only want the last hour of it" is refused exactly as the
+/// unfiltered request is. Two reasons. A refusal here is about the shape of the question and never
+/// about what the answer would have been (<see cref="GlobeBounds"/>), and a limit that gave way to a
+/// narrow enough filter would make the refusal a function of the data - which turns probing for the
+/// filter that is accepted into a way of measuring how busy a box is, from an endpoint whose answers
+/// are supposed to be the only thing it tells anybody. The other is simpler: a continent filtered to
+/// one day can still hold a hundred thousand Moments, so the relaxation would not even be sound.
+/// </para>
+/// <para>
 /// <strong>What is not yet enforced, and must be before this ships:</strong> nothing here applies a
 /// home radius (I-16), protects sensitive locations beyond a radius (I-09, S-06), or lets anybody
 /// report, block or hide anything (G-02, I-14). Those are policy decisions rather than missing code,
@@ -96,8 +107,21 @@ public sealed class GlobeService(IGlobeStore store)
     /// </remarks>
     public const int MaxCellsPerView = 1024;
 
+    /// <summary>
+    /// The public Moments in a box that match the filter, newest capture first, or as many of them
+    /// as one view may carry.
+    /// </summary>
+    /// <remarks>
+    /// <strong>A filtered view truncates on the same cap as an unfiltered one</strong>, and reports
+    /// it the same way. It is worth being explicit because a filter looks like it should make
+    /// truncation somebody else's problem: narrowing to one day does reduce the rows, but a day in a
+    /// dense box is still more than a hundred, and a view cut from a filtered set is exactly as
+    /// misleading as one cut from everything - more so, because a user who has just narrowed a
+    /// search is readier to believe the short answer is the whole of it.
+    /// </remarks>
     public async Task<GlobeView> ListAsync(
         GlobeBounds bounds,
+        GlobeFilter filter,
         CancellationToken cancellationToken)
     {
         // Enforced here rather than in the constructor, because it belongs to this query and not to
@@ -110,6 +134,7 @@ public sealed class GlobeService(IGlobeStore store)
         // something one extra row already says.
         var found = await store.ListInBoundsAsync(
             bounds,
+            filter,
             MaxMomentsPerView + 1,
             cancellationToken);
 
@@ -139,6 +164,7 @@ public sealed class GlobeService(IGlobeStore store)
     public async Task<GlobeClusterView> ClusterAsync(
         GlobeGrid grid,
         GlobeBounds bounds,
+        GlobeFilter filter,
         CancellationToken cancellationToken)
     {
         var cells = grid.CellsWithin(bounds);
@@ -154,7 +180,7 @@ public sealed class GlobeService(IGlobeStore store)
                 $"{MaxCellsPerView:N0}. Zoom out, or ask about a smaller box.");
         }
 
-        var clusters = await store.ListClustersAsync(grid, bounds, cancellationToken);
+        var clusters = await store.ListClustersAsync(grid, bounds, filter, cancellationToken);
 
         return new GlobeClusterView(grid.Zoom, clusters);
     }

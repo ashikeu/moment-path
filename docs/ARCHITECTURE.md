@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-14 (Phase 8, part 7).
+Last updated 2026-12-15 (Phase 8, part 8).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -106,6 +106,15 @@ out to set the lattice's own limit - a cell finer than the 0.001-degree step bet
 points cannot group anything - so `GlobeGrid.MaxZoom` is computed from
 `PublicCoordinate.DecimalPlaces` rather than chosen.
 
+**Part 8's filters are the first thing that would have exploited the original keying** (D-79). A
+capture window that isolates one Moment at a time at one place would, under a per-Moment offset, have
+handed an observer a fresh independent sample of the same truth on every request - and the cluster
+query would have averaged them towards the capture on their behalf, at any zoom. With the offset keyed
+on the place there is nothing to average: narrowing a window until one Moment survives yields that
+place's published point, which is what the point query returns for it anyway. **A filter narrows a
+set; a box narrows a coordinate**, which is why `GlobeFilter` needs no equivalent of `GlobeBounds`'
+warning and why nothing on it may ever become a radius or a centre.
+
 **Part 7 is where it becomes checkable** (I-39, D-78). The owner's own Moment response carries the
 published point alongside the exact one - the only place in this product where those two numbers sit
 together, and defensible only because the recipient is the person both describe. It is reported
@@ -176,6 +185,12 @@ indexes and no spatial type at all.
 So `geography` is still not built, now for a better reason than "nothing asks": the thing that asks
 does not need it. It earns its place when the query stops being a rectangle - a radius, a true
 distance ordering, a polygon.
+
+**Part 8's filters needed no migration either**, which is worth recording beside the above: the
+filtered composite index already leads on visibility and then capture time, so a capture window is a
+seek on the index the ordering was built for, and the media filter reaches the asset table through its
+unique index on the Moment. The stored aggregate this section's warning is really about is still the
+unfiltered whole-world count.
 
 **Part 4 then asked both questions again and got the same answer twice.** Clustering was named here
 as the likely first use of a `geography` column and of hand-written SQL, and it needed neither. The

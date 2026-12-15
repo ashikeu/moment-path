@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/features/globe/data/globe_api.dart';
 import 'package:moment_path/features/globe/domain/globe_area.dart';
+import 'package:moment_path/features/globe/domain/globe_filter.dart';
 import 'package:moment_path/features/globe/domain/globe_lattice.dart';
 import 'package:moment_path/features/globe/domain/globe_models.dart';
 import 'package:moment_path/features/globe/state/globe_providers.dart';
@@ -19,14 +20,29 @@ void main() {
   /// A box the Moment query would accept: well inside the span limit.
   const narrow = GlobeArea(south: 23.7, north: 23.9, west: 90.3, east: 90.5);
 
-  ProviderContainer containerWith(FakeGlobeApi api) {
+  ProviderContainer containerWith(FakeGlobeApi api, {DateTime Function()? clock}) {
     final container = ProviderContainer(
-      overrides: [globeApiProvider.overrideWithValue(api)],
+      overrides: [
+        globeApiProvider.overrideWithValue(api),
+        if (clock != null) globeClockProvider.overrideWithValue(clock),
+      ],
     );
 
     addTearDown(container.dispose);
 
     return container;
+  }
+
+  /// A clock that moves an hour every time it is read.
+  ///
+  /// **Deliberately dishonest, and that is what makes it a test.** The property being held is that
+  /// the window is resolved *once* per fetch; with a real clock the two resolutions would differ by
+  /// microseconds and the assertion would pass by luck on a fast machine. An hour apart, a second
+  /// reading cannot hide.
+  DateTime Function() ticking() {
+    var reads = 0;
+
+    return () => DateTime.utc(2026, 12, 15, 9).add(Duration(hours: reads++));
   }
 
   group('before the map has reported a camera', () {
@@ -163,6 +179,177 @@ void main() {
         (view! as GlobeCountsView).reason,
         GlobeCountsReason.answerWasTruncated,
       );
+    });
+  });
+
+  group('the filter travels with the question', () {
+    test('an unfiltered view sends no filter parameters at all', () async {
+      // The view Globe opens on. Every parameter being absent is what keeps the ordinary request
+      // identical to the one this surface sent before filters existed.
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      final container = containerWith(api);
+
+      container.read(globeAreaProvider.notifier).cameraSettled(narrow);
+
+      await container.read(globeViewProvider.future);
+
+      expect(api.clusterCalls.single.filter.queryParameters, isEmpty);
+      expect(api.momentCalls.single.filter.queryParameters, isEmpty);
+    });
+
+    test('the count and the list are asked with one and the same filter', () async {
+      // **The hinge of the whole protocol.** The app decides whether an answer will be complete
+      // from the counts and then asks for the Moments; a filter on one request and not the other
+      // would make it decide from one set of Moments and draw another. The server applies one
+      // predicate to both queries - this is the other end of that promise.
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      final container = containerWith(api, clock: ticking());
+
+      container.read(globeFilterProvider.notifier).window(GlobeWindow.pastWeek);
+      container.read(globeFilterProvider.notifier).media(GlobeMediaChoice.photos);
+      container.read(globeAreaProvider.notifier).cameraSettled(narrow);
+
+      await container.read(globeViewProvider.future);
+
+      expect(api.clusterCalls.single.filter, api.momentCalls.single.filter);
+      expect(api.momentCalls.single.filter.media, GlobeMediaChoice.photos);
+
+      // Resolved once: a clock that moves an hour per read would otherwise put the two floors an
+      // hour apart, with every Moment captured in between falling through the gap.
+      expect(
+        api.momentCalls.single.filter.capturedAfter,
+        api.clusterCalls.single.filter.capturedAfter,
+      );
+    });
+
+    test('the window is resolved per fetch, not once when it was chosen', () async {
+      // So a map left open does not go stale: panning after an hour asks about the hour that just
+      // ended, rather than the one that had just ended when the chip was tapped.
+      final api = FakeGlobeApi()..clusters = clustersOf(200);
+      final container = containerWith(api, clock: ticking());
+
+      container.read(globeFilterProvider.notifier).window(GlobeWindow.pastDay);
+      container.read(globeAreaProvider.notifier).cameraSettled(narrow);
+
+      await container.read(globeViewProvider.future);
+
+      container.read(globeAreaProvider.notifier).cameraSettled(
+            const GlobeArea(south: 20, north: 21, west: 80, east: 81),
+          );
+
+      await container.read(globeViewProvider.future);
+
+      expect(api.clusterCalls, hasLength(2));
+      expect(
+        api.clusterCalls.last.filter.capturedAfter!
+            .isAfter(api.clusterCalls.first.filter.capturedAfter!),
+        isTrue,
+      );
+    });
+
+    test('changing the filter asks again for the same area', () async {
+      // The area has not moved, so without the view watching the filter the map would keep showing
+      // the answer to the previous question under chips naming the new one.
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      final container = containerWith(api);
+
+      container.read(globeAreaProvider.notifier).cameraSettled(narrow);
+
+      await container.read(globeViewProvider.future);
+
+      expect(api.clusterCalls, hasLength(1));
+
+      container.read(globeFilterProvider.notifier).media(GlobeMediaChoice.videos);
+
+      await container.read(globeViewProvider.future);
+
+      expect(api.clusterCalls, hasLength(2));
+      expect(api.clusterCalls.last.area, narrow);
+      expect(api.clusterCalls.last.filter.media, GlobeMediaChoice.videos);
+    });
+
+    test('setting the filter to what it already is asks nothing again', () async {
+      // Riverpod rebuilds on a changed value, so this is really a test of GlobeFilter's equality -
+      // and of the cost of not having it, which is a refetch of a public endpoint per tap on the
+      // option already chosen.
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      final container = containerWith(api);
+
+      container.read(globeAreaProvider.notifier).cameraSettled(narrow);
+
+      await container.read(globeViewProvider.future);
+
+      container.read(globeFilterProvider.notifier).window(GlobeWindow.anyTime);
+      container.read(globeFilterProvider.notifier).media(GlobeMediaChoice.any);
+
+      await container.read(globeViewProvider.future);
+
+      expect(api.clusterCalls, hasLength(1));
+    });
+
+    test('the view carries the filter it was an answer to', () async {
+      // Not the one set now. An empty result has to be explained by the question it answered, and
+      // on this surface the difference is between "nothing is here" and "nothing here matches" -
+      // only one of which is a claim about the world.
+      final api = FakeGlobeApi()
+        ..clusters = GlobeClusters.empty
+        ..moments = momentsAtOnePlace(0);
+
+      final container = containerWith(api);
+
+      container.read(globeFilterProvider.notifier).window(GlobeWindow.pastDay);
+      container.read(globeAreaProvider.notifier).cameraSettled(narrow);
+
+      final view = await container.read(globeViewProvider.future);
+
+      expect(view!.filter.window, GlobeWindow.pastDay);
+      expect(view.filter.isUnfiltered, isFalse);
+    });
+
+    test('clearing the filter restores the unfiltered view', () async {
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      final container = containerWith(api);
+
+      container.read(globeFilterProvider.notifier).window(GlobeWindow.pastMonth);
+      container.read(globeFilterProvider.notifier).media(GlobeMediaChoice.videos);
+      container.read(globeFilterProvider.notifier).clear();
+
+      expect(container.read(globeFilterProvider), GlobeFilter.none);
+
+      container.read(globeAreaProvider.notifier).cameraSettled(narrow);
+
+      await container.read(globeViewProvider.future);
+
+      expect(api.clusterCalls.single.filter.queryParameters, isEmpty);
+    });
+
+    test('a filter alone asks nothing until there is a camera', () async {
+      // The same rule the area has: there is no invented default rectangle, so choosing a filter
+      // before the map has reported a camera is a choice with nothing to apply it to yet.
+      final api = FakeGlobeApi()..clusters = clustersOf(3);
+      final container = containerWith(api);
+
+      container.read(globeFilterProvider.notifier).window(GlobeWindow.pastWeek);
+
+      final view = await container.read(globeViewProvider.future);
+
+      expect(view, isNull);
+      expect(api.clusterCalls, isEmpty);
     });
   });
 

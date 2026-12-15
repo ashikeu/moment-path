@@ -1,6 +1,6 @@
 # Moment Path — Decision Log
 
-Durable record of significant decisions. Last updated 2026-12-14.
+Durable record of significant decisions. Last updated 2026-12-15.
 
 **Approval states used in this file:**
 `USER-APPROVED` · `AWAITING APPROVAL` (assistant recommendation, not yet decided) ·
@@ -2241,3 +2241,93 @@ same one Globe serves.
 See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
 [D-73](#d-73---the-public-location-key-base64-checked-at-start-up-and-never-un-published),
 [D-77](#d-77---your-own-map-draws-the-truth-and-is-written-as-the-inverse-of-globe).
+
+### D-79 - Globe's filters, and why a filter is safe where a box is not
+
+**Context.** G-01 names filters alongside clustering and there were none, on either endpoint, since
+part 3. The question that had to be answered before writing any was whether a filter is a new leakage
+surface, because the box filter already is one and is written the way it is to contain it.
+
+**A filter narrows a set; a box narrows a coordinate.** That sentence is the whole decision. A
+rectangle is a question *about a position*: a client free to choose the box and have it tested
+against the real coordinate halves it forty times and arrives at a home address, which is why
+`GlobeBounds` tests against the published point and nothing else (D-74). Capture time and media kind
+are not positions. No sequence of answers about them converges on one, however the windows are
+chosen, so there is no analogous attack to contain.
+
+**A single place's published point does become readable at any zoom, and that is a disclosure rather
+than a leak.** Narrow a window until one Moment survives in a cell and the centroid is exactly one
+place's published point - including at zooms where the point query refuses the box outright. The
+point is public by construction: it is what `GET /globe/moments` returns for that place, every time.
+The protection was never that the point is hard to obtain; it is the kilometre of offset, and no
+question asked through a filter changes the offset.
+
+**It is only safe because the offset is keyed on the place (D-72).** Under A-02 as originally
+written - an independent offset per Moment - filters would have been the attack rather than a
+feature. A window that isolates one Moment at a time at one place yields a fresh independent sample
+of the same truth on each request, and the cluster query computes the running mean on the observer's
+behalf, converging on the capture as the radius over the root of n. D-72 corrected the keying before
+any filter existed; this is the first thing that would have exploited it had it not been corrected,
+which is recorded here because the join between the two is the kind nobody makes twice.
+
+**One predicate, applied to both queries, in the store.** Globe's client asks for counts first and
+asks for Moments only when the count says the answer will be complete. A filter honoured by one query
+and not the other breaks that protocol at its hinge: the client decides from an unfiltered count and
+then draws a filtered list. So `GlobeStore.PublicMomentsIn` takes the filter and both queries are
+built from it, and the controller maps the query string once for both endpoints. Structural rather
+than a matching pair of implementations - introducing the divergence on purpose fails two tests.
+
+**A filter never relaxes either brake.** The span limit and the cell cap are applied before the
+filter is looked at, so "the box is too wide, but I only want the last hour of it" is refused exactly
+as the unfiltered request is. A refusal here is about the shape of the question and never about what
+the answer would have been; a limit that gave way to a narrow enough filter would make the refusal a
+function of the data, and probing for the filter that is accepted would be a way of measuring how
+busy a box is from an endpoint whose answers are supposed to be all it tells anybody.
+
+**Both window edges are inclusive, as the box is on all four sides.** A Moment on a boundary is shown
+in both adjacent windows at worst and is never dropped. Half-open windows tile exactly and lose a
+Moment whenever a client computes a boundary a tick out, and a Moment missing from a map is invisible
+in a way a Moment shown twice is not.
+
+**A window given the wrong way round is refused, and the journey list is not the precedent.** That
+one answers the same mistake with an empty list. The difference is what an empty answer claims: a user
+looking at their own journeys and seeing none knows what they have, while an empty Globe says nothing
+has been shared publicly in this part of the world, which is a claim about everybody else. This
+surface already carries a truncation flag because a misleading emptiness is its characteristic
+failure.
+
+**No migration.** `IX_Moments_Visibility_CapturedAt`, added for the Moment query's ordering, leads on
+visibility and then capture time, which is a seek for exactly this range; the media filter reaches the
+asset table through its unique index on the Moment. The stored aggregate Globe will eventually need is
+still the unfiltered whole-world count, and is a different change.
+
+**On the device: named windows, resolved once per fetch.** The user picks "the past week", not a pair
+of dates - a discovery map is browsed rather than searched, and a calendar is the right control for
+the user's own history, where they are looking for a day they remember. A named window is relative, so
+`GlobeFilter.resolve` fixes it to an instant **once per fetch**, at the top of the view provider.
+Resolved inside each call, the Moment request's floor would be a round trip later than the count
+request's and a Moment captured in between would fall through the gap; resolved when the chip was
+tapped, a map left open for an hour would be asking about the wrong hour.
+
+**The filter outlives the screen because the chips always show it.** Part 6 made the Moment/Path view
+choice widget state, on the argument that state outliving its screen surprises a user who returns. The
+rule behind that argument is not "state must not outlive the screen" but *state the user cannot see
+must not*, and the bar names both halves on every frame, including when neither is filtering anything.
+
+**An empty filtered view is not allowed to claim the world is empty.** "No public Moments here" is a
+claim about everybody else's behaviour and it is false the instant anything is being filtered out. The
+strip says that nothing here *matches*, names what was asked for, and points at the filter rather than
+the zoom - the same discipline as the truncation flag, applied to the other way this map could lie
+about a quiet area. A view that found something says its figures are filtered, so a count that is
+quoted carries the condition it was counted under.
+
+**Consequences.** The two endpoints now have a second thing they must agree about, which is the cost;
+the benefit is that the agreement is structural at both ends - one predicate on the server, one
+resolved filter on the device. Nothing about the published coordinate changed, and the privacy
+property is pinned by a test that narrows a window to one Moment over a twelve-degree box and asserts
+the centroid is the approximation rather than the capture.
+
+See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
+[D-74](#d-74---globe-filters-on-the-published-coordinate-and-refuses-the-world),
+[D-75](#d-75---globe-clusters-on-a-world-lattice-and-the-averaging-is-safe-only-because-of-d-72),
+[D-76](#d-76---globe-asks-the-cheap-question-first-and-draws-no-coordinate-as-a-point).

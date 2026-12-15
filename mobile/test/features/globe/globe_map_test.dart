@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/core/map/map_chrome.dart';
 import 'package:moment_path/features/globe/domain/globe_area.dart';
+import 'package:moment_path/features/globe/domain/globe_filter.dart';
 import 'package:moment_path/features/globe/domain/globe_models.dart';
 import 'package:moment_path/features/globe/presentation/globe_map.dart';
 import 'package:moment_path/features/globe/state/globe_providers.dart';
@@ -67,7 +68,10 @@ void main() {
     testWidgets('one place is one circle, measured on the ground', (tester) async {
       await pumpMap(
         tester,
-        view: GlobePlacesView(area: area, places: [placeOf(1)]),
+        view: GlobePlacesView(
+          area: area,
+          filter: GlobeFilter.none,
+          places: [placeOf(1)]),
       );
 
       final circle = circlesOf(tester).single;
@@ -92,7 +96,10 @@ void main() {
       // other - a map that looks like one Moment and cannot be tapped apart.
       await pumpMap(
         tester,
-        view: GlobePlacesView(area: area, places: [placeOf(40)]),
+        view: GlobePlacesView(
+          area: area,
+          filter: GlobeFilter.none,
+          places: [placeOf(40)]),
       );
 
       expect(circlesOf(tester), hasLength(1));
@@ -104,6 +111,7 @@ void main() {
         tester,
         view: GlobePlacesView(
           area: area,
+          filter: GlobeFilter.none,
           places: PublicPlace.group([
             ...momentsAtOnePlace(2, latitude: 23.750).moments,
             ...momentsAtOnePlace(1, latitude: 23.850).moments,
@@ -119,7 +127,10 @@ void main() {
 
       await pumpMap(
         tester,
-        view: GlobePlacesView(area: area, places: [placeOf(3)]),
+        view: GlobePlacesView(
+          area: area,
+          filter: GlobeFilter.none,
+          places: [placeOf(3)]),
         onPlaceTapped: tapped.add,
       );
 
@@ -139,6 +150,7 @@ void main() {
         tester,
         view: GlobeCountsView(
           area: GlobeArea.world,
+          filter: GlobeFilter.none,
           clusters: clustersOf(42),
           reason: GlobeCountsReason.areaTooWide,
         ),
@@ -157,6 +169,7 @@ void main() {
         tester,
         view: GlobeCountsView(
           area: GlobeArea.world,
+          filter: GlobeFilter.none,
           clusters: clustersOf(42),
           reason: GlobeCountsReason.areaTooWide,
         ),
@@ -217,7 +230,10 @@ void main() {
       // Required by the OpenStreetMap data licence, and on the widget so no screen can omit it.
       await pumpMap(
         tester,
-        view: GlobePlacesView(area: area, places: [placeOf(1)]),
+        view: GlobePlacesView(
+          area: area,
+          filter: GlobeFilter.none,
+          places: [placeOf(1)]),
       );
 
       expect(find.byType(MapAttributionBadge), findsOneWidget);

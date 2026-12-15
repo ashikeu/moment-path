@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-14 (Phase 8, part 7).
+Last updated 2026-12-15 (Phase 8, part 8).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,12 +9,12 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 939 tests. Requires the local SQL Server instance to be running.
+# Backend: 977 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 673 tests. No external dependencies.
+# Flutter: 714 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -168,6 +168,93 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-15 (Phase 8, part 8)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → 977 total, 0 failures (30 new)
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  714 tests (41 new), in 71s
+flutter test test/features/globe test/features/moments
+  (x2 further runs)            → 383, 0 failures each time
+```
+
+**1,691 tests across the project.** The 71 new ones are Globe's filters (G-01, D-79):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `GlobeFilterTests.cs` | 12 (new) | That the predicate the domain states is the one the database runs |
+| `GlobeServiceTests.cs` | 21 (+6) | That one filter reaches both queries, and buys no wider box |
+| `GlobeEndpointTests.cs` | 46 (+12) | The filters over HTTP, and the centroid that is still an approximation |
+| `globe_filter_test.dart` | 17 (new) | The boundary between what the user chose and what a request carries |
+| `globe_providers_test.dart` | 20 (+8) | That the count and the list are asked the same question, once |
+| `globe_filter_bar_test.dart` | 6 (new) | Two chips that report a choice and hold no state of their own |
+| `globe_screen_test.dart` | 21 (+10) | What an empty view is allowed to claim |
+
+### The test that earns its place by failing on two different faults
+
+`AFilteredCentroidIsThePlacesPublishedPointAndNotItsCapture` narrows a window until one Moment
+survives, over a box **twelve degrees wide** - one the point query refuses outright, which is the
+whole point of the test - and then asserts that the cell's centroid is that place's published point,
+is more than a metre from the capture, and is within the published error of it.
+
+| Fault introduced on purpose | Tests that failed |
+|---|---|
+| The cluster query asking unfiltered while the Moment query filtered | `ACountAndAListAgreeUnderOneFilter`, `AFilteredCentroidIsThePlacesPublishedPointAndNotItsCapture` |
+| The centroid averaging `Location.Latitude` rather than `PublicLatitude` | the cluster tests from parts 4 and 5, **and** `AFilteredCentroidIsThePlacesPublishedPointAndNotItsCapture` |
+| The window resolved once per API call rather than once per fetch | `the count and the list are asked with one and the same filter` |
+
+The older cluster tests do not fail on the first fault, because they assert things that stay true of
+a filter applied to one query only. That is the gap the new one was written into.
+
+### The window is the isolation, which is stronger than a coordinate
+
+Every other test in `GlobeEndpointTests` captures at 13 December 2026, so the filter tests capture
+somewhere in 2019 - **a window nothing else in the shared test database is in**, whatever coordinate
+another run happened to pick. That is what lets them draw a box twelve degrees wide and still assert
+exact counts, which no amount of picking empty ocean would have allowed. The past rather than the
+future, because a capture more than 24 hours ahead of server time is refused and nothing bounds how
+long ago a Moment may have been captured.
+
+### One run failed one test, and the test was never identified
+
+**Recorded because it happened, not because it was understood.** One full backend run failed a single
+integration test; the run's output was not captured, and the next seven runs - three of the
+integration suite, four of everything - were clean. There is no honest way to name the test after the
+fact.
+
+What the failure prompted was an audit of the new tests for the one defect this suite keeps producing,
+and it found one by construction. `AFilteredCentroidIsThePlacesPublishedPointAndNotItsCapture`
+asserted an exact count of 2 over a box **twelve degrees wide** inside a window **an hour** wide. The
+window is what keeps every other run's Moments out of a box that size, and an hour is a target: five
+filter captures a run, scattered at random over a year, in a database that persists between runs - the
+odds of a collision start near zero and grow with every run, which is precisely the shape of part 7's
+flake. The two captures are now **one tick** apart and the window is two ticks wide, which cannot be
+collided with.
+
+The other new assertions were checked against the same question and are sound: they either name their
+own Moment by a unique caption, or compare the two endpoints against each other, where a neighbour
+affects both sides equally.
+
+### A clock that lies, so a test can tell
+
+The window is resolved once per fetch and handed to both requests. With `DateTime.now()` the two
+resolutions differ by microseconds, so an assertion that they match passes by luck on a fast machine
+and proves nothing. `globeClockProvider` lets a test install a clock that moves **an hour** per read;
+resolving twice then fails deterministically, which was confirmed by doing it.
+
+### Two defects in the tests themselves
+
+1. **A second `GlobeScreen` pumped over the first leaves a Riverpod dispose timer pending**, and the
+   test fails with a stack trace about timers rather than about anything it asserted. One test
+   compared the filtered and unfiltered chip rows by pumping two screens; it is now two tests, with
+   the reason written where the next person will try it. Part 6 hit the same trap from the other
+   direction, with a drift stream's close timer.
+2. **`Semantics(label:)` annotates rather than replaces.** Wrapped round a row of icon, text and
+   arrow, it left each chip as three nodes - "Past week" and two unnamed icons - and
+   `find.bySemanticsLabel('When: Past week')` found nothing. `excludeSemantics: true` makes the chip
+   one node that names its dimension, which is what the label existed for.
 
 ### Results actually observed on 2026-12-14 (Phase 8, part 7)
 

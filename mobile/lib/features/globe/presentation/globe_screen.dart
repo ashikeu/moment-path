@@ -7,8 +7,10 @@ import '../../../core/map/map_chrome.dart';
 import '../../../design_system/tokens.dart';
 import '../../shell/presentation/app_shell.dart';
 import '../domain/globe_area.dart';
+import '../domain/globe_filter.dart';
 import '../domain/globe_models.dart';
 import '../state/globe_providers.dart';
+import 'globe_filter_bar.dart';
 import 'globe_map.dart';
 import 'public_place_sheet.dart';
 
@@ -22,10 +24,17 @@ import 'public_place_sheet.dart';
 /// map with a message takes away the control that would resolve the message.
 ///
 /// **What this screen is not yet.** There is no way to report, block, hide or favourite anything
-/// here (G-02), no filter of any kind, and no way to see a public photograph (I-14). It is a map of
-/// public Moments with no means of governing what appears on it, which is the gap that keeps Globe
-/// a prototype rather than a product - recorded here, where somebody enabling the tab will read it,
-/// as well as in the server that serves it.
+/// here (G-02), and no way to see a public photograph (I-14). It is a map of public Moments with no
+/// means of governing what appears on it, which is the gap that keeps Globe a prototype rather than
+/// a product - recorded here, where somebody enabling the tab will read it, as well as in the server
+/// that serves it.
+///
+/// **The filter changes what the empty state is allowed to say**, which is the part of it worth
+/// reading before the chips. "No public Moments here" is a claim about the world, and it is a false
+/// one the instant anything is being filtered out - the honest statement is that nothing here
+/// matches, and the way out of it is the filter rather than the zoom. The strip at the bottom says
+/// whichever of those two is true, which is the same discipline as the truncation flag it already
+/// carries.
 class GlobeScreen extends ConsumerWidget {
   const GlobeScreen({super.key, this.initialArea = GlobeArea.world});
 
@@ -40,6 +49,7 @@ class GlobeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final view = ref.watch(globeViewProvider);
     final area = ref.watch(globeAreaProvider);
+    final filter = ref.watch(globeFilterProvider);
 
     // `hasError` rather than a type test, because a provider that failed and is being retried is
     // reported as loading *carrying* the error it failed with. Keying on the type would make a
@@ -68,6 +78,20 @@ class GlobeScreen extends ConsumerWidget {
                   ref.read(mapTileErrorLogProvider.notifier).record(record),
             ),
           ),
+          // Hidden with the strip when there are no tiles: with no connection the filter controls
+          // nothing, because there is nothing to filter and no map to draw it on.
+          if (!offline)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: GlobeFilterBar(
+                filter: filter,
+                onWindow: ref.read(globeFilterProvider.notifier).window,
+                onMedia: ref.read(globeFilterProvider.notifier).media,
+                onClear: ref.read(globeFilterProvider.notifier).clear,
+              ),
+            ),
           if (!offline)
             Positioned(
               left: 0,
@@ -110,6 +134,12 @@ class _GlobeStatus extends StatelessWidget {
   final AsyncValue<GlobeView?> view;
   final bool hasCamera;
   final VoidCallback onRetry;
+
+  // **The current filter is deliberately not passed in.** Every sentence below that names a filter
+  // names the one its *answer* was about, which is carried on the view - an empty result has to be
+  // explained by the question it answered rather than by one the user has since typed over it. The
+  // states with no answer yet say nothing about filters at all, so there is nothing here for the
+  // current one to do.
 
   @override
   Widget build(BuildContext context) {
@@ -160,6 +190,20 @@ class _GlobeStatus extends StatelessWidget {
     );
   }
 
+  /// The filter in a sentence, for the messages that have to name what was left out.
+  ///
+  /// Lower case and no punctuation, because every call site embeds it mid-sentence. Two filters read
+  /// as one phrase - "the past week, photos" - rather than as a list, since a list of two is a list
+  /// that did not need to be one.
+  static String _asked(GlobeFilter filter) => switch (filter) {
+        GlobeFilter(window: GlobeWindow.anyTime, media: final media) =>
+          media.label.toLowerCase(),
+        GlobeFilter(window: final window, media: GlobeMediaChoice.any) =>
+          'the ${window.label.toLowerCase()}',
+        GlobeFilter(window: final window, media: final media) =>
+          'the ${window.label.toLowerCase()}, ${media.label.toLowerCase()}',
+      };
+
   /// What to say, in the user's terms, for every state this screen can be in.
   (String, String, bool) _describe() {
     if (view.hasError) {
@@ -179,6 +223,15 @@ class _GlobeStatus extends StatelessWidget {
     }
 
     return switch (view.value) {
+      // **An empty filtered view is a different statement from an empty one**, and saying the
+      // wrong one is a lie about the world rather than a clumsy sentence: "nothing has been shared
+      // publicly here" is false the instant anything is being filtered out. The way out differs too
+      // - the filter, not the zoom - so both halves of the message change together.
+      GlobePlacesView(isEmpty: true, filter: final asked) when !asked.isUnfiltered => (
+          'No public Moments here match',
+          'There may be others outside ${_asked(asked)}. Change the filters to see them.',
+          false,
+        ),
       GlobePlacesView(isEmpty: true) => (
           'No public Moments here',
           'Zoom out to find the parts of the world that have some.',
@@ -186,8 +239,14 @@ class _GlobeStatus extends StatelessWidget {
         ),
       final GlobePlacesView places => (
           '${AppFormats.count(places.momentCount, 'public Moment')} at '
-              '${AppFormats.count(places.places.length, 'place')}',
+              '${AppFormats.count(places.places.length, 'place')}'
+              '${places.filter.isUnfiltered ? '' : ', filtered'}',
           'Each circle is roughly where a Moment was captured, to within about a kilometre.',
+          false,
+        ),
+      GlobeCountsView(isEmpty: true, filter: final asked) when !asked.isUnfiltered => (
+          'No public Moments in view match',
+          'Nothing in this part of the world is within ${_asked(asked)}.',
           false,
         ),
       GlobeCountsView(isEmpty: true) => (
@@ -196,7 +255,8 @@ class _GlobeStatus extends StatelessWidget {
           false,
         ),
       final GlobeCountsView counts => (
-          '${AppFormats.count(counts.clusters.totalCount, 'public Moment')} in view',
+          '${AppFormats.count(counts.clusters.totalCount, 'public Moment')} in view'
+              '${counts.filter.isUnfiltered ? '' : ', filtered'}',
           switch (counts.reason) {
             // Said differently in each case, because the user's way out differs. "Too wide" is
             // fixed by zooming in anywhere; "too many" is fixed by zooming in *here*; the third

@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-14 (Phase 8, part 7).
+Last updated 2026-12-15 (Phase 8, part 8).
 
 ---
 
@@ -2478,3 +2478,200 @@ right one.
 
 **Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
 unchanged, and still the reason the public half is not shippable.
+
+### Globe's filters, and the question a filter cannot ask, added 2026-12-15 (part 8)
+
+**Status: G-01's filters exist, on both endpoints and on the map.** A capture window and a kind of
+media narrow what Globe shows. Owed since part 3.
+
+| Side | What changed |
+|---|---|
+| Domain | `GlobeFilter` (capture window, `PublicMediaFilter`), with `Matches` as the mirror of the SQL |
+| Application | `IGlobeStore` and `GlobeService` take the filter on both queries |
+| Infrastructure | `GlobeStore.Narrow`, applied inside the one shared predicate |
+| Contract | `GlobeMediaFilterDto`; `capturedAfter`, `capturedBefore` and `media` on both endpoints |
+| Device domain | `globe_filter.dart` - `GlobeFilter` (what the user chose) and `ResolvedGlobeFilter` (what a request carries) |
+| Device state | `globeFilterProvider`, `globeClockProvider`, the filter carried on `GlobeView` |
+| Device UI | `GlobeFilterBar` over the map, and four new sentences in the status strip |
+
+### A filter narrows a set; a box narrows a coordinate
+
+That is the whole privacy argument, and it is why this part has no counterpart to the long warning on
+`GlobeBounds`. A rectangle is a question *about a position*: a client free to choose the box and have
+it tested against the real coordinate halves it forty times and arrives at a home address. Capture
+time and media kind are not positions, so no sequence of answers about them converges on anything.
+
+**One thing does change, and it is a disclosure rather than a leak.** Narrow a window until one
+Moment survives in a cell and that cell's centroid is exactly one place's published point - at a zoom
+where the point query refuses the box outright. The point is public by construction: it is what
+`GET /globe/moments` returns for that place, every time. The protection was never that the point is
+hard to obtain. It is the kilometre of offset, and no question asked here changes the offset.
+
+**It is safe only because of D-72, and that join is the part worth keeping.** Under A-02 as
+originally written - an independent offset per Moment - filters would have been the attack rather
+than a feature. A window isolating one Moment at a time at one place yields a fresh independent
+sample of the same truth per request, and the cluster query computes the running mean on the
+observer's behalf. Part 1 corrected the keying before any filter existed; **this is the first thing
+that would have exploited it had it not been corrected.**
+
+### One predicate, because the client's protocol has a hinge
+
+Globe asks for counts first and asks for Moments only when the count says the answer will be
+complete. A filter honoured by one query and not the other breaks exactly that: the client decides
+from an unfiltered count and then draws a filtered list. So the filter is applied inside
+`PublicMomentsIn`, the predicate both queries are already built from, and the controller parses the
+query string once for both endpoints.
+
+Introduced the divergence on purpose - the cluster query asking unfiltered - and two tests failed:
+`ACountAndAListAgreeUnderOneFilter` and `AFilteredCentroidIsThePlacesPublishedPointAndNotItsCapture`.
+
+### A filter does not buy a wider box
+
+Both brakes are applied before the filter is looked at. "The box is too wide, but I only want the
+last hour of it" is refused exactly as the unfiltered request is, for two reasons. A refusal here is
+about the shape of the question and never about what the answer would have been - and a limit that
+gave way to a narrow enough filter would make the refusal a function of the data, so probing for the
+filter that is accepted becomes a way of measuring how busy a box is. The other reason is simpler: a
+continent filtered to one day can still hold a hundred thousand Moments.
+
+### Three smaller decisions on the server
+
+**Both window edges are inclusive, as the box is on all four sides.** A Moment on a boundary is shown
+in both adjacent windows at worst and is never dropped. Half-open windows tile exactly and lose a
+Moment whenever a client computes a boundary a tick out - and a Moment missing from a map is
+invisible in a way a Moment shown twice is not.
+
+**A window given the wrong way round is refused, and the journey list is not the precedent.** That
+one returns an empty list for the same mistake. The difference is what an empty answer claims: a user
+seeing none of their own journeys knows what they have, while an empty Globe says *nothing has been
+shared publicly in this part of the world*. This surface already carries a truncation flag because a
+misleading emptiness is its characteristic failure.
+
+**No migration.** `IX_Moments_Visibility_CapturedAt` - added in part 2 for the Moment query's
+ordering - leads on visibility and then capture time, which is a seek for exactly this range. The
+media filter reaches the asset table through its unique index on the Moment. The stored aggregate
+Globe will eventually need is still the unfiltered whole-world count.
+
+### On the device: a relative window, fixed once per fetch
+
+The user picks "the past week", not a pair of dates. A discovery map is browsed rather than searched,
+and a calendar is the right control for the user's own history, where they are looking for a day they
+remember.
+
+A named window is relative, so it is resolved to an instant **once per fetch**, at the top of the
+view provider, and both requests are given the same resolved filter. Resolved inside each call, the
+Moment request's floor would be a round trip later than the count request's and a Moment captured in
+between would fall through the gap; resolved when the chip was tapped, a map left open for an hour
+would be asking about the wrong hour.
+
+**That property needed a clock to be testable.** With `DateTime.now()` the two resolutions differ by
+microseconds, so the assertion would pass by luck on a fast machine and prove nothing.
+`globeClockProvider` lets a test install a clock that moves an hour per read, and resolving twice
+then fails deterministically - verified by doing it.
+
+### The filter outlives the screen, because the chips always show it
+
+Part 6 made the Moment/Path view choice widget state, arguing that state outliving its screen
+surprises a user who comes back. **The rule behind that argument is not "state must not outlive the
+screen" but *state the user cannot see must not*** - and the bar names both halves on every frame,
+including when neither is filtering anything. Coming back to a map that still says "Past week" is
+being reminded, not surprised.
+
+### What an empty view is allowed to claim
+
+"No public Moments here" is a claim about everybody else's behaviour, and it is false the instant
+anything is being filtered out. The strip now has four states rather than two:
+
+| State | What it says |
+|---|---|
+| empty, unfiltered | nothing is here; zoom out to find the parts of the world that have some |
+| empty, filtered | nothing here **matches**, what was asked for, and to change the filters |
+| found something, unfiltered | the counts, and what a circle means |
+| found something, filtered | the same, and that the figures are filtered |
+
+The way out differs as much as the sentence does: a filtered empty view must not say "zoom out",
+which would send a user looking for Moments the filter would hide wherever they went. This is the
+truncation flag's discipline applied to the other way this map could lie about a quiet area.
+
+### What this part got wrong
+
+**A second `GlobeScreen` pumped over the first left a Riverpod dispose timer pending**, which fails
+the test it is in with a stack trace about timers rather than about anything the test asserted. The
+"nothing to clear until something is filtered" test had pumped two screens to compare the two states;
+it is now two tests, with the reason written where the next person will do the same thing. The same
+trap part 6 hit with the drift stream's close timer, arrived at from the other direction.
+
+**The chips were three semantics nodes each.** `Semantics(label:)` wrapping a row of icon, text and
+arrow annotates without replacing, so a screen reader heard "Past week" and two unnamed icons, and
+`find.bySemanticsLabel('When: Past week')` found nothing. `excludeSemantics: true` makes each chip one
+node that names its dimension - which is what the label was for, since "Past week" alone does not say
+what it is a week of.
+
+**One run failed one integration test and the test was never identified.** The output was not
+captured and the next seven runs were clean, so there is no honest way to name it after the fact. What
+it prompted was an audit of the new tests for the defect this suite keeps producing, and that found one
+by construction: the centroid test asserted an exact count over a box twelve degrees wide inside a
+window an hour wide, and an hour is a target for a database that accumulates five filter captures per
+run scattered over a year. The window is now two ticks wide. The other new assertions name their own
+Moment by caption or compare the two endpoints against each other, where a neighbour affects both
+sides equally.
+
+**The status strip was given a filter it never read.** Declared, documented, passed in from the screen
+and used by nothing, because every sentence that names a filter names the one its *answer* was about -
+which the view already carries. Removed, with the reason left in its place so it is not added back.
+
+### Verification
+
+- `dotnet build MomentPath.slnx` - 0 warnings, 0 errors
+- `dotnet test MomentPath.slnx` - **977 passed** (947 before this part, 30 new), run four times after
+  the window was narrowed, clean each time
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **714 passed, 0 failures** (673 before, 41 new)
+- `flutter test test/features/globe test/features/moments` run twice - 383 each time
+- Three faults introduced on purpose and confirmed to fail: the cluster query asking unfiltered, the
+  centroid averaging the real coordinate, and the window resolved once per call instead of once per
+  fetch
+
+### How the privacy property was verified
+
+| Fault introduced | Tests that failed |
+|---|---|
+| The cluster query filtered while the Moment query was not | `ACountAndAListAgreeUnderOneFilter`, `AFilteredCentroidIsThePlacesPublishedPointAndNotItsCapture` |
+| The centroid averaged `Location.Latitude` rather than `PublicLatitude` | the two cluster tests from parts 4 and 5, **and** `AFilteredCentroidIsThePlacesPublishedPointAndNotItsCapture` |
+
+The new test earns its place by failing on both, which the older cluster tests do not: they assert
+things that stay true of a filter applied to one query only. It narrows a window to a single Moment
+over a box twelve degrees wide - a box the point query refuses, which is the whole point - and then
+asserts the centroid is that place's published point, is more than a metre from the capture, and is
+within the published error of it.
+
+### Still owed after part 8
+
+**No pagination**, unchanged since part 3. A dense box returns the hundred newest Moments and says it
+was truncated; a filter narrows which hundred and does not add a next page. Cursor pagination is
+specified for the feed (FD-02) and the same mechanism should serve here.
+
+**No stored aggregate**, unchanged. A whole-world cluster request still scans every published row in
+the box - and the filters do not change where that bites, because the view that will need it is the
+unfiltered one.
+
+**The device sends no `capturedBefore`.** The server takes one and is tested on it; nothing in the
+product asks "before" of a public map, because a window that ends in the past is a search rather than
+a browse. A parameter the app never sends is a parameter nothing on this side holds to anything.
+
+**No filter by anything else**, which is the honest reading of G-01's "filters". Not by text, not by
+how busy a place is, and - deliberately - not by author, since there is no public author on this
+surface and a filter that grouped a person's places together would be a different disclosure from
+publishing any one of them.
+
+**Your Moment's map still has no filters and no time window** (noted in part 6), while Globe now has
+both. The two maps are written as inverses of each other (D-77), so the next person to want this will
+reasonably expect the same chips there - and the window there should probably be a pair of dates
+rather than named windows, for the reason given above.
+
+**A published point reaches the device only on a server answer**, unchanged from part 7.
+
+**Nothing on this surface can be reported, hidden or blocked** (G-02, I-14), and **public media,
+moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06) are unchanged - still
+the reason the public half is not shippable. A filter is not a moderation tool: "text only" hides
+every photograph from a user who would rather not see any, which is a preference and not a remedy.

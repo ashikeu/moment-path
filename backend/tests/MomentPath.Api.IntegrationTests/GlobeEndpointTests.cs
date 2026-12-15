@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using MomentPath.Application.Authentication;
 using MomentPath.Application.Globe;
 using MomentPath.Contracts.Authentication;
+using MomentPath.Contracts.Common;
 using MomentPath.Contracts.Globe;
 using MomentPath.Contracts.Moments;
 using MomentPath.Domain.Globe;
@@ -900,5 +901,407 @@ public sealed class GlobeEndpointTests(MomentPathApiFactory factory)
         // The endpoint documents the cap and the service applies it, so the two are pinned together
         // the way the Moment cap already is.
         Assert.Equal(1024, GlobeService.MaxCellsPerView);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Filters (G-01). The other half of what G-01 names, owed since part 3.
+    // ---------------------------------------------------------------------------------------
+
+    /// <summary>A capture instant no other test in this suite or a previous run has used.</summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>The window is the isolation here, and it is stronger than a coordinate of its
+    /// own.</strong> Every other test in this file captures at <see cref="CapturedAt"/> - 13
+    /// December 2026 - so a filter test that captures somewhere in 2019 is alone in its window
+    /// whatever else the shared database holds and whatever coordinate another run happened to pick.
+    /// That is what lets these tests draw a box twelve degrees wide and still assert exact counts.
+    /// </para>
+    /// <para>
+    /// The past rather than the future, because a capture more than 24 hours ahead of server time is
+    /// refused outright (<c>MomentLimits.MaxCaptureClockSkewAhead</c>) - and nothing bounds how long
+    /// ago a Moment may have been captured, which is correct: a device's clock may be wrong by years
+    /// and the Moment still happened.
+    /// </para>
+    /// </remarks>
+    private static DateTimeOffset SomeTimeOfItsOwn() =>
+        new DateTimeOffset(2019, 1, 1, 0, 0, 0, TimeSpan.Zero)
+            .AddTicks(Random.Shared.NextInt64(0, TimeSpan.TicksPerDay * 365));
+
+    /// <summary>A capture instant as the query string has to carry it.</summary>
+    /// <remarks>
+    /// <strong>Escaped, and the escaping is not incidental.</strong> The round-trip format of a
+    /// <c>DateTimeOffset</c> ends in <c>+00:00</c> for UTC, and a bare <c>+</c> in a query string
+    /// decodes to a space - so the unescaped value arrives as <c>...T12:00:00.0000000 00:00</c>,
+    /// fails to parse, and the request is a 400 that looks like the server rejecting a perfectly
+    /// good timestamp. The device sends <c>Z</c> instead, which has the same problem solved a
+    /// different way; this escapes, so the test exercises the offset form as well.
+    /// </remarks>
+    private static string When(DateTimeOffset at) =>
+        Uri.EscapeDataString(at.ToString("o", CultureInfo.InvariantCulture));
+
+    private static async Task<MomentResponse> CapturePhotoAsync(
+        HttpClient client,
+        double latitude,
+        double longitude,
+        string caption,
+        DateTimeOffset capturedAt)
+    {
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent(NewClientId()), "ClientMomentId" },
+            { new StringContent(capturedAt.ToString("o", CultureInfo.InvariantCulture)), "CapturedAt" },
+            { new StringContent(latitude.ToString(CultureInfo.InvariantCulture)), "Latitude" },
+            { new StringContent(longitude.ToString(CultureInfo.InvariantCulture)), "Longitude" },
+            { new StringContent("8"), "AccuracyMeters" },
+            { new StringContent("public"), "Visibility" },
+            { new StringContent(caption), "Text" },
+        };
+
+        var file = new ByteArrayContent(TestMedia.Jpeg());
+
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        form.Add(file, "Media", "capture.jpg");
+
+        var response = await client.PostAsync("/api/v1/moments", form);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        return (await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions))!;
+    }
+
+    [Fact]
+    public async Task AWindowNarrowsTheListToTheMomentsInsideIt()
+    {
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+        var start = SomeTimeOfItsOwn();
+
+        // Three captures at one place, an hour apart. One place rather than three, because that is
+        // the case a window has to get right: every one of these carries the same published point,
+        // so the filter cannot be doing its work by coordinate even by accident.
+        var oldest = NewMarker();
+        var middle = NewMarker();
+        var newest = NewMarker();
+
+        bool Mine(string? text) => text == oldest || text == middle || text == newest;
+
+        await CaptureAsync(client, latitude, longitude, "public", oldest, start);
+        await CaptureAsync(client, latitude, longitude, "public", middle, start.AddHours(1));
+        await CaptureAsync(client, latitude, longitude, "public", newest, start.AddHours(2));
+
+        var box = BoxAround(latitude, longitude);
+
+        var all = await GlobeAsync(client, box);
+
+        Assert.Equal(3, all.Moments.Count(found => Mine(found.Text)));
+
+        var since = await GlobeAsync(client, $"{box}&capturedAfter={When(start.AddHours(1))}");
+
+        Assert.DoesNotContain(since.Moments, found => found.Text == oldest);
+        Assert.Contains(since.Moments, found => found.Text == middle);
+        Assert.Contains(since.Moments, found => found.Text == newest);
+
+        var until = await GlobeAsync(client, $"{box}&capturedBefore={When(start.AddHours(1))}");
+
+        Assert.Contains(until.Moments, found => found.Text == oldest);
+        Assert.Contains(until.Moments, found => found.Text == middle);
+        Assert.DoesNotContain(until.Moments, found => found.Text == newest);
+
+        var window = await GlobeAsync(
+            client,
+            $"{box}&capturedAfter={When(start.AddMinutes(30))}&capturedBefore={When(start.AddMinutes(90))}");
+
+        var only = Assert.Single(window.Moments, found => Mine(found.Text));
+
+        Assert.Equal(middle, only.Text);
+    }
+
+    [Fact]
+    public async Task BothEdgesOfTheWindowAreInclusiveOverTheWire()
+    {
+        // The domain states the rule; this is the one that proves the instant survives a query
+        // string, a model binder, a decimal-scaled column and a SQL comparison without drifting by
+        // a tick. A Moment on the boundary that fell out would be a Moment missing from a map.
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+        var at = SomeTimeOfItsOwn();
+        var marker = NewMarker();
+
+        await CaptureAsync(client, latitude, longitude, "public", marker, at);
+
+        var box = BoxAround(latitude, longitude);
+
+        var instant = await GlobeAsync(
+            client,
+            $"{box}&capturedAfter={When(at)}&capturedBefore={When(at)}");
+
+        Assert.Single(instant.Moments, found => found.Text == marker);
+
+        // And a window ending one tick before it does not hold it, which is what makes the
+        // assertion above about inclusivity rather than about a window that is merely generous.
+        var justBefore = await GlobeAsync(
+            client,
+            $"{box}&capturedBefore={When(at.AddTicks(-1))}");
+
+        Assert.DoesNotContain(justBefore.Moments, found => found.Text == marker);
+    }
+
+    [Fact]
+    public async Task AMediaFilterSeparatesPhotographsFromCaptions()
+    {
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+        var at = SomeTimeOfItsOwn();
+
+        var caption = NewMarker();
+        var photograph = NewMarker();
+
+        await CaptureAsync(client, latitude, longitude, "public", caption, at);
+        await CapturePhotoAsync(client, latitude, longitude, photograph, at.AddHours(1));
+
+        var box = BoxAround(latitude, longitude);
+
+        var photos = await GlobeAsync(client, $"{box}&media=photos");
+
+        Assert.Contains(photos.Moments, found => found.Text == photograph);
+        Assert.DoesNotContain(photos.Moments, found => found.Text == caption);
+
+        var withMedia = await GlobeAsync(client, $"{box}&media=withMedia");
+
+        Assert.Contains(withMedia.Moments, found => found.Text == photograph);
+        Assert.DoesNotContain(withMedia.Moments, found => found.Text == caption);
+
+        var textOnly = await GlobeAsync(client, $"{box}&media=textOnly");
+
+        Assert.Contains(textOnly.Moments, found => found.Text == caption);
+        Assert.DoesNotContain(textOnly.Moments, found => found.Text == photograph);
+
+        // Nothing here is a video, so the filter that asks for one finds neither of these - which
+        // is the case a predicate written as "has a file" rather than "has a file of this kind"
+        // would get wrong while passing every assertion above.
+        var videos = await GlobeAsync(client, $"{box}&media=videos");
+
+        Assert.DoesNotContain(videos.Moments, found => found.Text == photograph);
+        Assert.DoesNotContain(videos.Moments, found => found.Text == caption);
+    }
+
+    [Fact]
+    public async Task ACountAndAListAgreeUnderOneFilter()
+    {
+        // **The hinge of the client's protocol, over the real database.** Globe asks for counts and
+        // then, if the count is small enough, for the Moments themselves. A filter honoured by one
+        // query and not the other would make it decide from one set and draw another - so the two
+        // are built from one predicate, and this is what says so.
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+        var at = SomeTimeOfItsOwn();
+
+        await CaptureAsync(client, latitude, longitude, "public", NewMarker(), at);
+        await CapturePhotoAsync(client, latitude, longitude, NewMarker(), at.AddHours(1));
+        await CaptureAsync(client, latitude, longitude, "public", NewMarker(), at.AddHours(2));
+
+        var box = GlobeBounds.Create(
+            latitude - 0.1,
+            latitude + 0.1,
+            longitude - 0.1,
+            longitude + 0.1);
+
+        // The window is this test's own, so both answers are about these three Moments and nothing
+        // else that has ever been captured.
+        var window = $"capturedAfter={When(at)}&capturedBefore={When(at.AddHours(2))}";
+
+        foreach (var media in new[] { "any", "withMedia", "textOnly", "photos", "videos" })
+        {
+            var counts = await ClustersAsync(
+                client,
+                $"{ClusterQuery(box, 12)}&{window}&media={media}");
+
+            var view = await GlobeAsync(client, $"{BoxQuery(box)}&{window}&media={media}");
+
+            Assert.Equal(
+                counts.Clusters.Sum(cluster => cluster.Count),
+                view.Moments.Count);
+
+            Assert.False(view.Truncated);
+        }
+    }
+
+    [Fact]
+    public async Task AFilteredCentroidIsThePlacesPublishedPointAndNotItsCapture()
+    {
+        // **The privacy argument of this part, asserted rather than reasoned.** Narrow a window
+        // until one Moment survives and a cell's centroid is exactly one place's published point -
+        // at a zoom where the point query refuses the box outright. That is a disclosure and not a
+        // leak: the point is what the point query returns for that place anyway, and the protection
+        // is the kilometre of offset, which no question asked here changes.
+        //
+        // It is only safe because the offset is keyed on the place (D-72). Under A-02 as first
+        // written, a window that isolates one Moment at a time would have yielded a fresh
+        // independent sample of the same truth per request, and this very query would have averaged
+        // them towards the capture on the observer's behalf.
+        var client = await ArrangeSignedInClientAsync();
+        var (latitude, longitude) = SomewhereOfItsOwn();
+        var at = SomeTimeOfItsOwn();
+
+        // Two places, about 2 km apart, so each gets its own anchor and its own published point
+        // (D-49's hundred-metre radius).
+        //
+        // **One tick apart in time, not an hour.** This is the one test here that asserts an exact
+        // count over a box twelve degrees wide, so its window has to hold these two captures and
+        // nothing else that has ever been captured. A window an hour wide is one another run could
+        // land in - five filter captures a run, scattered over a year, in a database that persists -
+        // and the odds grow with every run. A window two ticks wide cannot be collided with.
+        var near = await CaptureAsync(client, latitude, longitude, "public", NewMarker(), at);
+
+        var far = await CaptureAsync(
+            client,
+            latitude + 0.02,
+            longitude,
+            "public",
+            NewMarker(),
+            at.AddTicks(1));
+
+        var nearPoint = await ReadPublishedPointAsync(near.ClientMomentId);
+        var farPoint = await ReadPublishedPointAsync(far.ClientMomentId);
+
+        // Twelve degrees: wider than the point query will accept on either axis, which is the whole
+        // point of the test. The window keeps every other Moment ever captured out of it.
+        var wide = GlobeBounds.Create(
+            latitude - 6,
+            latitude + 6,
+            longitude - 6,
+            longitude + 6);
+
+        var refusal = await client.GetAsync(
+            $"/api/v1/globe/moments?{BoxQuery(wide)}&capturedAfter={When(at)}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, refusal.StatusCode);
+
+        var both = await ClustersAsync(
+            client,
+            $"{ClusterQuery(wide, 4)}&capturedAfter={When(at)}&capturedBefore={When(at.AddTicks(1))}");
+
+        Assert.Equal(2, both.Clusters.Sum(cluster => cluster.Count));
+
+        // Narrowed to the first capture alone. One row, so one cell, whatever the lattice does with
+        // two points twelve degrees of box apart.
+        var alone = await ClustersAsync(
+            client,
+            $"{ClusterQuery(wide, 4)}&capturedAfter={When(at)}&capturedBefore={When(at)}");
+
+        var cluster = Assert.Single(alone.Clusters);
+
+        Assert.Equal(1, cluster.Count);
+
+        // The centroid of one published point is that published point, to the precision it is
+        // published at.
+        Assert.Equal(nearPoint.Latitude, cluster.Latitude, 3);
+        Assert.Equal(nearPoint.Longitude, cluster.Longitude, 3);
+
+        // And it is the approximation rather than the capture. Both halves matter: a store that
+        // filtered or averaged the real column would land on the capture, and would pass every
+        // other assertion in this test.
+        var error = Geo.DistanceMeters(latitude, longitude, cluster.Latitude, cluster.Longitude);
+
+        Assert.True(error > 1, $"A filtered centroid gave away the capture - only {error:F1} m out.");
+        Assert.True(
+            error <= PublicLocationProjector.MaxPublishedErrorMeters,
+            $"A filtered centroid was {error:F0} m from the capture.");
+
+        // The other place is not in the window, so nothing about it is in this answer.
+        Assert.NotEqual(farPoint.Latitude, cluster.Latitude, 3);
+    }
+
+    [Theory]
+    [InlineData("moments", "")]
+    [InlineData("clusters", "&zoom=8")]
+    public async Task AWindowGivenTheWrongWayRoundIsRefusedOnBothEndpoints(
+        string endpoint,
+        string extra)
+    {
+        // **Refused rather than answered with an empty list**, which is where this differs from the
+        // journey list deliberately. An empty Globe is a claim about everybody else: it says nothing
+        // has been shared publicly in this part of the world. Answering a question nobody asked with
+        // a confident nothing is the failure this whole surface carries a truncation flag to avoid.
+        var client = await ArrangeSignedInClientAsync();
+        var at = SomeTimeOfItsOwn();
+
+        var response = await client.GetAsync(
+            $"/api/v1/globe/{endpoint}?south=0&north=1&west=0&east=1{extra}" +
+            $"&capturedAfter={When(at)}&capturedBefore={When(at.AddTicks(-1))}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var payload = await response.Content.ReadAsStringAsync();
+
+        Assert.Contains("before its start", payload, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("moments", "")]
+    [InlineData("clusters", "&zoom=8")]
+    public async Task AMediaFilterNobodyDefinedIsRefusedWithTheUsualEnvelope(
+        string endpoint,
+        string extra)
+    {
+        // Refused by the model binder rather than by any code in the controller, which is why it is
+        // worth a test: the envelope has to be the product's own even on the paths application code
+        // never reaches.
+        var client = await ArrangeSignedInClientAsync();
+
+        var response = await client.GetAsync(
+            $"/api/v1/globe/{endpoint}?south=0&north=1&west=0&east=1{extra}&media=everything");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var error = await response.Content.ReadFromJsonAsync<ApiErrorResponse>(JsonOptions);
+
+        Assert.Equal(ErrorCodes.ValidationFailed, error!.Error.Code);
+    }
+
+    [Fact]
+    public async Task AFilterDoesNotWidenTheBoxTheMomentQueryAccepts()
+    {
+        // The same rule the service test states, over HTTP, because this is the one a client could
+        // try: "the box is too wide, but I only want one second of it". A limit that gave way to a
+        // narrow enough filter would make the refusal a function of the data, and probing for the
+        // filter that is accepted would be a way of measuring how busy a box is.
+        var client = await ArrangeSignedInClientAsync();
+        var at = SomeTimeOfItsOwn();
+
+        var response = await client.GetAsync(
+            "/api/v1/globe/moments?south=0&north=11&west=0&east=1" +
+            $"&capturedAfter={When(at)}&capturedBefore={When(at)}&media=videos");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var payload = await response.Content.ReadAsStringAsync();
+
+        Assert.Contains("Zoom in", payload, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheFiltersArePublishedInTheOpenApiDocument()
+    {
+        var document = await factory.CreateClient().GetStringAsync("/openapi/v1.json");
+
+        Assert.Contains("capturedAfter", document, StringComparison.Ordinal);
+        Assert.Contains("capturedBefore", document, StringComparison.Ordinal);
+        Assert.Contains("GlobeMediaFilterDto", document, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheFiveMediaFiltersAreOneSetOnTheWireAndInTheDomain()
+    {
+        // Two enums with the same members, declared apart so renaming a domain member is not a
+        // breaking change to a URL. Pinned by name and by value, because the pairing in the
+        // controller is a switch somebody could extend on one side only.
+        Assert.Equal(
+            Enum.GetNames<PublicMediaFilter>(),
+            Enum.GetNames<GlobeMediaFilterDto>());
+
+        Assert.Equal(
+            Enum.GetValues<PublicMediaFilter>().Select(value => (int)value),
+            Enum.GetValues<GlobeMediaFilterDto>().Select(value => (int)value));
     }
 }

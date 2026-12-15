@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:moment_path/features/globe/data/globe_api.dart';
 import 'package:moment_path/features/globe/domain/globe_area.dart';
+import 'package:moment_path/features/globe/domain/globe_filter.dart';
 import 'package:moment_path/features/globe/domain/globe_models.dart';
 
 /// A [GlobeApi] that answers from memory.
@@ -10,10 +11,12 @@ import 'package:moment_path/features/globe/domain/globe_models.dart';
 /// Subclassed rather than hidden behind a new interface, following the journey doubles: the real
 /// class is a thin wrapper over Dio with no logic worth re-stating.
 ///
-/// It records **which query was asked, in order**, which is the thing most of these tests are
-/// really about. The rule the app is held to is that it asks for counts first and only asks for
-/// Moments once the counts say the answer will be complete - and the only way to check that is to
-/// see what was asked and what was not.
+/// It records **which query was asked, in order, and with what filter**, which is the thing most of
+/// these tests are really about. The rule the app is held to is that it asks for counts first and
+/// only asks for Moments once the counts say the answer will be complete - and the only way to check
+/// that is to see what was asked and what was not. The filter is recorded for the second half of the
+/// same rule: the two questions have to be the same question, which means the same resolved filter
+/// on both and not merely the same choice behind them.
 class FakeGlobeApi extends GlobeApi {
   FakeGlobeApi() : super(Dio());
 
@@ -23,9 +26,9 @@ class FakeGlobeApi extends GlobeApi {
   /// What [listMoments] returns, whatever it is asked.
   GlobeMoments moments = GlobeMoments.empty;
 
-  final List<({GlobeArea area, int zoom})> clusterCalls = [];
+  final List<({GlobeArea area, int zoom, ResolvedGlobeFilter filter})> clusterCalls = [];
 
-  final List<GlobeArea> momentCalls = [];
+  final List<({GlobeArea area, ResolvedGlobeFilter filter})> momentCalls = [];
 
   Object? clusterFailure;
   Object? momentFailure;
@@ -40,9 +43,10 @@ class FakeGlobeApi extends GlobeApi {
   Future<GlobeClusters> listClusters({
     required GlobeArea area,
     required int zoom,
+    ResolvedGlobeFilter filter = ResolvedGlobeFilter.none,
     CancelToken? cancelToken,
   }) async {
-    clusterCalls.add((area: area, zoom: zoom));
+    clusterCalls.add((area: area, zoom: zoom, filter: filter));
 
     if (clusterGate case final gate?) {
       await gate.future;
@@ -58,9 +62,10 @@ class FakeGlobeApi extends GlobeApi {
   @override
   Future<GlobeMoments> listMoments({
     required GlobeArea area,
+    ResolvedGlobeFilter filter = ResolvedGlobeFilter.none,
     CancelToken? cancelToken,
   }) async {
-    momentCalls.add(area);
+    momentCalls.add((area: area, filter: filter));
 
     if (momentFailure case final failure?) {
       throw failure;

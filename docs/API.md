@@ -1,6 +1,6 @@
 # Moment Path — API Conventions
 
-Last updated 2026-12-14 (Phase 8, part 7). Conventions established here apply to every endpoint added
+Last updated 2026-12-15 (Phase 8, part 8). Conventions established here apply to every endpoint added
 in later phases.
 
 ## 1. Versioning
@@ -134,8 +134,8 @@ development accommodations that must be revisited before any real deployment.
 | GET | `/api/v1/journeys` | bearer | The owner's journeys, newest first. `?limit=` clamped to 1–100; `?from=`/`?to=` narrow to journeys **overlapping** that window |
 | GET | `/api/v1/journeys/{clientJourneyId}` | bearer | One journey with its tracking gaps |
 | GET | `/api/v1/journeys/{clientJourneyId}/route` | bearer | The journey as drawable geometry: segments, gaps and authoritative statistics. `?simplifyToleranceMeters=` thins the geometry for drawing only |
-| GET | `/api/v1/globe/moments` | bearer | Public Moments whose place falls inside `?south=&north=&west=&east=`, newest capture first. The only endpoints here not scoped to the caller |
-| GET | `/api/v1/globe/clusters` | bearer | How many public Moments are in each cell of `?zoom=` over `?south=&north=&west=&east=`, with each cell's centroid. Any box, including the whole world |
+| GET | `/api/v1/globe/moments` | bearer | Public Moments whose place falls inside `?south=&north=&west=&east=`, newest capture first, optionally narrowed by `?capturedAfter=&capturedBefore=&media=`. The only endpoints here not scoped to the caller |
+| GET | `/api/v1/globe/clusters` | bearer | How many public Moments are in each cell of `?zoom=` over `?south=&north=&west=&east=`, with each cell's centroid. Any box, including the whole world. Takes the same three filter parameters |
 
 **This table is behind.** The Phase 5 Moment routes (`/api/v1/moments` and its children) are
 implemented, tested and absent from it; they are described in `PROJECT_PROGRESS.md` and in
@@ -208,6 +208,38 @@ cell indices, which are a key that stays the same between requests at one zoom.
 
 Neither endpoint's response has any field for an exact coordinate, for an accuracy or mocked flag,
 for an author, or for a route to the media. See D-74 and D-75 for why each absence is load-bearing.
+
+### Both Globe endpoints take the same three filters, and that is a requirement
+
+`capturedAfter`, `capturedBefore` and `media` narrow what is in the box (G-01, D-79). All three are
+optional; **both window edges are inclusive**, as the box is on all four sides, so a Moment captured
+exactly on a boundary appears in both adjacent windows rather than falling between them. `media` is
+one of `any`, `withMedia`, `photos`, `videos` or `textOnly`, bound by name and case-insensitively;
+anything else is a 400 from the model binder with the usual envelope. A window whose end is before its
+start is refused rather than answered with an empty list - on this surface an empty answer is a claim
+about everybody else, so answering a question nobody asked with a confident nothing is the failure the
+`truncated` flag exists to avoid, wearing different clothes.
+
+**A client must send the same filter to both endpoints for one view.** The counts are counts of
+exactly the Moments the other endpoint would name for the same filter, and the whole counts-first
+protocol below rests on that: filter one and not the other and you decide whether an answer will be
+complete from a number that counts something else. The server applies one predicate to both queries,
+so the only way to break the pairing is from the client.
+
+**A filter does not raise either limit.** A box too wide for `/globe/moments` is refused however
+narrow the window, and a lattice over the cell cap is refused likewise. A refusal is about the shape
+of the question and never about what the answer would have been - a limit that gave way to a narrow
+enough filter would let a client measure how busy a box is by probing for the filter that is
+accepted. A filtered view also truncates on the same hundred, and reports it the same way.
+
+**Timestamps: send UTC with a `Z`.** The round-trip form of an offset time ends in `+00:00`, and a
+bare `+` in a query string decodes to a space, so the value arrives unparseable and the request is a
+400 that looks like a correct request being refused. Escape the `+` or, better, send `Z`.
+
+No filter here touches a coordinate, and none may. A rectangle is a question about a position and is
+tested against the published point for that reason (D-74); capture time and media kind are not
+positions, which is why they need no equivalent protection - see D-79 for the full argument, including
+why filtering is safe only because the published point is keyed on the place (D-72).
 
 **How a client is expected to use the pair** (D-76, as the Flutter app does since 2026-12-14): ask
 `/globe/clusters` first, always, and ask `/globe/moments` only when the cluster totals say the answer

@@ -67,6 +67,13 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
     /// there are forty thousand, which is a map that lies. A wide view is what
     /// <see cref="Clusters"/> is for.
     /// </para>
+    /// <para>
+    /// <c>capturedAfter</c>, <c>capturedBefore</c> and <c>media</c> narrow what is in the box
+    /// (G-01). Every one of them is optional, both window edges are inclusive, and either may be
+    /// given alone. <strong>A filter does not raise the span limit or the cap</strong>: the box is
+    /// refused or truncated on exactly the terms it would be unfiltered, for the reasons
+    /// <see cref="GlobeService"/> gives.
+    /// </para>
     /// </remarks>
     [HttpGet("moments")]
     [ProducesResponseType<GlobeMomentsResponse>(StatusCodes.Status200OK)]
@@ -77,6 +84,9 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
         [FromQuery] double north,
         [FromQuery] double west,
         [FromQuery] double east,
+        [FromQuery] DateTimeOffset? capturedAfter,
+        [FromQuery] DateTimeOffset? capturedBefore,
+        [FromQuery] GlobeMediaFilterDto? media,
         CancellationToken cancellationToken)
     {
         GlobeView view;
@@ -90,6 +100,7 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
             // bad request by mistake.
             view = await globe.ListAsync(
                 GlobeBounds.Create(south, north, west, east),
+                ToFilter(capturedAfter, capturedBefore, media),
                 cancellationToken);
         }
         catch (DomainException exception)
@@ -139,6 +150,18 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
     /// accepts is one this endpoint can also answer, at some zoom, and every box it refuses is one
     /// this endpoint can answer. There is no view a client can want that neither serves.
     /// </para>
+    /// <para>
+    /// <strong>It takes the same three filter parameters as <see cref="Moments"/>, and it has to.</strong>
+    /// A client that asked for counts unfiltered and then for Moments filtered would be deciding
+    /// whether an answer will be complete from a number that counts something else. The counts
+    /// returned here are counts of exactly the Moments that endpoint would name for the same filter.
+    /// </para>
+    /// <para>
+    /// A filtered count is still complete, and the promise above is unchanged: filtering removes rows
+    /// before they are grouped, so every cell with anything matching in it is still returned, and a
+    /// cell whose Moments were all filtered out is absent rather than present with a zero - the same
+    /// treatment an empty ocean gets, for the same reason.
+    /// </para>
     /// </remarks>
     [HttpGet("clusters")]
     [ProducesResponseType<GlobeClustersResponse>(StatusCodes.Status200OK)]
@@ -150,6 +173,9 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
         [FromQuery] double west,
         [FromQuery] double east,
         [FromQuery] int zoom,
+        [FromQuery] DateTimeOffset? capturedAfter,
+        [FromQuery] DateTimeOffset? capturedBefore,
+        [FromQuery] GlobeMediaFilterDto? media,
         CancellationToken cancellationToken)
     {
         GlobeClusterView view;
@@ -159,6 +185,7 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
             view = await globe.ClusterAsync(
                 GlobeGrid.AtZoom(zoom),
                 GlobeBounds.Create(south, north, west, east),
+                ToFilter(capturedAfter, capturedBefore, media),
                 cancellationToken);
         }
         catch (DomainException exception)
@@ -183,6 +210,44 @@ public sealed class GlobeController(GlobeService globe) : ControllerBase
                     cluster.Cell.West,
                     cluster.Cell.East)))]));
     }
+
+    /// <summary>Reads the two filter parameters both endpoints take, identically.</summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>One method, so the two endpoints cannot read the same query string differently.</strong>
+    /// The client asks for counts and then for the Moments behind them, and those two requests have to
+    /// mean the same thing - a filter parsed one way here and another way there would make a complete
+    /// cluster count the wrong denominator for the list drawn from it. The store guarantees the two
+    /// queries apply one predicate; this guarantees they are given one filter to apply.
+    /// </para>
+    /// <para>
+    /// An omitted <c>media</c> is <see cref="PublicMediaFilter.Any"/> rather than a refusal, because
+    /// every parameter here is optional and the unfiltered view is the view Globe opens on. An
+    /// omitted window is no window: not "since the beginning of time", which would be the same answer
+    /// expressed as a predicate the database has to evaluate.
+    /// </para>
+    /// <para>
+    /// A window given the wrong way round throws, and the <c>catch</c> around the call reports it as
+    /// a bad request with the domain's own sentence. That is why this is called inside the try rather
+    /// than before it, alongside the bounds, whose constructor refuses on the same terms.
+    /// </para>
+    /// </remarks>
+    private static GlobeFilter ToFilter(
+        DateTimeOffset? capturedAfter,
+        DateTimeOffset? capturedBefore,
+        GlobeMediaFilterDto? media) =>
+        GlobeFilter.Create(
+            capturedAfter,
+            capturedBefore,
+            media switch
+            {
+                GlobeMediaFilterDto.WithMedia => PublicMediaFilter.WithMedia,
+                GlobeMediaFilterDto.Photos => PublicMediaFilter.Photos,
+                GlobeMediaFilterDto.Videos => PublicMediaFilter.Videos,
+                GlobeMediaFilterDto.TextOnly => PublicMediaFilter.TextOnly,
+                GlobeMediaFilterDto.Any or null => PublicMediaFilter.Any,
+                _ => throw new ArgumentOutOfRangeException(nameof(media), media, null),
+            });
 
     /// <summary>
     /// The same published names the owner's own surface uses, so one kind is one word everywhere.

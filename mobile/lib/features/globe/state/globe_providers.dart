@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/globe_api.dart';
 import '../domain/globe_area.dart';
+import '../domain/globe_filter.dart';
 import '../domain/globe_lattice.dart';
 import '../domain/globe_models.dart';
 
@@ -15,16 +16,25 @@ import '../domain/globe_models.dart';
 /// places is empty" would be indistinguishable from "this area is quiet", and the map would have no
 /// way to know which it was looking at.
 sealed class GlobeView {
-  const GlobeView({required this.area});
+  const GlobeView({required this.area, required this.filter});
 
   /// The area the answer is about, which is not necessarily the area the camera is on now.
   final GlobeArea area;
+
+  /// The filter the answer is about, which is likewise not necessarily the one set now.
+  ///
+  /// Carried for the same reason the area is: an answer that arrives after the user has changed
+  /// something is an answer about what they asked for, and the screen has to be able to say so.
+  /// **It is what makes an empty view legible** - "nothing here" and "nothing here in the past day"
+  /// are different statements, and only one of them is a claim about the world.
+  final GlobeFilter filter;
 }
 
 /// Counts per cell: the answer for any view too wide or too busy to name Moment by Moment.
 class GlobeCountsView extends GlobeView {
   const GlobeCountsView({
     required super.area,
+    required super.filter,
     required this.clusters,
     required this.reason,
   });
@@ -39,7 +49,11 @@ class GlobeCountsView extends GlobeView {
 
 /// The Moments themselves, grouped into the places they were published at.
 class GlobePlacesView extends GlobeView {
-  const GlobePlacesView({required super.area, required this.places});
+  const GlobePlacesView({
+    required super.area,
+    required super.filter,
+    required this.places,
+  });
 
   final List<PublicPlace> places;
 
@@ -139,6 +153,42 @@ final globeAreaProvider = NotifierProvider<GlobeAreaSelection, GlobeArea?>(
   GlobeAreaSelection.new,
 );
 
+/// What the user has asked Globe to show: a window, a kind of media, or neither.
+///
+/// **Kept alive rather than auto-disposed, so the choice survives leaving the tab.** Part 6 made the
+/// Moment/Path view choice widget state on the argument that state outliving its screen surprises a
+/// user who comes back - and the rule behind that argument is not "state must not outlive the
+/// screen" but *state the user cannot see must not*. A filter is visible: the chips name it on every
+/// frame, and the status strip repeats it whenever the result is empty. Coming back to a map that
+/// still says "Past week" is being reminded, not surprised.
+///
+/// It holds the user's choice and not a request. The window is relative - see `GlobeFilter.resolve`
+/// - so turning it into the instants a request carries happens per fetch, in the provider below.
+class GlobeFilterSelection extends Notifier<GlobeFilter> {
+  @override
+  GlobeFilter build() => GlobeFilter.none;
+
+  void window(GlobeWindow window) => state = state.copyWith(window: window);
+
+  void media(GlobeMediaChoice media) => state = state.copyWith(media: media);
+
+  void clear() => state = GlobeFilter.none;
+}
+
+final globeFilterProvider = NotifierProvider<GlobeFilterSelection, GlobeFilter>(
+  GlobeFilterSelection.new,
+);
+
+/// Where the view below reads "now" from, so a test can hold it still.
+///
+/// The app's usual shape for this is an optional `now` parameter defaulting to `DateTime.now()`,
+/// which a provider cannot take. A provider instead, for one specific reason: the property worth
+/// testing is that the window is resolved **once** per fetch, and the only way to fail that
+/// deterministically is a clock that gives a different answer the second time it is asked. With
+/// `DateTime.now()` the two answers would differ by microseconds, which is a test that passes by
+/// luck on a fast machine and proves nothing.
+final globeClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
 /// What to draw for the current area.
 ///
 /// **The query the app asks is decided by the answer to a cheaper one, not by the zoom level.** The
@@ -158,6 +208,13 @@ final globeAreaProvider = NotifierProvider<GlobeAreaSelection, GlobeArea?>(
 /// and the Moment view is only ever asked for when it is expected to be complete - and if the server
 /// says otherwise with `truncated`, the counts are drawn instead. There is no state in which this
 /// screen shows some of the Moments in an area as though they were all of them.
+///
+/// **The filter is what makes that promise harder to keep, and is why it is resolved once below.**
+/// The promise rests on the count and the list being about the same Moments; a filter is a second
+/// thing both requests have to agree about, and a relative window resolved twice would make them
+/// disagree by the width of one round trip. The server applies one predicate to both queries, so the
+/// only way to break the pairing from here is to send two different filters - which is a mistake
+/// this provider is written to make impossible rather than unlikely.
 /// What Globe is showing for the area the camera is on.
 ///
 /// The `retry` that returns no delay turns off Riverpod's own exponential retry - passing `null`
@@ -176,6 +233,15 @@ final globeViewProvider = FutureProvider.autoDispose<GlobeView?>(
       return null;
     }
 
+    final filter = ref.watch(globeFilterProvider);
+
+    // **Resolved once, here, and handed to both calls.** "The past week" is a different week every
+    // second: resolved inside each call, the Moment request's floor would be a few hundred
+    // milliseconds later than the count request's, so the app would decide "these 98 will fit" from
+    // one set of Moments and then draw a slightly different one. Resolved per fetch rather than when
+    // the chip was tapped, so a map left open for an hour still asks about the hour that just ended.
+    final resolved = filter.resolve(ref.watch(globeClockProvider)());
+
     final api = ref.watch(globeApiProvider);
 
     // Cancelled when the provider is disposed, which is what happens the moment the camera settles
@@ -189,12 +255,14 @@ final globeViewProvider = FutureProvider.autoDispose<GlobeView?>(
     final clusters = await api.listClusters(
       area: area,
       zoom: zoom,
+      filter: resolved,
       cancelToken: cancel,
     );
 
     if (!area.fitsPointQuery) {
       return GlobeCountsView(
         area: area,
+        filter: filter,
         clusters: clusters,
         reason: GlobeCountsReason.areaTooWide,
       );
@@ -203,16 +271,22 @@ final globeViewProvider = FutureProvider.autoDispose<GlobeView?>(
     if (clusters.totalCount > GlobeLattice.pointQueryMaxMoments) {
       return GlobeCountsView(
         area: area,
+        filter: filter,
         clusters: clusters,
         reason: GlobeCountsReason.tooManyMoments,
       );
     }
 
-    final moments = await api.listMoments(area: area, cancelToken: cancel);
+    final moments = await api.listMoments(
+      area: area,
+      filter: resolved,
+      cancelToken: cancel,
+    );
 
     if (moments.truncated) {
       return GlobeCountsView(
         area: area,
+        filter: filter,
         clusters: clusters,
         reason: GlobeCountsReason.answerWasTruncated,
       );
@@ -220,6 +294,7 @@ final globeViewProvider = FutureProvider.autoDispose<GlobeView?>(
 
     return GlobePlacesView(
       area: area,
+      filter: filter,
       places: PublicPlace.group(moments.moments),
     );
   },

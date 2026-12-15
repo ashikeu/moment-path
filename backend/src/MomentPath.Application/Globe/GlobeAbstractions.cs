@@ -125,16 +125,23 @@ public interface IGlobeStore
     /// <summary>
     /// Public Moments whose place's published point lies within the bounds, newest capture first.
     /// </summary>
+    /// <param name="filter">
+    /// What else the request wants: a capture window, a kind of media, or neither. Must be the same
+    /// filter the cluster query was given for the same view, which the store guarantees by building
+    /// both from one predicate.
+    /// </param>
     /// <param name="limit">
     /// The most to return. The caller asks for one more than it wants, so that a full page is
     /// distinguishable from a page that happens to be exactly full.
     /// </param>
     /// <remarks>
-    /// The filter is on the published point and on nothing else about the location. In particular
-    /// it never touches <c>MomentLocation.Latitude</c>, which is the real one.
+    /// The spatial filter is on the published point and on nothing else about the location. In
+    /// particular it never touches <c>MomentLocation.Latitude</c>, which is the real one, and no
+    /// filter added to <see cref="GlobeFilter"/> may ever be read from there either.
     /// </remarks>
     Task<IReadOnlyList<PublicMoment>> ListInBoundsAsync(
         GlobeBounds bounds,
+        GlobeFilter filter,
         int limit,
         CancellationToken cancellationToken);
 
@@ -162,5 +169,6 @@ public interface IGlobeStore
     Task<IReadOnlyList<MomentCluster>> ListClustersAsync(
         GlobeGrid grid,
         GlobeBounds bounds,
+        GlobeFilter filter,
         CancellationToken cancellationToken);
 }

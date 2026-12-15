@@ -34,6 +34,39 @@ public sealed record PublicMomentResponse(
     bool HasMedia,
     MomentMediaKindDto? MediaKind);
 
+/// <summary>Which public Moments a Globe request wants, by the file attached to them (G-01).</summary>
+/// <remarks>
+/// <para>
+/// A request parameter rather than a response field - the only one of its kind on this surface so
+/// far - so the wire names are what a client sends rather than what it reads. Bound from the query
+/// string case-insensitively by name, so <c>media=withMedia</c> and <c>media=WithMedia</c> are the
+/// same request and <c>media=anything-else</c> is a 400 with the usual envelope, from the model
+/// binder rather than from any code here.
+/// </para>
+/// <para>
+/// Declared separately from the domain's <c>PublicMediaFilter</c> for the reason every other DTO
+/// here is: the names are published, so renaming a domain member must not be a breaking change to a
+/// URL somebody has in a bookmark.
+/// </para>
+/// </remarks>
+public enum GlobeMediaFilterDto
+{
+    /// <summary>Every public Moment, whatever is attached. What a request that omits it gets.</summary>
+    Any = 0,
+
+    /// <summary>Only Moments with a file, of either kind.</summary>
+    WithMedia = 1,
+
+    /// <summary>Only Moments with a photograph.</summary>
+    Photos = 2,
+
+    /// <summary>Only Moments with a video.</summary>
+    Videos = 3,
+
+    /// <summary>Only Moments with no file at all.</summary>
+    TextOnly = 4,
+}
+
 /// <summary>The public Moments in a requested area.</summary>
 /// <param name="Truncated">
 /// True when more public Moments lie in the bounds than were returned, so the client knows the view

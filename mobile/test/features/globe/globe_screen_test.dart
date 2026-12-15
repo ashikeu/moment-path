@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/core/network/api_failure.dart';
 import 'package:moment_path/features/globe/data/globe_api.dart';
 import 'package:moment_path/features/globe/domain/globe_area.dart';
+import 'package:moment_path/features/globe/domain/globe_filter.dart';
 import 'package:moment_path/features/globe/domain/globe_lattice.dart';
 import 'package:moment_path/features/globe/domain/globe_models.dart';
 import 'package:moment_path/features/globe/presentation/globe_screen.dart';
@@ -30,16 +31,27 @@ void main() {
   /// its own camera as soon as it has laid out and would overwrite anything set beforehand. Opening
   /// the screen at an area is the real path and the one a future link into Globe would take.
   ///
+  late ProviderContainer container;
+
   Future<void> pumpScreen(
     WidgetTester tester,
     FakeGlobeApi api, {
     GlobeArea at = narrow,
+    GlobeFilter filter = GlobeFilter.none,
   }) async {
-    final container = ProviderContainer(
+    container = ProviderContainer(
       overrides: [globeApiProvider.overrideWithValue(api)],
     );
 
     addTearDown(container.dispose);
+
+    // Set before the first frame, so the view's first fetch is the filtered one: a filter applied
+    // afterwards would test the refetch path instead, which has its own test in the providers.
+    if (!filter.isUnfiltered) {
+      container.read(globeFilterProvider.notifier)
+        ..window(filter.window)
+        ..media(filter.media);
+    }
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -138,6 +150,191 @@ void main() {
         find.textContaining('always approximated, never exact'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('the filter chips', () {
+    testWidgets('they say what is being asked for, including when nothing is', (tester) async {
+      // **The chips are what let the filter live in a provider that outlives this screen.** The
+      // rule is not that state must not outlive its screen but that state the user cannot see must
+      // not, and this is the seeing - so an unfiltered map says "Any time" rather than nothing.
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      await pumpScreen(tester, api);
+
+      expect(find.text('Any time'), findsOneWidget);
+      expect(find.text('Anything'), findsOneWidget);
+    });
+
+    testWidgets('choosing a window asks the server again with it', (tester) async {
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      await pumpScreen(tester, api);
+
+      expect(api.clusterCalls.single.filter.capturedAfter, isNull);
+
+      await tester.tap(find.text('Any time'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Past week').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Past week'), findsOneWidget);
+      expect(api.clusterCalls.last.filter.capturedAfter, isNotNull);
+    });
+
+    testWidgets('choosing a kind of media asks the server again with it', (tester) async {
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      await pumpScreen(tester, api);
+
+      await tester.tap(find.text('Anything'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Videos').last);
+      await tester.pumpAndSettle();
+
+      expect(api.clusterCalls.last.filter.media, GlobeMediaChoice.videos);
+      expect(api.momentCalls.last.filter.media, GlobeMediaChoice.videos);
+    });
+
+    testWidgets('there is nothing to clear until something is filtered', (tester) async {
+      // A permanent clear button on an unfiltered map is a control that does nothing, which is
+      // worse than no control at all.
+      //
+      // One screen per test, here and below. Pumping a second GlobeScreen over the first leaves a
+      // Riverpod dispose timer pending at the end of the test, which is a real timer doing its job
+      // rather than a leak - the same trap part 6 hit with the drift stream's close timer.
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      await pumpScreen(tester, api);
+
+      expect(find.byIcon(Icons.filter_alt_off_outlined), findsNothing);
+    });
+
+    testWidgets('clearing puts the map back to everything, in one tap', (tester) async {
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      await pumpScreen(
+        tester,
+        api,
+        filter: const GlobeFilter(
+          window: GlobeWindow.pastDay,
+          media: GlobeMediaChoice.photos,
+        ),
+      );
+
+      expect(find.byIcon(Icons.filter_alt_off_outlined), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.filter_alt_off_outlined));
+      await tester.pumpAndSettle();
+
+      // Both halves at once: two chips to put back one at a time is the reason this control exists.
+      expect(container.read(globeFilterProvider), GlobeFilter.none);
+      expect(find.text('Any time'), findsOneWidget);
+      expect(find.text('Anything'), findsOneWidget);
+      expect(api.clusterCalls.last.filter.queryParameters, isEmpty);
+    });
+
+    testWidgets('with no connection there are no chips either', (tester) async {
+      // The one state where they would control nothing: no tiles, no Moments, nothing to filter.
+      final api = FakeGlobeApi()
+        ..clusterFailure = const ApiFailure(
+          kind: ApiFailureKind.network,
+          code: 'network',
+          message: 'no route',
+        );
+
+      await pumpScreen(tester, api);
+
+      expect(find.text('Any time'), findsNothing);
+    });
+  });
+
+  group('what an empty view is allowed to claim', () {
+    testWidgets('an empty filtered view says nothing matches, not that nothing is here',
+        (tester) async {
+      // **The honesty rule of this part.** "No public Moments here" is a claim about the world, and
+      // it is false the instant anything is being filtered out - somebody may well have shared
+      // something here last year. The way out differs too: the filter, not the zoom.
+      final api = FakeGlobeApi()
+        ..clusters = GlobeClusters.empty
+        ..moments = GlobeMoments.empty;
+
+      await pumpScreen(
+        tester,
+        api,
+        filter: const GlobeFilter(window: GlobeWindow.pastWeek),
+      );
+
+      expect(find.textContaining('match'), findsOneWidget);
+      expect(find.textContaining('past week'), findsOneWidget);
+      expect(find.textContaining('Change the filters'), findsOneWidget);
+
+      // And it must not tell the user to zoom out, which would send them looking for Moments that
+      // the filter would hide wherever they went.
+      expect(find.textContaining('Zoom out'), findsNothing);
+    });
+
+    testWidgets('an empty filtered wide view names the filter rather than the world',
+        (tester) async {
+      final api = FakeGlobeApi()..clusters = GlobeClusters.empty;
+
+      await pumpScreen(
+        tester,
+        api,
+        at: GlobeArea.world,
+        filter: const GlobeFilter(media: GlobeMediaChoice.videos),
+      );
+
+      expect(find.textContaining('match'), findsOneWidget);
+      expect(find.textContaining('videos'), findsOneWidget);
+
+      // The unfiltered sentence is a claim nothing in a filtered view can support.
+      expect(
+        find.textContaining('shared publicly in this part of the world yet'),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a filtered view that found something says the figures are filtered',
+        (tester) async {
+      // So a count a user screenshots or quotes carries the condition it was counted under.
+      final api = FakeGlobeApi()
+        ..clusters = clustersOf(3)
+        ..moments = momentsAtOnePlace(3);
+
+      await pumpScreen(
+        tester,
+        api,
+        filter: const GlobeFilter(window: GlobeWindow.pastMonth),
+      );
+
+      expect(find.textContaining('filtered'), findsOneWidget);
+    });
+
+    testWidgets('an unfiltered empty view still says what it always said', (tester) async {
+      // The regression guard on the pair above: the original sentence is right when nothing is
+      // being left out, and these two cases have to stay distinguishable.
+      final api = FakeGlobeApi()
+        ..clusters = GlobeClusters.empty
+        ..moments = GlobeMoments.empty;
+
+      await pumpScreen(tester, api);
+
+      expect(find.textContaining('No public Moments here'), findsOneWidget);
+      expect(find.textContaining('Zoom out'), findsOneWidget);
+      expect(find.textContaining('match'), findsNothing);
     });
   });
 

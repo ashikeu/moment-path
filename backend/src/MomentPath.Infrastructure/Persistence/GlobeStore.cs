@@ -40,10 +40,11 @@ public sealed class GlobeStore(MomentPathDbContext context) : IGlobeStore
 {
     public async Task<IReadOnlyList<PublicMoment>> ListInBoundsAsync(
         GlobeBounds bounds,
+        GlobeFilter filter,
         int limit,
         CancellationToken cancellationToken)
     {
-        return await PublicMomentsIn(bounds)
+        return await PublicMomentsIn(bounds, filter)
             // Newest capture first, then the identifier, so a dense area returns the same rows in
             // the same order on every read. Without the tiebreak a truncated view would reshuffle
             // between requests and a map would flicker.
@@ -68,6 +69,7 @@ public sealed class GlobeStore(MomentPathDbContext context) : IGlobeStore
     public async Task<IReadOnlyList<MomentCluster>> ListClustersAsync(
         GlobeGrid grid,
         GlobeBounds bounds,
+        GlobeFilter filter,
         CancellationToken cancellationToken)
     {
         var size = grid.CellSizeDegrees;
@@ -90,7 +92,7 @@ public sealed class GlobeStore(MomentPathDbContext context) : IGlobeStore
         // computation stays exact decimal arithmetic. One literal per zoom level is also one plan
         // per zoom level, which is 18 of them and each one better specified than a parameterised
         // plan would be.
-        var cells = await PublicMomentsIn(bounds)
+        var cells = await PublicMomentsIn(bounds, filter)
             .GroupBy(moment => new
             {
                 Column = (int)Math.Floor(
@@ -138,14 +140,25 @@ public sealed class GlobeStore(MomentPathDbContext context) : IGlobeStore
     }
 
     /// <summary>
-    /// The public Moments whose place's published point is inside the bounds, and nothing else.
+    /// The public Moments whose place's published point is inside the bounds and which match the
+    /// request's filter, and nothing else.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Shared by both queries deliberately: the privacy-critical predicate exists once, so a review
     /// of it is a review of the whole surface, and a future third query inherits it rather than
     /// reimplementing it slightly differently.
+    /// </para>
+    /// <para>
+    /// <strong>The filter is here rather than in either caller for a second reason beyond
+    /// review.</strong> Globe's client asks for counts and then, if the count is small enough, for
+    /// the Moments themselves - so a filter honoured by one query and not the other would make the
+    /// client decide from one set and draw another. Built here, the two queries cannot disagree
+    /// about what they are counting and listing, whatever either one is later asked to do
+    /// differently.
+    /// </para>
     /// </remarks>
-    private IQueryable<Moment> PublicMomentsIn(GlobeBounds bounds)
+    private IQueryable<Moment> PublicMomentsIn(GlobeBounds bounds, GlobeFilter filter)
     {
         var query = context.Moments
             .AsNoTracking()
@@ -172,13 +185,78 @@ public sealed class GlobeStore(MomentPathDbContext context) : IGlobeStore
         // edge *up* to 180 and from -180 *up* to its east edge, so the longitudes it wants are the
         // ones outside the interval rather than inside it. Written as two comparisons joined by Or,
         // which SQL Server can still satisfy from the index.
-        return bounds.CrossesAntimeridian
+        query = bounds.CrossesAntimeridian
             ? query.Where(moment =>
                 moment.Location!.PublicLongitude >= bounds.West ||
                 moment.Location.PublicLongitude <= bounds.East)
             : query.Where(moment =>
                 moment.Location!.PublicLongitude >= bounds.West &&
                 moment.Location.PublicLongitude <= bounds.East);
+
+        // Applied last and to the same queryable, so the box and the filter are one predicate by
+        // construction rather than by both callers remembering to ask for both.
+        return Narrow(query, filter);
+    }
+
+    /// <summary>
+    /// Applies the request's own filter: a capture window, a kind of media, or neither.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>Nothing here touches a coordinate, and nothing here may.</strong> That is the short
+    /// form of <see cref="GlobeFilter"/>'s argument: capture time and media kind are not positions,
+    /// so no sequence of answers about them converges on one. A filter that read
+    /// <c>MomentLocation.Latitude</c> would reopen the binary search the box filter is written the
+    /// way it is to prevent, which is why the published-point comparisons are above this method and
+    /// not mixed into it.
+    /// </para>
+    /// <para>
+    /// <strong>An unfiltered request is left exactly as it was before filters existed.</strong> Not
+    /// an optimisation: a predicate of <c>WHERE 1 = 1</c> would do no harm, but every always-true
+    /// comparison in a query is one more thing between a reader and the two that matter, and the
+    /// unfiltered view is the one almost every request asks for. Returning the queryable untouched
+    /// also means the plan for that view cannot be changed by a filter nobody used.
+    /// </para>
+    /// <para>
+    /// <strong>No migration was needed for the window</strong>, because
+    /// <c>IX_Moments_Visibility_CapturedAt</c> - added for the Moment query's ordering - already
+    /// leads on visibility and then capture time, which is a seek for exactly this range. The media
+    /// filter reaches the asset table through its unique index on the Moment. Neither is the reason
+    /// a stored aggregate will eventually be needed; that is still the unfiltered whole-world count.
+    /// </para>
+    /// </remarks>
+    private static IQueryable<Moment> Narrow(IQueryable<Moment> query, GlobeFilter filter)
+    {
+        if (filter.IsUnfiltered)
+        {
+            return query;
+        }
+
+        if (filter.CapturedAfter is { } after)
+        {
+            query = query.Where(moment => moment.CapturedAt >= after);
+        }
+
+        if (filter.CapturedBefore is { } before)
+        {
+            query = query.Where(moment => moment.CapturedAt <= before);
+        }
+
+        // Written against the navigation rather than a join on Kind, so "has no file" and "has a
+        // file of this kind" are the same shape of predicate and the null case cannot be forgotten.
+        // MomentMediaKind is stored as its integer, so each of these is a comparison on a column
+        // and not a conversion of one.
+        return filter.Media switch
+        {
+            PublicMediaFilter.Any => query,
+            PublicMediaFilter.WithMedia => query.Where(moment => moment.Media != null),
+            PublicMediaFilter.Photos => query.Where(moment =>
+                moment.Media != null && moment.Media.Kind == MomentMediaKind.Photo),
+            PublicMediaFilter.Videos => query.Where(moment =>
+                moment.Media != null && moment.Media.Kind == MomentMediaKind.Video),
+            PublicMediaFilter.TextOnly => query.Where(moment => moment.Media == null),
+            _ => throw new ArgumentOutOfRangeException(nameof(filter), filter.Media, null),
+        };
     }
 
     private static double WeightedMean(IEnumerable<(double Value, int Weight)> samples)
