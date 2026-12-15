@@ -15,6 +15,8 @@ import 'package:moment_path/features/moments/presentation/moment_map.dart';
 import 'package:moment_path/features/moments/presentation/moment_panel.dart';
 import 'package:moment_path/features/moments/state/moment_providers.dart';
 
+import '../../support/moment_test_doubles.dart';
+
 /// Tests for Your Moment: the list of what this device has captured.
 ///
 /// The panel's whole job is to be honest about where a Moment stands (M-08), and the three states
@@ -25,9 +27,19 @@ void main() {
   late Directory mediaRoot;
   late AppDatabase database;
 
+  /// The account, as this panel's refresh sees it.
+  ///
+  /// **Overridden in every test, not only the ones about refreshing.** The panel asks the server
+  /// once on its first frame, so a test that left the real API in place would reach the auth
+  /// interceptor and the secure storage behind it - which has no implementation in a widget test,
+  /// and fails in whichever test happens to pump long enough for the read to land. A panel test
+  /// has no business on a network either way.
+  late StubMomentsApi api;
+
   setUp(() {
     mediaRoot = Directory.systemTemp.createTempSync('moment_panel_media');
     database = AppDatabase(NativeDatabase.memory());
+    api = StubMomentsApi();
   });
 
   tearDown(() async {
@@ -125,6 +137,7 @@ void main() {
         overrides: [
           databaseProvider.overrideWithValue(database),
           momentMediaDirectoryProvider.overrideWithValue(mediaRoot),
+          momentsApiProvider.overrideWithValue(api),
         ],
         child: MaterialApp(
           home: Scaffold(
@@ -320,6 +333,169 @@ void main() {
     await tester.pump();
 
     expect(opened, ['m-20']);
+  });
+
+  group('asking the server what it knows', () {
+    /// Switches to the map.
+    ///
+    /// A local copy of the map group's own helper, and two bare pumps rather than `pumpAndSettle`:
+    /// a tree with a map in it never settles, because the tile layer keeps asking for tiles a test
+    /// will never give it.
+    Future<void> showMapView(WidgetTester tester) async {
+      await tester.tap(find.text('Map'));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    panelTest('the first frame asks once, and the rows are drawn without waiting', (tester) async {
+      // **Both halves matter.** The refresh exists because a published point can only be learned by
+      // asking (D-78); the list exists because this device's own rows are never waiting on a
+      // network. A panel that did the first at the cost of the second would have broken the promise
+      // the whole feature is built on.
+      await insertMoment(
+        id: 'm-1',
+        text: 'Drawn from SQLite',
+        isQueued: false,
+        syncedAt: DateTime(2026, 12, 11, 14, 6),
+      );
+
+      await pumpPanel(tester);
+
+      expect(find.text('Drawn from SQLite'), findsOneWidget);
+      expect(api.listCalls, hasLength(1));
+    });
+
+    panelTest('switching to the map and back does not ask again', (tester) async {
+      // Once a session is the right frequency for a backfill. The thing it fixes does not change
+      // while the app is open, and a request per tab switch is a request nobody asked for.
+      await pumpPanel(tester);
+      await showMapView(tester);
+
+      await tester.tap(find.text('List'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(api.listCalls, hasLength(1));
+    });
+
+    panelTest('a pull over the list asks again', (tester) async {
+      await insertMoment(
+        id: 'm-1',
+        text: 'Something to pull on',
+        isQueued: false,
+        syncedAt: DateTime(2026, 12, 11, 14, 6),
+      );
+
+      await pumpPanel(tester);
+
+      await tester.fling(find.text('Something to pull on'), const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+
+      expect(api.listCalls, hasLength(2));
+    });
+
+    panelTest('a pull works with nothing on the device at all', (tester) async {
+      // The user most likely to pull: signed in on a new phone, waiting for their Moments. An empty
+      // list is not scrollable, so without a scroll view that always overscrolls the gesture would
+      // be refused in exactly that state.
+      await pumpPanel(tester);
+
+      expect(find.text('No Moments captured yet'), findsOneWidget);
+
+      await tester.fling(
+        find.text('No Moments captured yet'),
+        const Offset(0, 400),
+        1000,
+      );
+
+      await tester.pumpAndSettle();
+
+      expect(api.listCalls, hasLength(2));
+    });
+
+    panelTest('a pull that fails says so, where the silent one does not', (tester) async {
+      // A question deserves an answer even when the answer is "not now". The automatic refresh says
+      // nothing on failure, because a user who did not ask does not need to be told that a backfill
+      // they never knew about did not happen - their rows are as correct as they were.
+      api.listFailure = StateError('no connection');
+
+      await pumpPanel(tester);
+
+      expect(find.textContaining('could not be checked'), findsNothing);
+
+      await tester.fling(
+        find.text('No Moments captured yet'),
+        const Offset(0, 400),
+        1000,
+      );
+
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('could not be checked with the server'), findsOneWidget);
+    });
+
+    panelTest('Moments on the account but not on this device are named, not hidden',
+        (tester) async {
+      // **A limitation made visible rather than written down somewhere nobody reads** (I-40). A map
+      // that quietly omits another phone's captures reads as "I was never there".
+      api.listResult = [
+        testMoment(clientMomentId: 'other-phone-1'),
+        testMoment(clientMomentId: 'other-phone-2'),
+      ];
+
+      await pumpPanel(tester);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('2 Moments on your account were captured on other devices'),
+        findsOneWidget,
+      );
+    });
+
+    panelTest('one of them is said in the singular', (tester) async {
+      api.listResult = [testMoment(clientMomentId: 'other-phone-1')];
+
+      await pumpPanel(tester);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('1 Moment on your account was captured on another device'),
+        findsOneWidget,
+      );
+    });
+
+    panelTest('nothing is said when the account holds nothing this device lacks', (tester) async {
+      await insertMoment(
+        id: 'm-1',
+        text: 'Mine',
+        isQueued: false,
+        syncedAt: DateTime(2026, 12, 11, 14, 6),
+      );
+
+      api.listResult = [testMoment(clientMomentId: 'm-1', text: 'Mine')];
+
+      await pumpPanel(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('on your account'), findsNothing);
+    });
+
+    panelTest('the map says it too, because the map is where a gap looks like absence',
+        (tester) async {
+      api.listResult = [testMoment(clientMomentId: 'other-phone-1')];
+
+      await insertMoment(
+        id: 'm-1',
+        text: 'Mine',
+        isQueued: false,
+        syncedAt: DateTime(2026, 12, 11, 14, 6),
+      );
+
+      await pumpPanel(tester);
+      await showMapView(tester);
+
+      expect(find.textContaining('on your account'), findsOneWidget);
+    });
   });
 
   group('deleting', () {

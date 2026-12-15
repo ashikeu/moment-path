@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-15 (Phase 8, part 8).
+Last updated 2026-12-15 (Phase 8, part 9).
 
 ---
 
@@ -2675,3 +2675,142 @@ rather than named windows, for the reason given above.
 moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06) are unchanged - still
 the reason the public half is not shippable. A filter is not a moderation tool: "text only" hides
 every photograph from a user who would rather not see any, which is a preference and not a remedy.
+
+### The device asks what the server knows, added 2026-12-15 (part 9)
+
+**Status: a published point now reaches a device that was never told one.** `MomentRefreshService`
+asks `GET /api/v1/moments` for the newest hundred and writes the answer onto rows this device already
+holds. Owed since part 7, which named the gap in the same breath as the feature that created it.
+
+| Side | What changed |
+|---|---|
+| Backend | **Nothing.** The list endpoint already carries the published point, and part 7 already tested it |
+| Device service | `moment_refresh_service.dart` - `MomentRefreshService`, `MomentRefreshReport` |
+| Device state | `momentRefreshServiceProvider`, `momentRefreshProvider` (kept alive, not retried) |
+| Device UI | Pull-to-refresh on Your Moment's list, and one sentence about Moments this device lacks |
+| Device API | `MomentsApi.list` acquired its first caller, two months after it was written |
+
+### What the server was already told to do
+
+The first thing this part did was check rather than assume. `MomentStore.ListMomentsAsync` includes
+the Moment's place, `ToResponse` maps it the same way for every reader, and
+`APublishedPointIsTheSameForTheCaptureTheDetailAndTheList` has compared all three since part 7 -
+written, its own comment says, because "the detail and list queries each had to be told to load the
+place; a reader that forgot would report 'never published' for a published place". So the server side
+of this part was built before the client needed it, and the honest entry in the table above is a
+blank.
+
+### Silence is not a deletion, and that rule is first for a reason
+
+The list answers with the newest hundred, so a Moment's absence from the answer means "older than the
+hundredth" far more often than it means "deleted". A sync that read silence as a deletion would delete
+every Moment past the hundredth for every user who has that many - the most destructive mistake this
+feature could contain, and the easiest to write by accident while reconciling two lists. It is pinned
+by a test rather than described in a comment, because a comment does not fail.
+
+### A second writer, confined to rows the first has finished with
+
+The refresh touches only rows that are synced, unqueued and unrefused; everything else is counted as
+`leftToTheOutbox`. The server naming a Moment this device still thinks is queued means the upload
+landed and its confirmation was lost, which the outbox's own retry resolves idempotently (D-66) *and*
+clears the queue entry for, which a refresh cannot. The rule also makes the file handling safe by
+construction rather than by care: an unsynced row's file is the only copy of it anywhere, and an
+unsynced row is never reached.
+
+### A local file is a cache once the server has the bytes
+
+When the server's description of a Moment's file - kind, size, duration - does not match what the row
+was last told, the local path is cleared and the bytes are deleted. The alternative is a row carrying
+one file's figures and another file's path, which is a viewer confidently showing the photograph its
+owner replaced. The comparison is between two of the *server's* own numbers: `mediaByteSize` has
+always been the size after the server stripped the metadata (M-06) and has never matched the bytes on
+this disk, so what is being asked is "has the server's file changed since this row heard about it".
+The row is written before the file is removed, the ordering D-63 settled for the same reason.
+
+### A limitation put in front of the user instead of only in a document
+
+The server knows about Moments this device has no row for - the user's other phone's captures - and
+this part counts them rather than inserting them, because a row with no capture behind it changes what
+the local table means to every reader of it (I-40). What is new is that the panel says so: "2 Moments
+on your account were captured on other devices and are not shown here." On the map especially, an
+omission reads as "I was never there", and a number is a smaller lie than a silence.
+
+### One page, once a session, and never in front of the rows
+
+The report carries `olderMomentsNotAskedAbout` when the answer came back full, so the limit of one
+page is stated rather than hidden; walking further back by capture time would be a second cursor in a
+product that has decided to build one properly for the feed (FD-02), with its own boundary bug to get
+right twice. The refresh is a `FutureProvider`, so watching it runs it and `ref.invalidate` is the
+whole of pull-to-refresh; it is kept alive, because a request per tab switch is a request nobody asked
+for; and it is not retried, because a failure leaves the rows exactly as correct as they were. The
+rows are drawn from SQLite on the first frame throughout, which is the promise the panel is built on.
+
+### What this part got wrong
+
+**Watching the refresh from the panel broke a panel test that had nothing to do with refreshing.**
+Building the real `MomentsApi` reaches the auth interceptor and the secure storage behind it, which
+has no implementation in a widget test - so one test failed with `MissingPluginException`, and only
+one: whichever happened to pump long enough for the token read to land. A panel test has no business
+on a network, so `pumpPanel` now overrides the API in every test, with the reason written on the
+field. A failure that appears in one arbitrary test is worse than one that appears in all of them.
+
+**`AsyncValue.valueOrNull` does not exist**, which the analyzer said and the first write of
+`_buildAccountNotice` assumed. `.value` is the one that returns null rather than throwing.
+
+**The empty state was not scrollable, so the pull was refused in the one state that most needs it.**
+A user with nothing on this device is the user most likely to pull - signed in on a new phone, waiting
+for their Moments - and `EmptyView` on its own gives `RefreshIndicator` nothing to overscroll. It now
+sits in a `ListView` with `AlwaysScrollableScrollPhysics`, and the fault was introduced on purpose to
+confirm two tests catch it.
+
+**The report had a convenience getter nothing read**, which is part 8's dead-state mistake in a
+different costume. `changedSomething` was asserted by two tests and read by nothing, and it could not
+become useful: the list is a stream and redraws itself, so no screen needs to be told that something
+changed. Removed. The four counters stayed, because each is a statement about what the refresh did
+*not* do, and the class now says plainly that only one of them reaches a user.
+
+### Verification
+
+- `dotnet build MomentPath.slnx` - 0 warnings, 0 errors
+- `dotnet test MomentPath.slnx` - **977 passed** (unchanged; this part changed no backend code)
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **742 passed, 0 failures** (714 before, 28 new)
+- `flutter test test/features/moments` - 298, run after each fault was reverted
+- Three faults introduced on purpose and confirmed to fail: the refresh writing over the outbox's
+  rows, the local file trusted whatever the server says, and the empty state made unscrollable
+
+### How the destructive cases were verified
+
+| Fault introduced | Tests that failed |
+|---|---|
+| The guard removed, so queued and refused rows were written over | `a queued Moment is left to the outbox, even when the server names it`, `a refused Moment keeps its refusal and its text` |
+| `_pathToKeep` returning the local path whatever the server described | `a file replaced on another device is dropped rather than shown`, `a video whose length differs is a different video` |
+| `EmptyView` outside a scroll view | `a pull works with nothing on the device at all`, `a pull that fails says so, where the silent one does not` |
+
+The fourth rule - that silence is never a deletion - is asserted directly rather than by fault
+injection, because the fault that would break it is the absence of code rather than a line of it: the
+test captures a Moment, syncs it, has the server answer with nothing, and requires the row and its
+caption and its sync time to be exactly as they were.
+
+### Still owed after part 9
+
+**A Moment on the account that this device never captured is still not shown** (I-40). It is now
+counted and named to the user, which makes the gap visible without closing it. Inserting such rows is
+the decision, and it is a decision about what the local table means rather than about a line of code.
+
+**No second page.** One hundred Moments, newest first, and a flag when there were as many as that.
+The same pagination FD-02 owes the feed.
+
+**A refresh is the only thing that backfills, and it runs once a session.** A Moment whose place
+publishes while the app is open still shows nothing until the next launch or the next pull. A push or
+a periodic sync would close that, and neither exists.
+
+**Nothing reconciles a deletion made on another device.** A Moment deleted elsewhere stays on this
+phone until the server is asked about it specifically, because silence cannot be read as a deletion
+from a capped list. Closing that needs the server to say what was deleted, which is a contract change.
+
+**Your Moment's map still has no filters and no time window** (I-41), **the device still sends no
+`capturedBefore`** to Globe, and **no stored aggregate** exists - all unchanged from part 8.
+
+**Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
+unchanged, and still the reason the public half is not shippable.

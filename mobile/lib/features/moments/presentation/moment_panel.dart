@@ -10,6 +10,7 @@ import '../../../core/map/map_chrome.dart';
 import '../data/moments_api.dart';
 import '../domain/moment.dart';
 import '../domain/moment_place.dart';
+import '../service/moment_refresh_service.dart';
 import '../state/moment_providers.dart';
 import 'captured_place_sheet.dart';
 import 'moment_map.dart';
@@ -30,6 +31,12 @@ import 'moment_map.dart';
 /// answers "what did I record *there*", which is the question a Moment is actually filed under in
 /// a person's memory. Both read the same local table, so a capture appears on both in the same
 /// frame and neither needs a connection.
+///
+/// **Since 2026-12-15 it also asks the server what it knows**, once a session and on a pull, and
+/// writes the answer onto those same rows - see `MomentRefreshService`. Nothing here waits for it.
+/// The rows are drawn from SQLite on the first frame whatever the network is doing, which is the
+/// promise the paragraph above makes; the refresh changes figures the device could not have worked
+/// out for itself, chiefly what Globe published about a place (D-78).
 class MomentPanel extends ConsumerStatefulWidget {
   const MomentPanel({super.key, this.onCapture, this.onOpen});
 
@@ -57,10 +64,82 @@ class _MomentPanelState extends ConsumerState<MomentPanel> {
 
   @override
   Widget build(BuildContext context) {
+    // Watched, which is what starts it: the first frame of Your Moment asks the server once. The
+    // value is used for exactly one sentence - see `_buildAccountNotice` - and the panel draws its
+    // rows without reference to it either way.
+    final refresh = ref.watch(momentRefreshProvider);
+
     return switch (_view) {
-      MomentPanelView.list => _buildList(),
-      MomentPanelView.map => _buildMap(),
+      MomentPanelView.list => _buildList(refresh),
+      MomentPanelView.map => _buildMap(refresh),
     };
+  }
+
+  /// Re-asks the server, for a pull.
+  ///
+  /// **The only path that says anything when it fails.** The automatic refresh is silent, because a
+  /// user who did not ask does not need to be told that a backfill they never knew about did not
+  /// happen - the list is their own rows and is exactly as correct as it was. A pull is a question,
+  /// and a question deserves an answer even when the answer is "not now".
+  Future<void> _refresh() async {
+    ref.invalidate(momentRefreshProvider);
+
+    try {
+      await ref.read(momentRefreshProvider.future);
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Your Moments could not be checked with the server.'),
+        ),
+      );
+    }
+  }
+
+  /// The one thing the refresh is allowed to say unprompted.
+  ///
+  /// **A limitation made visible rather than written down somewhere nobody reads** (I-40). The
+  /// server knows about Moments this device has no row for - the user's other phone's captures,
+  /// or anything from before this phone was signed in - and this panel deliberately does not insert
+  /// them. A map that quietly omits them reads as "I was never there", so the number is stated
+  /// instead, in the one place a user would notice it is missing something.
+  Widget _buildAccountNotice(AsyncValue<MomentRefreshReport> refresh) {
+    final elsewhere = refresh.value?.notOnThisDevice ?? 0;
+
+    if (elsewhere == 0) {
+      return const SizedBox.shrink();
+    }
+
+    final theme = Theme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Spacing.md, 0, Spacing.md, Spacing.md),
+      child: Row(
+        children: [
+          Icon(
+            Icons.devices_outlined,
+            size: 16,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: Spacing.xs),
+          Expanded(
+            child: Text(
+              elsewhere == 1
+                  ? '1 Moment on your account was captured on another device '
+                      'and is not shown here.'
+                  : '$elsewhere Moments on your account were captured on other '
+                      'devices and are not shown here.',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildToggle() => Padding(
@@ -111,12 +190,13 @@ class _MomentPanelState extends ConsumerState<MomentPanel> {
   ///
   /// The empty state is the list's, not a map of nowhere: a user with no Moments would otherwise be
   /// shown the Atlantic and left to work out that the ocean was not the problem.
-  Widget _buildMap() {
+  Widget _buildMap(AsyncValue<MomentRefreshReport> refresh) {
     final places = ref.watch(capturedPlacesProvider);
 
     return Column(
       children: [
         _buildHeader(),
+        _buildAccountNotice(refresh),
         Expanded(
           child: places.when(
             loading: () => const LoadingView(),
@@ -124,6 +204,12 @@ class _MomentPanelState extends ConsumerState<MomentPanel> {
               title: 'Your Moments could not be read',
               body: 'The Moments on this device could not be loaded. Capturing still works.',
             ),
+
+            // **No pull-to-refresh on the map**, unlike the list. A map is dragged: a downward
+            // drag is how a user pans north, and a gesture that sometimes pans and sometimes
+            // fetches would make the map feel broken in the one way a map must not. The refresh
+            // still runs for this view - it is started by `build`, not by the gesture - and the
+            // list one tap away is where it can be asked for again.
             data: (grouped) => grouped.isEmpty
                 ? const EmptyView(
                     icon: Icons.map_outlined,
@@ -175,12 +261,13 @@ class _MomentPanelState extends ConsumerState<MomentPanel> {
     );
   }
 
-  Widget _buildList() {
+  Widget _buildList(AsyncValue<MomentRefreshReport> refresh) {
     final moments = ref.watch(capturedMomentsProvider);
 
     return Column(
       children: [
         _buildHeader(),
+        _buildAccountNotice(refresh),
         Expanded(
           child: moments.when(
             loading: () => const LoadingView(),
@@ -188,21 +275,42 @@ class _MomentPanelState extends ConsumerState<MomentPanel> {
               title: 'Your Moments could not be read',
               body: 'The Moments on this device could not be loaded. Capturing still works.',
             ),
-            data: (rows) => rows.isEmpty
-                ? const EmptyView(
-                    icon: Icons.camera_alt_outlined,
-                    title: 'No Moments captured yet',
-                    body:
-                        'A Moment is a photo, a 15-second video or a few words, recorded where '
-                        'you are. Capture one and it is stored on this device straight away.',
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(Spacing.md, 0, Spacing.md, Spacing.md),
-                    itemCount: rows.length,
-                    separatorBuilder: (context, index) => const SizedBox(height: Spacing.sm),
-                    itemBuilder: (context, index) =>
-                        MomentTile(moment: rows[index], onOpen: widget.onOpen),
-                  ),
+
+            // **The pull is over the rows, not instead of them.** A RefreshIndicator round a list
+            // that is already drawn keeps the promise this panel is built on: the rows come from
+            // SQLite and are never waiting on a network. What the spinner is waiting for is an
+            // answer to a question about those rows, and the list stays readable throughout.
+            //
+            // An empty list is not scrollable, so the pull needs somewhere to happen: the empty
+            // state goes inside a scroll view that always overscrolls. A user with nothing on this
+            // device is exactly the user most likely to pull - they have signed in on a new phone
+            // and are waiting for their Moments to appear - and telling them nothing is here while
+            // refusing the gesture that would check is the worst of both.
+            data: (rows) => RefreshIndicator(
+              onRefresh: _refresh,
+              child: rows.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [
+                        EmptyView(
+                          icon: Icons.camera_alt_outlined,
+                          title: 'No Moments captured yet',
+                          body:
+                              'A Moment is a photo, a 15-second video or a few words, recorded '
+                              'where you are. Capture one and it is stored on this device '
+                              'straight away.',
+                        ),
+                      ],
+                    )
+                  : ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(Spacing.md, 0, Spacing.md, Spacing.md),
+                      itemCount: rows.length,
+                      separatorBuilder: (context, index) => const SizedBox(height: Spacing.sm),
+                      itemBuilder: (context, index) =>
+                          MomentTile(moment: rows[index], onOpen: widget.onOpen),
+                    ),
+            ),
           ),
         ),
       ],

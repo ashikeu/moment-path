@@ -11,6 +11,7 @@ import '../domain/moment_place.dart';
 import '../service/moment_camera.dart';
 import '../service/moment_capture_service.dart';
 import '../service/moment_edit_service.dart';
+import '../service/moment_refresh_service.dart';
 
 /// The directory captured media is kept in.
 ///
@@ -97,6 +98,37 @@ final capturedMomentProvider =
     StreamProvider.autoDispose.family<CapturedMoment?, String>(
   (ref, clientMomentId) =>
       ref.watch(momentDaoProvider).watchOne(clientMomentId),
+);
+
+final momentRefreshServiceProvider = Provider<MomentRefreshService>(
+  (ref) => MomentRefreshService(
+    ref.watch(momentsApiProvider),
+    ref.watch(momentDaoProvider),
+    ref.watch(momentMediaStoreProvider),
+  ),
+);
+
+/// One reconciliation of this device's rows against what the server knows.
+///
+/// **A provider rather than a call, so that watching it is what runs it.** The first widget to need
+/// Your Moment starts one refresh, and only one, however many widgets then watch it - and
+/// `ref.invalidate` is the whole of pull-to-refresh. A service called from `initState` would have
+/// needed its own "have I already done this" flag, which is a cache with no eviction policy written
+/// by hand.
+///
+/// **Kept alive deliberately.** Auto-disposed, it would refresh again every time the user switched
+/// to the Path tab and back, which is a request nobody asked for on a surface whose whole point is
+/// that it works from SQLite. Once a session is the right frequency for a backfill: the thing it
+/// fixes - a published point the device was never told about - does not change while the app is
+/// open, because the only way it could is an edit, and an edit is already answered with it (D-78).
+///
+/// **Not retried.** A failure here leaves the list exactly as correct as it was, because the list is
+/// this device's own rows; the one thing that is out of date is a cache of something the server
+/// computed. Retrying on a curve would spend a signal the app may be short of on a backfill nobody
+/// is waiting for. The user's pull is the retry.
+final momentRefreshProvider = FutureProvider<MomentRefreshReport>(
+  retry: (retryCount, error) => null,
+  (ref) => ref.watch(momentRefreshServiceProvider).refresh(),
 );
 
 /// Moments this device is still holding: queued, refused, or never handed over.

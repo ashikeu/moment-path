@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-15 (Phase 8, part 8).
+Last updated 2026-12-15 (Phase 8, part 9).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 714 tests. No external dependencies.
+# Flutter: 742 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -168,6 +168,67 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-15 (Phase 8, part 9)
+
+```
+dotnet build                   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test                    → 977 total, 0 failures (none new; no backend code changed)
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  742 tests (28 new), in 72s
+flutter test test/features/moments
+  (after each fault reverted)  → 298, 0 failures
+```
+
+**1,719 tests across the project.** The 28 new ones are the device asking the server what it knows
+(D-80):
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `moment_refresh_service_test.dart` | 19 (new) | What a refresh writes, and the three things it refuses to touch |
+| `moment_panel_test.dart` | 40 (+9) | That the rows never wait for the network, and the pull has somewhere to happen |
+
+### The one test that is about data loss
+
+`a row the server did not mention is kept exactly as it was` is the reason the refresh is safe to run
+at all. The list endpoint answers with the newest hundred, so a Moment's absence from the answer
+means "older than the hundredth" far more often than "deleted"; a sync that read silence as a deletion
+would delete every Moment past the hundredth for every user who has that many. The test captures a
+Moment, syncs it, has the server answer with nothing at all, and then requires the row, its caption
+and its sync time to be untouched.
+
+**It is asserted directly rather than by fault injection**, unlike the three below, because the fault
+that would break it is the *absence* of code rather than a line of it - there is no deletion to
+comment out. A test that passes whether or not anybody ever writes that deletion is exactly what is
+wanted here.
+
+| Fault introduced on purpose | Tests that failed |
+|---|---|
+| The synced/queued/refused guard removed | `a queued Moment is left to the outbox, even when the server names it`, `a refused Moment keeps its refusal and its text` |
+| `_pathToKeep` returning the local path whatever the server described | `a file replaced on another device is dropped rather than shown`, `a video whose length differs is a different video` |
+| `EmptyView` outside a scroll view | `a pull works with nothing on the device at all`, `a pull that fails says so, where the silent one does not` |
+
+### A widget test that reached the network failed in one arbitrary place
+
+Making the panel watch the refresh made it build the real `MomentsApi`, which reaches the auth
+interceptor and the secure storage behind it - and in a widget test that channel has no
+implementation. Exactly **one** of the thirty-one existing panel tests failed, with a
+`MissingPluginException` about `flutter_secure_storage` and a stack trace naming the auth controller:
+whichever test happened to pump long enough for the asynchronous token read to land. The rest passed
+because they pumped twice and finished first.
+
+**A failure that lands in one arbitrary test is worse than one that lands in all of them**, because
+the test it picks has nothing to do with the change. `pumpPanel` now overrides the Moments API in
+every test in the file, with that reason written on the field rather than in a commit message - a
+panel test has no business on a network in any case.
+
+### Three faults, and what makes this set different
+
+The faults introduced here are all *omissions of restraint* rather than wrong arithmetic: writing
+where the code should not write, trusting a file it should distrust, laying out a widget that refuses
+a gesture. That is the shape of this whole part - a feature whose correctness is mostly in what it
+declines to do - and it is why the tests are organised as "what it refuses to touch" rather than by
+method.
 
 ### Results actually observed on 2026-12-15 (Phase 8, part 8)
 

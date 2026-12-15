@@ -1,6 +1,6 @@
 # Moment Path — API Conventions
 
-Last updated 2026-12-15 (Phase 8, part 8). Conventions established here apply to every endpoint added
+Last updated 2026-12-15 (Phase 8, part 9). Conventions established here apply to every endpoint added
 in later phases.
 
 ## 1. Versioning
@@ -170,6 +170,28 @@ Three things about the field are easy to get wrong when writing a client:
 
 No other account ever receives this shape, and the public contracts still carry no field an exact
 coordinate could be put in (D-74).
+
+#### `GET /moments` is also the device's backfill, which constrains how a client may read it
+
+A published point is the server's to compute and cannot be derived on a phone (D-73), so a client
+only ever learns one by being told. Since 2026-12-15 the app asks for the newest hundred on its first
+frame and on a pull, and writes what comes back onto the rows it already holds (D-80). Two properties
+of this endpoint are what make that safe, and a client that forgets either will lose a user's data or
+misreport their account:
+
+- **The answer is capped, so absence is not deletion.** `limit` defaults to 30 and is capped at 100.
+  A Moment missing from the answer is overwhelmingly older than the last one in it. A client that
+  reconciled by deleting what the server did not name would delete every Moment past the hundredth
+  for every user who has that many. Nothing in this contract distinguishes "deleted" from "beyond the
+  page", and until something does, a client must not infer the first (I-42).
+- **The list carries `publicPoint` exactly as the detail read does.** It is loaded by both queries on
+  purpose - a reader that forgot would report "never published" for a published place, which is the
+  most misleading answer available - and an integration test compares the capture response, the
+  detail read and the list entry so it stays that way.
+
+A reversed window still returns an empty list here rather than a refusal, unlike Globe's; the two
+differ because an empty answer about your own Moments tells you something you can check, while an
+empty answer about a public map is a claim about everybody else.
 
 ### Globe is two queries, and the limits are what divide them
 

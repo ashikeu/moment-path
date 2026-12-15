@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-15 (Phase 8, part 8).
+Last updated 2026-12-15 (Phase 8, part 9).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -286,6 +286,20 @@ it will retry, because operations on one journey are causally ordered; and it st
 it has given up on, because otherwise one dead entry freezes the queue forever. The second rule
 is why the server accepts points for a bounded window after a journey was stopped. See D-34 and
 `LOCATION_TRACKING.md` section 7.
+
+**Phase 8 part 9 added the other direction, and it is deliberately not the outbox.** The outbox
+carries what this device has decided; `MomentRefreshService` asks what the server has decided, once a
+session and on a pull, and writes it onto rows this device already holds (D-80). The two are kept
+apart by a rule rather than by convention: the refresh touches only rows that are synced, unqueued
+and unrefused, so a row in flight has exactly one writer. Three further rules make the asking safe -
+silence is never a deletion, because the list is capped and absence means "older than the hundredth";
+a Moment the server knows and this device does not is counted rather than inserted (I-40); and a
+local media file the server's description no longer matches is treated as a cache and evicted, which
+is only sound because an unsynced row - whose file is the only copy there is - is never reached.
+
+The thing it actually backfills could not have been computed locally at all: a place's published
+point is `HMAC(serverSecret, locationId)` and the key is deliberately not on the phone (D-73), so
+before this the device only ever learned one as a side effect of uploading or editing.
 
 ---
 

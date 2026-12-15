@@ -205,6 +205,28 @@ class StubMomentsApi extends MomentsApi {
 
   int mediaCalls = 0;
 
+  /// What the account holds, for a refresh.
+  List<Moment> listResult = const [];
+
+  /// Set to make the list call throw, standing for no connection.
+  Object? listFailure;
+
+  /// The limit each list call asked for, so a test can assert the page size was sent.
+  final List<int?> listCalls = [];
+
+  @override
+  Future<List<Moment>> list({DateTime? from, DateTime? to, int? limit}) async {
+    listCalls.add(limit);
+
+    final problem = listFailure;
+
+    if (problem != null) {
+      throw problem;
+    }
+
+    return listResult;
+  }
+
   @override
   Future<Uint8List> mediaBytes(String clientMomentId) async {
     mediaCalls++;

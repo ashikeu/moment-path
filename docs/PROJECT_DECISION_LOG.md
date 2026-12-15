@@ -2331,3 +2331,87 @@ See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-pe
 [D-74](#d-74---globe-filters-on-the-published-coordinate-and-refuses-the-world),
 [D-75](#d-75---globe-clusters-on-a-world-lattice-and-the-averaging-is-safe-only-because-of-d-72),
 [D-76](#d-76---globe-asks-the-cheap-question-first-and-draws-no-coordinate-as-a-point).
+
+---
+
+### D-80 - The device asks what the server knows, and never deletes because the server was quiet
+
+**Context.** Part 7 gave a Moment's owner the point Globe published about their place, and named the
+gap it left in the same breath: the device is only ever *told* a published point, on an upload's
+confirmation or an edit's answer, and cannot derive one because the key is deliberately not on the
+phone (D-73). Two kinds of Moment therefore had no point and no way to get one - a Moment captured
+before that field existed, and a Moment whose place published after the last time anything about it
+was confirmed. `MomentsApi.list` had existed since part 2 with no caller.
+
+**A refresh writes onto rows this device already holds, and nothing else.** The server is asked for
+the newest hundred Moments; each one that matches a local row brings that row up to date, and
+everything else about the answer is counted rather than acted on. Three rules follow, and the first
+is the only one that could lose a user's data.
+
+**Silence is never a deletion.** `GET /api/v1/moments` answers with the newest hundred
+(`MaxMomentListLimit`), so a Moment's absence from the answer overwhelmingly means "older than the
+hundredth" rather than "deleted". A sync that read silence as a deletion would, for every user with
+more than a hundred Moments, delete the rest of them - the single most destructive mistake available
+in this feature. It has a test of its own rather than a comment, because a comment does not fail.
+
+**A Moment the server knows and this device does not is counted, not inserted.** Usually the user's
+other phone's capture. Showing it is the better product and is what would close I-40, but the local
+table means *this device's captures*, and a row with no capture behind it changes what every reader
+of that table is looking at: which places the map groups, which rows the outbox watches, what
+"unsynced" means, and what clearing a device's storage then costs. That is a decision with its own
+consequences rather than a line of code, so the panel states the number instead - a limitation put in
+front of the user rather than written down where nobody reads it, because a map that quietly omits
+another phone's captures reads as "I was never there".
+
+**A row the outbox is still working on is left alone.** The refresh touches only rows that are
+already synced, unqueued and unrefused. If the server names a Moment this device still thinks is
+queued, the upload landed and its confirmation was lost - and the outbox's own retry resolves that
+idempotently (D-66) *and* clears the queue entry, which a refresh cannot. Two writers to one row's
+delivery state is how a state machine acquires a bug that only appears on a bad connection. It also
+makes the file rule below safe by construction: an unsynced row's file is the only copy there is, and
+an unsynced row is never touched here.
+
+**A local file the server no longer describes is a cache, and is evicted.** Writing the server's new
+byte size onto a row whose path still points at the photograph it replaced gives a viewer every
+reason to show the wrong picture confidently, so when kind, size and duration do not all match what
+the row was last told, the path is cleared and the bytes are deleted. The comparison is between two
+of the *server's* own figures - `mediaByteSize` has always been the size after the server stripped
+the metadata (M-06), which is smaller than the bytes on this disk - so it asks "has the server's file
+changed", which is the only question that means anything. Nothing is lost: the server holds the
+current file, and the viewer already fetches bytes for a row that has none, which is what a restored
+backup leaves behind. The row is written before the file is deleted, the ordering D-63 settled for
+the same reason - this order can leave a file nothing points at, which a sweep can find, while the
+other can leave a row pointing at bytes that are gone, which its owner can see and nobody can fix.
+
+**One page, and deliberately no second pagination mechanism.** The report says when the answer was
+full, so the limit is surfaced rather than hidden. Walking further back with the date filter would be
+the second cursor in a product that has already decided to build one properly, once, for the feed
+(FD-02) - and walking by capture time has its own trap, where two Moments sharing an instant at a
+page boundary either repeat forever or vanish depending on which way the comparison leans, which
+would then have to be got right twice.
+
+**Once a session, plus a pull, and never in front of the rows.** The refresh is a `FutureProvider`,
+so watching it is what runs it and `ref.invalidate` is the whole of pull-to-refresh; it is kept alive
+rather than auto-disposed, because a request per tab switch is a request nobody asked for on a surface
+whose whole point is that it works from SQLite. It is not retried on a curve: a failure leaves the
+rows exactly as correct as they were, and the user's pull is the retry. The pull is on the list only -
+a map is dragged, and a downward drag is how a user pans north.
+
+**Only the explicit question gets an answer when it fails.** The automatic refresh is silent, because
+a user who did not ask does not need to be told that a backfill they never knew about did not happen.
+A pull is a question, and a question deserves an answer even when the answer is "not now".
+
+**No backend change, and that was checked rather than assumed.** The list endpoint already carries
+the published point, and part 7 already pinned it with a test that compares the capture response, the
+detail read and the list entry - written because "the detail and list queries each had to be told to
+load the place". The server side of this part was built before the client needed it.
+
+**Consequences.** A published point now reaches a device that was never told one, which was the point.
+The device has a second writer to Moment rows, confined by rule three to rows the first writer has
+finished with. I-40 is unchanged as a decision but is now visible to the user rather than only in this
+file.
+
+See also [D-63](#d-63---two-orderings-in-capture-both-chosen-against-the-users-disadvantage),
+[D-66](#d-66---the-moment-endpoints-a-multipart-capture-codes-a-client-can-act-on-and-no-url-for-a-file),
+[D-73](#d-73---the-public-location-key-base64-checked-at-start-up-and-never-un-published),
+[D-78](#d-78---the-owner-is-told-what-globe-published-about-them-and-the-map-draws-both-circles).
