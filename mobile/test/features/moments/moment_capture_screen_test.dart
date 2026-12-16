@@ -403,6 +403,14 @@ void main() {
 
     // Only me, by default, and the note says what that means rather than nothing.
     expect(find.textContaining('Only you can see this Moment'), findsOneWidget);
+
+    // **A narrow regression test for one sentence, and it is worth its narrowness.** Part 10 wrote
+    // "and on any other you sign in to" into this note while correcting the public line beside it.
+    // The claim was true of the account and false of the product: a Moment captured on another
+    // device is counted by the refresh and deliberately not inserted (I-40), so the app does not
+    // show it there. No test can know what is true of another device - this one just refuses the
+    // exact sentence that was wrong.
+    expect(find.textContaining('you sign in to'), findsNothing);
   });
 
   captureTest('choosing Public says it goes on Globe, not that nobody can see it', (tester) async {

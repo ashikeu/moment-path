@@ -1,6 +1,6 @@
 # Moment Path — Open Issues and Requirements Register
 
-Last updated 2026-12-16 (Phase 8, part 11). Nothing in this file is an approved decision.
+Last updated 2026-12-16 (Phase 8, part 12). Nothing in this file is an approved decision.
 
 **Priority:** P1 blocks the current phase · P2 needed before its target phase ·
 P3 can safely wait.

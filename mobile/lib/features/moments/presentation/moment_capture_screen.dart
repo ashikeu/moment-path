@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/privacy/published_coordinate.dart';
 import '../../../design_system/components/notice_banner.dart';
 import '../../../design_system/tokens.dart';
 import '../domain/moment.dart';
@@ -639,15 +640,20 @@ class _VisibilityPickerState extends ConsumerState<_VisibilityPicker> {
           // publishes it. Earth Mate is the half that is still true (E-02).
           switch (state.visibility) {
             MomentVisibility.public =>
-              'Public Moments appear on Globe, at an approximated point up to about a '
-                  'kilometre from where you really were - never your exact position. That '
-                  'point is created once and never moves or goes away.',
+              'Public Moments appear on Globe, at an approximated point up to '
+                  '${PublishedCoordinate.approximateBound} from where you really were - '
+                  'never your exact position. That point is created once and never moves '
+                  'or goes away.',
             MomentVisibility.earthMate =>
               'Earth Mate sharing arrives in a later phase. Until then this Moment is '
                   'stored with that setting but is still only visible to you.',
-            MomentVisibility.onlyMe =>
-              'Only you can see this Moment, on this device and on any other you sign in '
-                  'to.',
+
+            // **"and on any other you sign in to" used to be here, and was false.** Written in
+            // part 10 while correcting the public line above it, which is the embarrassing part:
+            // the refresh counts a Moment captured on another device and deliberately does not
+            // insert it (I-40, D-80), so the app does not show it there. The claim was true of the
+            // *account* and false of the product. It says less now, and what it says is true.
+            MomentVisibility.onlyMe => 'Only you can see this Moment.',
           },
           style: theme.textTheme.bodySmall,
         ),

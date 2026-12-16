@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-16 (Phase 8, part 11).
+Last updated 2026-12-16 (Phase 8, part 12).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 781 tests. No external dependencies.
+# Flutter: 785 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -168,6 +168,46 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-16 (Phase 8, part 12)
+
+```
+dotnet build / dotnet test     → not re-run; no backend code changed by this part
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  785 tests (4 new)
+```
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `core/privacy/published_coordinate_test.dart` | 4 (new) | That the words five screens use still describe the number they stand for |
+
+### A test whose job is to fail in the future
+
+There is nothing to compute in `published_coordinate_test.dart`. It holds `maxErrorMeters` to the
+range the phrase "about a kilometre" can honestly describe, and its failure message names the five
+screens that say it: the first-publish dialog, the viewer's disclosure, the public place sheet,
+Globe's empty state and `CapturedPlace.whatGlobeShows`. If the server's `MaxPublishedErrorMeters`
+ever moves, the test says which sentences need rewriting instead of the screens quietly lying.
+
+**A shared constant nothing reads is the same bug with more indirection**, so that the five screens
+really do read it was verified by changing the phrase rather than by looking at the imports:
+
+| Fault introduced on purpose | Tests that failed |
+|---|---|
+| `approximateBound` changed to "about two kilometres" | `are the ones the screens actually interpolate`, `the sheet states the approximation before it lists anything`, `a sparse view says what the circles mean`, `a public place says what Globe shows of it`, and two more - six in all, across three features |
+| `maxErrorMeters` moved to 5,400 | `still describe the number they stand for` |
+
+### The assertion that is only a tripwire, and says so
+
+`expect(find.textContaining('you sign in to'), findsNothing)` refuses one sentence: the one part 10
+wrote into the "only me" note, claiming a Moment is visible on any device the user signs in to. That
+is true of the account and false of the product, because the refresh counts a Moment captured on
+another device and does not insert it (I-40).
+
+**No test can know what is true of another device**, so this is a regression test for an exact
+wording rather than a check of the claim. It is recorded here as narrow on purpose: the real guard
+is that the claim was removed rather than reworded, and what remains - "Only you can see this
+Moment." - makes no assertion that needs checking.
 
 ### Results actually observed on 2026-12-16 (Phase 8, part 11)
 

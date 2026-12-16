@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-16 (Phase 8, part 11).
+Last updated 2026-12-16 (Phase 8, part 12).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -114,6 +114,14 @@ on the place there is nothing to average: narrowing a window until one Moment su
 place's published point, which is what the point query returns for it anyway. **A filter narrows a
 set; a box narrows a coordinate**, which is why `GlobeFilter` needs no equivalent of `GlobeBounds`'
 warning and why nothing on it may ever become a radius or a centre.
+
+**Part 12 ties the words to the number** (D-83). Five surfaces stated the approximation bound in
+prose, each as its own literal, none referring to `PublishedCoordinate.maxErrorMeters` - so the
+figure could have changed without a single failure. `approximateBound` is now the one string the
+five quote, and a test holds the constant to the range those words can honestly describe. The same
+part removed a claim that could not be checked rather than rewording it: a Moment captured on another
+device is counted and not inserted (I-40), so the capture screen no longer says one is visible
+anywhere the user signs in.
 
 **Part 11 covers the other control that can publish** (D-82, closing I-43). The capture screen can
 set a Moment public before it is ever saved, where there is no row to read a point from, so the same

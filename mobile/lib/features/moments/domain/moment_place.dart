@@ -1,6 +1,7 @@
 import 'package:latlong2/latlong.dart';
 
 import '../../../core/geo/geo.dart';
+import '../../../core/privacy/published_coordinate.dart';
 import '../../../data/local/app_database.dart';
 import 'moment.dart';
 import 'moment_limits.dart';
@@ -201,8 +202,9 @@ class CapturedPlace {
   /// captured offline, or a row from before the server began reporting it (I-39). Once the point
   /// arrives the map draws it instead, which is a great deal more useful than this sentence.
   static const String whatGlobeShows =
-      'Public Moments appear on Globe at an approximated point, up to about a '
-      'kilometre away. Your own map always shows where you really were.';
+      'Public Moments appear on Globe at an approximated point, up to '
+      '${PublishedCoordinate.approximateBound} away. Your own map always shows where '
+      'you really were.';
 
   /// What a stranger sees of this place, when the device knows exactly where.
   static const String whereGlobeShows =

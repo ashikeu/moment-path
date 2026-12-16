@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/diagnostics/map_tile_error_log.dart';
 import '../../../core/formatting/app_formats.dart';
 import '../../../core/map/map_chrome.dart';
+import '../../../core/privacy/published_coordinate.dart';
 import '../../../design_system/tokens.dart';
 import '../../shell/presentation/app_shell.dart';
 import '../domain/globe_area.dart';
@@ -241,7 +242,8 @@ class _GlobeStatus extends StatelessWidget {
           '${AppFormats.count(places.momentCount, 'public Moment')} at '
               '${AppFormats.count(places.places.length, 'place')}'
               '${places.filter.isUnfiltered ? '' : ', filtered'}',
-          'Each circle is roughly where a Moment was captured, to within about a kilometre.',
+          'Each circle is roughly where a Moment was captured, to within '
+          '${PublishedCoordinate.approximateBound}.',
           false,
         ),
       GlobeCountsView(isEmpty: true, filter: final asked) when !asked.isUnfiltered => (

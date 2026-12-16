@@ -2539,3 +2539,47 @@ the test note below, because that is where the cost landed.
 See also [D-49](#d-49---one-location-is-a-100-m-anchor-and-the-free-allowance-is-spent-once-per-place),
 [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
 [D-81](#d-81---the-viewer-says-what-globe-published-and-asks-once-about-the-one-act-with-no-undo).
+
+---
+
+### D-83 - What the product says about itself is pinned to what it does
+
+**Context.** Three parts running have turned up a statement the app made about itself that had
+quietly stopped being true. Part 10 found "Public Moments are still only visible to you", correct
+when written and false from the day Globe became a tab. Part 11 found the same staleness in the
+S-01 traceability row. Part 10 then *introduced* one of its own, in the sentence it wrote while
+fixing the first. That is a pattern rather than three accidents, and the common shape is a claim
+written next to a fact, with nothing connecting the two.
+
+**The bound is said in one place and quoted everywhere else.** Five surfaces told the user "about a
+kilometre" - the first-publish dialog, the viewer's disclosure, the public place sheet, Globe's
+empty state and `CapturedPlace.whatGlobeShows` - each as its own literal, none of them referring to
+`PublishedCoordinate.maxErrorMeters`, which is the number they were all describing. A change to the
+server's `MaxPublishedErrorMeters` would have left five screens stating a bound the product no
+longer had, with nothing failing. `approximateBound` is now the one string and the five interpolate
+it; that the wiring is real rather than nominal was checked by changing the phrase and watching six
+widget tests across three features fail.
+
+**The words stay words, and the number is held to them.** Generating "about two kilometres" from
+2,160 is a number-to-words problem nobody should solve in a privacy string, and "1.08 km" is not
+what the sentence should say. So the phrase is written, and a test pins `maxErrorMeters` to the
+range the phrase can honestly describe - 750 m to 1,500 m - with a failure message naming the five
+screens. Change the bound beyond that and the test says, in words, which sentences now need
+rewriting.
+
+**One claim was removed rather than rewritten.** "Only you can see this Moment, on this device and
+on any other you sign in to" was written in part 10. It is true of the *account* and false of the
+*product*: the refresh counts a Moment captured on another device and deliberately does not insert
+it (I-40, D-80), so the app does not show it there. The note now says "Only you can see this
+Moment." and stops. Where a claim cannot be checked, the fix is to say less, not to say it more
+carefully.
+
+**What this does not do.** No test can know what is true of another device, so that sentence is
+guarded only by a narrow assertion refusing the exact words that were wrong, plus I-40 in the
+register. A tripwire is not a proof, and the honest statement is that this part makes one class of
+drift fail loudly and leaves the rest to review.
+
+See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
+[D-78](#d-78---the-owner-is-told-what-globe-published-about-them-and-the-map-draws-both-circles),
+[D-81](#d-81---the-viewer-says-what-globe-published-and-asks-once-about-the-one-act-with-no-undo),
+[D-82](#d-82---the-capture-screen-asks-the-same-question-of-a-position-because-there-is-no-row-to-ask-it-of).

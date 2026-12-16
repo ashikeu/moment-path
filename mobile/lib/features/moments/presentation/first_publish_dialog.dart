@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/privacy/published_coordinate.dart';
+
 /// Asks before the first public Moment at a place, on whichever screen is publishing it.
 ///
 /// **One copy of this question, because there are two controls that ask it.** The visibility
@@ -24,7 +26,8 @@ Future<bool> confirmFirstPublish(BuildContext context) async {
       // not forever would stop someone doing a thing they are expressly allowed to undo (I-34).
       content: const Text(
         'Globe will show this place to everybody, as an approximated point up to '
-        'about a kilometre from where you really were - never your exact position.\n\n'
+        '${PublishedCoordinate.approximateBound} from where you really were - never '
+        'your exact position.\n\n'
         'That point is created once and never moves or goes away, even if you make '
         'this Moment private again or delete it. Other Moments you capture here will '
         'share the same point.\n\n'

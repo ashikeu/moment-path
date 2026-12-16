@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatting/app_formats.dart';
+import '../../../core/privacy/published_coordinate.dart';
 import '../../../data/local/app_database.dart';
 import '../../../design_system/components/notice_banner.dart';
 import '../../../design_system/components/state_views.dart';
@@ -689,9 +690,11 @@ class _Published extends StatelessWidget {
     final body = switch (disclosure) {
       PublishedDisclosure.publicAwaitingPoint => CapturedPlace.whatGlobeShows,
       PublishedDisclosure.published =>
-        'Globe shows this place as a point ${distance ?? 'up to about a kilometre'} '
-            'from where you really were, inside a circle about a kilometre wide. It is '
-            'the same point for every Moment you capture here, and it never moves.',
+        'Globe shows this place as a point '
+            '${distance ?? 'up to ${PublishedCoordinate.approximateBound}'} from where '
+            'you really were, inside a circle ${PublishedCoordinate.approximateBound} '
+            'wide. It is the same point for every Moment you capture here, and it never '
+            'moves.',
       PublishedDisclosure.publishedButPrivate =>
         'This Moment is not public now, but this place was published once and Globe '
             'still shows it${distance == null ? '' : ', $distance from where you really were'}. '

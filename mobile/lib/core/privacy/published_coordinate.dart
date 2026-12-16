@@ -25,4 +25,20 @@ abstract final class PublishedCoordinate {
   /// a position: a number in a caption is read once and forgotten, and a circle is there every time
   /// they look.
   static const double maxErrorMeters = 1080;
+
+  /// [maxErrorMeters] as a person says it, for the sentences that have to say it.
+  ///
+  /// **One string, because five surfaces were each carrying their own.** Globe's empty state, the
+  /// public place sheet, the first-publish dialog, the viewer's disclosure and
+  /// `CapturedPlace.whatGlobeShows` all told the user "about a kilometre", each as its own literal,
+  /// each describing a number none of them referred to. Nothing connected the words to the figure,
+  /// so a change to the server's `MaxPublishedErrorMeters` would have left five screens stating a
+  /// bound the product no longer had - the failure that part 10 found one instance of and spent a
+  /// part correcting.
+  ///
+  /// **Prose, not arithmetic.** "1.08 km" is not what the sentence should say, and generating "about
+  /// two kilometres" from 2,160 is a number-to-words problem nobody should solve here. So the words
+  /// stay written and `published_coordinate_test.dart` holds [maxErrorMeters] to the range they can
+  /// honestly describe: change the constant far enough and a test fails, naming the screens.
+  static const String approximateBound = 'about a kilometre';
 }

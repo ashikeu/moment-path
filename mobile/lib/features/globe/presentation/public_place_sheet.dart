@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/formatting/app_formats.dart';
+import '../../../core/privacy/published_coordinate.dart';
 import '../../../design_system/tokens.dart';
 import '../domain/globe_models.dart';
 
@@ -32,7 +33,8 @@ class PublicPlaceSheet extends StatelessWidget {
   /// in. Rounding the figure *down* in the user's favour would understate it, so it is described as
   /// "up to about a kilometre" - the error is a maximum, not an average.
   static const String approximationNotice =
-      'Public locations are approximate. This marker is up to about a kilometre from where '
+      'Public locations are approximate. This marker is up to '
+      '${PublishedCoordinate.approximateBound} from where '
       'the Moment was captured, and every Moment at one place shares the same point.';
 
   @override

@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-16 (Phase 8, part 11).
+Last updated 2026-12-16 (Phase 8, part 12).
 
 ---
 
@@ -3000,3 +3000,78 @@ reconciliation of a deletion made elsewhere (I-42), other devices' Moments count
 
 **Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
 unchanged, and still the reason the public half is not shippable.
+
+### What the product says about itself, pinned to what it does, added 2026-12-16 (part 12)
+
+**Status: one false claim removed, and one class of drift made to fail loudly.** Three parts running
+found a statement the app made about itself that had stopped being true - and part 10 wrote a new
+one while fixing the first. This part treats that as a pattern rather than three accidents.
+
+| Side | What changed |
+|---|---|
+| Backend | **Nothing** |
+| Device core | `PublishedCoordinate.approximateBound` - the bound said in words, once |
+| Device UI | Five screens now quote it instead of each carrying a literal |
+| Device UI | The capture screen's "only me" note, which part 10 had made false |
+| Device tests | `core/privacy/published_coordinate_test.dart` - the tripwire, new |
+
+### Five screens were describing a number none of them referred to
+
+The first-publish dialog, the viewer's disclosure, the public place sheet, Globe's empty state and
+`CapturedPlace.whatGlobeShows` all told the user "about a kilometre". Each was its own literal and
+none referred to `PublishedCoordinate.maxErrorMeters`, the figure they were all describing. A change
+to the server's `MaxPublishedErrorMeters` would have left five screens stating a bound the product
+no longer had, and nothing would have failed.
+
+**That the five really read the constant now was checked rather than assumed**: changing the phrase
+to "about two kilometres" failed six widget tests across Globe, the panel and the place sheet. A
+shared constant nothing actually reads is the same bug with more indirection.
+
+### The words stay written, and the number is held to them
+
+"1.08 km" is not what a privacy sentence should say, and generating "about two kilometres" from
+2,160 is a number-to-words problem that does not belong in one. So the phrase is prose, and a test
+pins `maxErrorMeters` to the range the prose can honestly describe - 750 m to 1,500 m - with a
+failure message that names the five screens and says the words need rewriting rather than the bound
+re-rounding.
+
+### A claim removed rather than reworded
+
+"Only you can see this Moment, on this device and on any other you sign in to" was written in part
+10, in the sentence immediately below the one it was correcting. It is true of the **account** and
+false of the **product**: the refresh counts a Moment captured on another device and deliberately
+does not insert it (I-40, D-80), so the app does not show it there. The note now reads "Only you can
+see this Moment." and stops.
+
+**Where a claim cannot be checked, the fix is to say less.** No test can know what is true of another
+device, so this one is guarded by a narrow assertion refusing the exact words that were wrong, and
+by I-43's neighbour I-40 in the register. That is a tripwire, not a proof, and it is recorded as
+such.
+
+### Verification
+
+- `dotnet build` / `dotnet test` - not re-run; **no backend code was changed by this part**
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **785 passed, 0 failures** (781 before, 4 new)
+- Two faults introduced on purpose and confirmed to fail the right tests
+- `grep` over `lib/` confirms one remaining literal of the phrase: the constant itself
+
+| Fault introduced | Tests that failed |
+|---|---|
+| `approximateBound` changed to "about two kilometres" | 6, across `published_coordinate_test.dart`, `globe_screen_test.dart` (2) and `moment_panel_test.dart` - which is what proves the screens read it |
+| `maxErrorMeters` moved to 5,400 | `still describe the number they stand for`, whose message names the five screens |
+
+### Still owed after part 12
+
+**This pins one claim, not every claim.** The bound is the only number the product states in prose
+in more than one place; the rest of what the app says about itself is still held together by review.
+A claim about another device, or about a surface that does not exist yet, cannot be tested at all.
+
+**The home radius and sensitive locations are untouched** (I-09, I-16, S-06). S-06 is approved and
+blocked on I-09, which is a privacy design review and a decision the user owns - options, not an
+implementation, are what is owed there, and this part did not write them.
+
+**Everything parts 9 to 11 owed is unchanged**: the capture screen still warns from this device's
+places only, no second page, one backfill a session, no reconciliation of a deletion made elsewhere
+(I-42), other devices' Moments counted but not shown (I-40), Your Moment's map without filters
+(I-41).
