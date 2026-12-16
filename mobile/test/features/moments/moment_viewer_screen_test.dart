@@ -17,6 +17,7 @@ import 'package:moment_path/features/tracking/domain/location_fix.dart';
 import 'package:moment_path/features/tracking/state/tracking_providers.dart';
 
 import '../../support/moment_test_doubles.dart';
+import '../../support/widget_tree_harness.dart';
 
 /// Tests for the viewer.
 ///
@@ -108,8 +109,14 @@ void main() {
   /// that `flutter_test` reports as pending if the scope is unmounted only by the framework's own
   /// end-of-test frame - which fails the test and then stalls the rest of the file. Same wrapper,
   /// same reason, as `moment_panel_test.dart`.
+  /// A phone-shaped screen, and the shared teardown from `support/widget_tree_test.dart`.
+  ///
+  /// **This file's own copy of that teardown had no `finally`**, so a failing assertion here left
+  /// the stream mounted and reported the rest of the file as "did not complete" - the exact trap
+  /// `moment_panel_test.dart` had already written a paragraph about. Sharing one implementation
+  /// fixes it here without anybody noticing it was broken, which is the argument for sharing it.
   void viewerTest(String description, Future<void> Function(WidgetTester) body) {
-    testWidgets(description, (tester) async {
+    widgetTreeTest(description, (tester) async {
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 2.625;
 
@@ -117,9 +124,6 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       await body(tester);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 1));
     });
   }
 
@@ -726,7 +730,7 @@ void main() {
       await pumpViewer(tester);
       await tapPublic(tester);
 
-      await tester.tap(find.byKey(const Key('viewer-publish-cancel')));
+      await tester.tap(find.byKey(const Key('first-publish-cancel')));
       await tester.pumpAndSettle();
 
       expect(await visibilityOf('m-1'), MomentVisibility.onlyMe);
@@ -740,7 +744,7 @@ void main() {
       await pumpViewer(tester);
       await tapPublic(tester);
 
-      await tester.tap(find.byKey(const Key('viewer-publish-confirm')));
+      await tester.tap(find.byKey(const Key('first-publish-confirm')));
       await tester.pumpAndSettle();
 
       expect(api.editCalls, ['changeVisibility']);

@@ -2492,3 +2492,50 @@ See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-pe
 [D-73](#d-73---the-public-location-key-base64-checked-at-start-up-and-never-un-published),
 [D-78](#d-78---the-owner-is-told-what-globe-published-about-them-and-the-map-draws-both-circles),
 [D-80](#d-80---the-device-asks-what-the-server-knows-and-never-deletes-because-the-server-was-quiet).
+
+---
+
+### D-82 - The capture screen asks the same question of a position, because there is no row to ask it of
+
+**Context.** D-81 put the first-publish confirmation on the Moment viewer and filed I-43 against
+itself: the capture screen can set a Moment public before it is ever saved, and nothing asked there.
+That is arguably the more common path, since it is where a user who means to share decides to.
+
+**The viewer's predicate cannot be reused, because it reads a column.**
+`wouldPublishForTheFirstTime` asks whether a row has a published point. On the way in there is no
+row - the point is written when the server confirms the upload - so the question has to be asked of
+the only things the capture screen holds: where the device is standing, and what this device has
+captured before. `wouldPublishForTheFirstTimeAt` finds the place a capture at this position would
+join, by the radius rule `CapturedPlace.group` replays and the server anchors with (D-49), and asks
+whether *that place* has a point. One rule, now three readers, and the boundary case is tested at
+the edge rather than assumed.
+
+**Every uncertainty in that answer resolves toward asking.** A fix that has not arrived, a places
+stream that has not produced its first list, a place another phone published at before a refresh
+brought the point (I-40) - each of them means the device cannot say, and each one asks. The
+inversion of that predicate is a real fault, not a hypothetical: made deliberately, it silences the
+question for a place the device has never seen, which is every genuinely new place.
+
+**The fix's accuracy deliberately does not widen the search.** It is tempting, since a vague fix
+might be anywhere within its circle - but matching a place is what *silences* the question, so
+inflating the radius by the accuracy would convert an uncertain position into a reason not to warn.
+The radius stays the product's one radius and the uncertainty keeps pointing at over-warning.
+
+**Asked once per capture, not once per toggle.** The agreement lives in the picker's own state, so
+a user who agrees and then cycles through the three levels while writing a caption is not asked
+again. It belongs to the screen's visit rather than to the Moment, which is why it is not in the
+capture state and dies with the screen. Re-asking would be the thing D-81 refused to do.
+
+**One dialog, shared, in `first_publish_dialog.dart`.** The viewer carried the copy inline and the
+capture screen would have been the second place to hold the most consequential sentence in the
+product. Part 10 shipped a note on this very screen that had been true when written and false for a
+week; two copies of privacy copy is two copies that will eventually disagree, and the stale half is
+the one nobody is looking at.
+
+**Consequences.** Both controls that can publish a place now ask before the first one, and I-43 is
+closed. The capture screen reads the device's places, which is a drift stream it did not have - see
+the test note below, because that is where the cost landed.
+
+See also [D-49](#d-49---one-location-is-a-100-m-anchor-and-the-free-allowance-is-spent-once-per-place),
+[D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
+[D-81](#d-81---the-viewer-says-what-globe-published-and-asks-once-about-the-one-act-with-no-undo).

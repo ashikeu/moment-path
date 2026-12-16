@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-16 (Phase 8, part 10).
+Last updated 2026-12-16 (Phase 8, part 11).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -114,6 +114,14 @@ on the place there is nothing to average: narrowing a window until one Moment su
 place's published point, which is what the point query returns for it anyway. **A filter narrows a
 set; a box narrows a coordinate**, which is why `GlobeFilter` needs no equivalent of `GlobeBounds`'
 warning and why nothing on it may ever become a radius or a centre.
+
+**Part 11 covers the other control that can publish** (D-82, closing I-43). The capture screen can
+set a Moment public before it is ever saved, where there is no row to read a point from, so the same
+question is asked of a *position*: find the place a capture here would join by D-49's radius rule -
+the third reader of that one rule - and ask whether it has a point. Every uncertainty resolves toward
+asking, and the fix's accuracy deliberately does not widen the search, because matching a place is
+what silences the question. The dialog itself is one shared function, since privacy copy kept in two
+places eventually disagrees with itself and the stale half is the one nobody reads.
 
 **Part 10 is where it reaches the person deciding** (D-81). Parts 6 and 7 explain the published
 point on a map; the control that publishes a Moment is on the viewer, which a user can reach, use and

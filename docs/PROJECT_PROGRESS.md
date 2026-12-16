@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-16 (Phase 8, part 10).
+Last updated 2026-12-16 (Phase 8, part 11).
 
 ---
 
@@ -2916,6 +2916,87 @@ about again here until a refresh brings the point, and the refresh runs once a s
 **Everything part 9 still owed is still owed**: no second page, no backfill more often than once a
 session, no reconciliation of a deletion made on another device (I-42), Moments captured on other
 devices counted but not shown (I-40), Your Moment's map without filters or a time window (I-41).
+
+**Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
+unchanged, and still the reason the public half is not shippable.
+
+### The other control that publishes, added 2026-12-16 (part 11)
+
+**Status: I-43 is closed.** Part 10 put the first-publish confirmation on the viewer and filed an
+issue against itself for the screen it did not cover. Both controls that can publish a place now ask
+before the first one.
+
+| Side | What changed |
+|---|---|
+| Backend | **Nothing**, again |
+| Device domain | `PublishedDisclosure.wouldPublishForTheFirstTimeAt`, `nearestPlaceTo` |
+| Device UI | `first_publish_dialog.dart` - one dialog, used by both screens; `_VisibilityPicker` now asks |
+| Device tests | `support/widget_tree_harness.dart` - one copy of a wrapper that existed twice |
+
+### The same question, asked of a position instead of a row
+
+The viewer reads `publicLatitude` off the Moment. On the capture screen there is no Moment: the
+point is written when the server confirms the upload, so the only things available are where the
+device is standing and what it has captured before. `wouldPublishForTheFirstTimeAt` finds the place
+a capture here would join - by the radius rule the map groups with and the server anchors with
+(D-49), nearest rather than first found, inclusive at the boundary - and asks whether that place has
+a point.
+
+**Everything it cannot answer, it answers by asking.** No fix yet, no places loaded yet, a place
+another phone published at (I-40): each of those asks. Inverting that single predicate was one of
+the four faults below, and it silences the question for every genuinely new place - which is the
+whole population this feature exists for.
+
+**The fix's accuracy does not widen the search**, tempting though it is. Matching a place is what
+*silences* the question, so widening the radius by the accuracy would turn an uncertain position
+into a reason not to warn.
+
+### One dialog, because part 10's lesson was eight days old
+
+The viewer carried the dialog's copy inline, and the capture screen would have been the second place
+holding the most consequential sentence in the product. Part 10 had just finished correcting a note
+on this very screen that was true when written and false for a week. `confirmFirstPublish` is now
+one function both screens call.
+
+### What this part cost, and where
+
+**Twenty capture-screen tests failed at once, none of them about this change.** The capture screen
+began watching the device's places, which is a drift query stream; cancelling one posts a
+zero-duration timer, and if the provider scope is unmounted only by the framework's own end-of-test
+frame, `flutter_test` fails the test for a pending timer and reports the rest of the file as "did
+not complete". So a file of twenty passing tests went red with nothing in the diff to explain it.
+
+**The wrapper that fixes it already existed, twice** - in `moment_panel_test.dart`, with a paragraph
+explaining the trap, and in `moment_viewer_screen_test.dart`, which had copied it *without the
+`finally`*, so a failing assertion there silently took the rest of that file down too. It is now one
+function in `support/widget_tree_harness.dart`, and the viewer's latent version of the bug went with
+it. The file is named `_harness` rather than `_test` because `flutter test` runs anything matching
+`*_test.dart`, which it duly did, reporting a failure in a library containing no tests.
+
+### Verification
+
+- `dotnet build` / `dotnet test` - not re-run; **no backend code was changed by this part**
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **781 passed, 0 failures** (767 before, 14 new)
+- Four faults introduced on purpose and confirmed to fail the right tests
+
+| Fault introduced | Tests that failed |
+|---|---|
+| The radius widened by 200 m | `a published place further off than the radius does not count`, `a published place beyond the radius is a different place` |
+| The first place found taken instead of the nearest | `the nearest place decides, not the first in the list` |
+| The agreement forgotten, so every toggle re-asks | `the question is asked once, not on every toggle` |
+| An unknown place resolved toward silence rather than toward asking | 4 capture tests, including `a place this device has never captured at is asked about` |
+
+### Still owed after part 11
+
+**The device still answers from its own places only.** A place another phone published at is warned
+about again until a refresh brings the point, and the refresh runs once a session (D-80). Closing
+that means asking the server at the moment of the decision, which is a network call on a screen that
+is built to work without one.
+
+**Everything part 9 and part 10 owed is unchanged**: no second page, one backfill a session, no
+reconciliation of a deletion made elsewhere (I-42), other devices' Moments counted but not shown
+(I-40), Your Moment's map without filters or a time window (I-41).
 
 **Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
 unchanged, and still the reason the public half is not shippable.

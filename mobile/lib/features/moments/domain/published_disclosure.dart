@@ -1,6 +1,8 @@
 import '../../../core/geo/geo.dart';
 import '../../../data/local/app_database.dart';
 import 'moment.dart';
+import 'moment_limits.dart';
+import 'moment_place.dart';
 
 /// Where one Moment stands with Globe: whether its **place** has published, and how far away.
 ///
@@ -81,4 +83,64 @@ enum PublishedDisclosure {
   /// is told nothing before the one act they cannot take back.
   static bool wouldPublishForTheFirstTime(CapturedMoment moment) =>
       moment.publicLatitude == null;
+
+  /// The same question for a capture that does not exist yet, asked of a position.
+  ///
+  /// **The capture screen cannot ask [wouldPublishForTheFirstTime], because there is no row.** The
+  /// point is carried per row and the row is written when the Moment is saved, so on the way *in*
+  /// the only thing available is where the device is standing and what this device already holds.
+  /// The answer comes from the places the device can see: find the one this capture would join by
+  /// D-49's radius rule - the same rule [CapturedPlace.group] replays and the server anchors with -
+  /// and ask whether that place has a published point.
+  ///
+  /// **A position matching no place is a first publish, and that is the common case.** A place this
+  /// device has never captured at has nothing published from it that this device knows of, so the
+  /// answer is yes; the risk in that direction is asking a user about a place their other phone
+  /// published (I-40), the same harmless error [wouldPublishForTheFirstTime] already accepts.
+  ///
+  /// **The fix's accuracy deliberately does not widen the search.** A vague fix is likelier to fall
+  /// inside some existing place's radius than a sharp one, and matching a place is what *silences*
+  /// the question - so inflating the radius by the accuracy would turn an uncertain position into a
+  /// reason not to warn. The radius stays the product's one radius, which leaves the uncertainty
+  /// pointing at over-warning rather than at silence.
+  static bool wouldPublishForTheFirstTimeAt(
+    double latitude,
+    double longitude,
+    Iterable<CapturedPlace> places,
+  ) {
+    final place = nearestPlaceTo(latitude, longitude, places);
+
+    return place == null || place.publicPoint == null;
+  }
+
+  /// The place a capture at this position would join, or null if it would start a new one.
+  ///
+  /// The nearest within the radius rather than the first found, for the reason
+  /// [CapturedPlace.group] gives: two anchors can sit 150 m apart with a capture inside both of
+  /// them, and picking by list order would make the answer depend on which place was created first.
+  static CapturedPlace? nearestPlaceTo(
+    double latitude,
+    double longitude,
+    Iterable<CapturedPlace> places,
+  ) {
+    CapturedPlace? nearest;
+    var nearestMeters = double.infinity;
+
+    for (final place in places) {
+      final meters = Geo.distanceMeters(
+        place.position.latitude,
+        place.position.longitude,
+        latitude,
+        longitude,
+      );
+
+      if (meters <= MomentLimits.sameLocationRadiusMeters &&
+          meters < nearestMeters) {
+        nearest = place;
+        nearestMeters = meters;
+      }
+    }
+
+    return nearest;
+  }
 }

@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/core/privacy/published_coordinate.dart';
 import 'package:moment_path/data/local/app_database.dart';
 import 'package:moment_path/features/moments/domain/moment.dart';
+import 'package:moment_path/features/moments/domain/moment_limits.dart';
+import 'package:moment_path/features/moments/domain/moment_place.dart';
 import 'package:moment_path/features/moments/domain/published_disclosure.dart';
 
 /// Tests for where one Moment stands with Globe.
@@ -151,6 +153,117 @@ void main() {
       );
 
       expect(offset, lessThan(PublishedCoordinate.maxErrorMeters));
+    });
+  });
+
+  group('the question the capture screen asks, of a position', () {
+    /// A place built the way the map builds one, from captures at a coordinate.
+    CapturedPlace placeAt({
+      required double offsetMeters,
+      double? publicLatitude,
+    }) =>
+        CapturedPlace.group([
+          moment(
+            publicLatitude: publicLatitude,
+            publicLongitude: publicLatitude == null ? null : longitude,
+            publicPublishedAt:
+                publicLatitude == null ? null : DateTime.utc(2026, 12, 14, 9),
+          ).copyWith(
+            clientMomentId: 'at-\$offsetMeters',
+            latitude: latitude + offsetMeters * metre,
+          ),
+        ]).single;
+
+    test('a position matching no place at all would be a first publish', () {
+      // The common case: a place this device has never captured at has published nothing that this
+      // device knows of.
+      expect(
+        PublishedDisclosure.wouldPublishForTheFirstTimeAt(
+          latitude,
+          longitude,
+          const [],
+        ),
+        isTrue,
+      );
+    });
+
+    test('a nearby place that has published means this is not the first', () {
+      expect(
+        PublishedDisclosure.wouldPublishForTheFirstTimeAt(
+          latitude,
+          longitude,
+          [placeAt(offsetMeters: 20, publicLatitude: latitude + 740 * metre)],
+        ),
+        isFalse,
+      );
+    });
+
+    test('a nearby place that has never published is still a first publish', () {
+      // Having captured here before is not having published from here.
+      expect(
+        PublishedDisclosure.wouldPublishForTheFirstTimeAt(
+          latitude,
+          longitude,
+          [placeAt(offsetMeters: 20)],
+        ),
+        isTrue,
+      );
+    });
+
+    test('a published place beyond the radius is a different place', () {
+      // 250 m away is not this place by D-49's rule, so its point says nothing about this one.
+      expect(
+        PublishedDisclosure.wouldPublishForTheFirstTimeAt(
+          latitude,
+          longitude,
+          [placeAt(offsetMeters: 250, publicLatitude: latitude + 740 * metre)],
+        ),
+        isTrue,
+      );
+    });
+
+    test('the nearest place decides, not the first in the list', () {
+      // Two anchors 150 m apart with the capture inside both radii. Taking the first found would
+      // make the answer depend on which place the device happened to create first - and here the
+      // two disagree, so the order would decide whether the user is warned.
+      final places = [
+        placeAt(offsetMeters: 90, publicLatitude: latitude + 740 * metre),
+        placeAt(offsetMeters: 10),
+      ];
+
+      expect(
+        PublishedDisclosure.wouldPublishForTheFirstTimeAt(
+          latitude,
+          longitude,
+          places,
+        ),
+        isTrue,
+        reason: 'the nearer place has never published, so this is a first publish',
+      );
+
+      expect(
+        PublishedDisclosure.wouldPublishForTheFirstTimeAt(
+          latitude,
+          longitude,
+          places.reversed.toList(),
+        ),
+        isTrue,
+        reason: 'and the answer cannot depend on the order',
+      );
+    });
+
+    test('a place exactly on the radius counts as this place', () {
+      // The boundary is inclusive, matching `CapturedPlace.group` and the server's anchor rule -
+      // one rule, three readers, and the same answer at the edge.
+      final place = placeAt(
+        offsetMeters: MomentLimits.sameLocationRadiusMeters,
+        publicLatitude: latitude + 740 * metre,
+      );
+
+      expect(
+        PublishedDisclosure.nearestPlaceTo(latitude, longitude, [place]),
+        isNotNull,
+      );
     });
   });
 

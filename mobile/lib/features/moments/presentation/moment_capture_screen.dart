@@ -8,8 +8,12 @@ import '../../../design_system/tokens.dart';
 import '../domain/moment.dart';
 import '../domain/moment_draft.dart';
 import '../domain/moment_limits.dart';
+import '../domain/moment_place.dart';
+import '../domain/published_disclosure.dart';
 import '../service/moment_camera.dart';
 import '../state/moment_capture_controller.dart';
+import '../state/moment_providers.dart';
+import 'first_publish_dialog.dart';
 
 /// Capturing a Moment: the camera, the caption, and who may see it.
 ///
@@ -567,15 +571,37 @@ class _CaptionField extends StatelessWidget {
   }
 }
 
-class _VisibilityPicker extends StatelessWidget {
+/// Who may see this Moment, and the question that must be asked before the answer is "everybody".
+///
+/// **Stateful for one reason: the question is asked once per capture.** Agreeing and then toggling
+/// through the three levels while writing a caption must not re-ask, because a question repeated
+/// after it has been answered is the thing D-81 refused to do - it trains the user to dismiss the
+/// one that mattered. The agreement belongs to this screen's visit rather than to the Moment, so it
+/// lives here and not in the capture state, and it dies with the screen.
+class _VisibilityPicker extends ConsumerStatefulWidget {
   const _VisibilityPicker({required this.state, required this.controller});
 
   final MomentCaptureState state;
   final MomentCaptureController controller;
 
   @override
+  ConsumerState<_VisibilityPicker> createState() => _VisibilityPickerState();
+}
+
+class _VisibilityPickerState extends ConsumerState<_VisibilityPicker> {
+  bool _hasAgreedToPublish = false;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final state = widget.state;
+
+    // **Watched here and handed to the callback, rather than read when the user taps.** A stream
+    // provider nothing is listening to has no value to read, so a `ref.read` at tap time would
+    // answer "no places" every time and ask about every place - correct in the safe direction, and
+    // useless. Watching is what makes the subscription exist; passing the list on makes the
+    // dependency visible to anybody who might otherwise remove a watch whose result is unused.
+    final places = ref.watch(capturedPlacesProvider).value ?? const <CapturedPlace>[];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -602,7 +628,7 @@ class _VisibilityPicker extends StatelessWidget {
             ),
           ],
           selected: {state.visibility},
-          onSelectionChanged: (selected) => controller.setVisibility(selected.first),
+          onSelectionChanged: (selected) => _choose(selected.first, places),
         ),
         const SizedBox(height: Spacing.xs),
         Text(
@@ -627,6 +653,48 @@ class _VisibilityPicker extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  /// Applies a choice, asking first if it would publish a place for the first time.
+  ///
+  /// **The question the viewer asks of a row, asked here of a position.** There is no row yet, so
+  /// "has this place already published" cannot be read off `publicLatitude` (D-81); it is answered
+  /// from the places this device already holds, by the radius rule the map groups with and the
+  /// server anchors with (D-49). Every uncertainty in that answer points the same way - a fix that
+  /// has not arrived, places that have not loaded, a place another phone published at (I-40) - and
+  /// that way is to ask. Over-warning costs a tap; under-warning costs a disclosure that cannot be
+  /// taken back.
+  Future<void> _choose(
+    MomentVisibility chosen,
+    List<CapturedPlace> places,
+  ) async {
+    if (chosen != MomentVisibility.public || _hasAgreedToPublish) {
+      widget.controller.setVisibility(chosen);
+
+      return;
+    }
+
+    final fix = widget.state.fix;
+
+    final wouldPublish = fix == null ||
+        PublishedDisclosure.wouldPublishForTheFirstTimeAt(
+          fix.latitude,
+          fix.longitude,
+          places,
+        );
+
+    if (wouldPublish && !await confirmFirstPublish(context)) {
+      // Declining is the absence of a choice, not a choice of "only me": the selector springs back
+      // to whatever the draft already said and nothing is changed.
+      return;
+    }
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() => _hasAgreedToPublish = true);
+    widget.controller.setVisibility(chosen);
   }
 }
 

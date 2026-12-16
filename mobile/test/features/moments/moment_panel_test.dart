@@ -16,6 +16,7 @@ import 'package:moment_path/features/moments/presentation/moment_panel.dart';
 import 'package:moment_path/features/moments/state/moment_providers.dart';
 
 import '../../support/moment_test_doubles.dart';
+import '../../support/widget_tree_harness.dart';
 
 /// Tests for Your Moment: the list of what this device has captured.
 ///
@@ -109,23 +110,10 @@ void main() {
   ///
   /// It is a wrapper rather than a line each test remembers, because a test that forgets it does
   /// not fail on its own: it takes the rest of the file down with it.
-  void panelTest(String description, Future<void> Function(WidgetTester) body) {
-    testWidgets(description, (tester) async {
-      try {
-        await body(tester);
-      } finally {
-        // In a `finally`, because a test that fails must still take its tree down. Without it one
-        // failing assertion leaves the stream mounted, the next test inherits a pending timer, and
-        // every test after it reports "did not complete" - so a single wrong `expect` reads as the
-        // whole file being broken. Learned on 2026-12-14, the expensive way.
-        await tester.pumpWidget(const SizedBox.shrink());
-
-        // A duration, not a bare pump: `pump()` with no argument schedules a frame without
-        // advancing the fake clock, so a zero-duration timer stays exactly as pending as it was.
-        await tester.pump(const Duration(milliseconds: 1));
-      }
-    });
-  }
+  /// The wrapper this file used to carry, now shared: see `support/widget_tree_test.dart`, which
+  /// explains why it exists and what the third copy of it cost.
+  void panelTest(String description, Future<void> Function(WidgetTester) body) =>
+      widgetTreeTest(description, body);
 
   Future<void> pumpPanel(
     WidgetTester tester, {

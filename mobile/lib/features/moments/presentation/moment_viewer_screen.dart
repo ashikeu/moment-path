@@ -16,6 +16,7 @@ import '../domain/moment_place.dart';
 import '../domain/moment_text.dart';
 import '../domain/published_disclosure.dart';
 import '../state/moment_providers.dart';
+import 'first_publish_dialog.dart';
 import '../state/moment_viewer_controller.dart';
 
 /// One Moment: what was captured, where it stands, and what may still be changed.
@@ -648,7 +649,7 @@ class _Visibility extends StatelessWidget {
     final isFirstPublish = chosen == MomentVisibility.public &&
         PublishedDisclosure.wouldPublishForTheFirstTime(moment);
 
-    if (isFirstPublish && !await _confirmFirstPublish(context)) {
+    if (isFirstPublish && !await confirmFirstPublish(context)) {
       // Declining is not a choice of "only me" - it is the absence of a choice, so the control
       // springs back to what the Moment already was and nothing is sent.
       return;
@@ -657,43 +658,6 @@ class _Visibility extends StatelessWidget {
     await controller.setVisibility(chosen);
   }
 
-  /// What the user is agreeing to, in the words the consequence actually has.
-  ///
-  /// The dialog names the two things that are permanent and the one that is not: the place gets a
-  /// point, the point never moves or goes away, and the Moment itself can be made private again at
-  /// any time. The last line matters as much as the first - a warning that reads as "this is
-  /// forever" when the Moment is not forever would stop a user doing something they are allowed to
-  /// undo.
-  Future<bool> _confirmFirstPublish(BuildContext context) async {
-    final agreed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Put this place on Globe?'),
-        content: const Text(
-          'Globe will show this place to everybody, as an approximated point up to '
-          'about a kilometre from where you really were - never your exact position.\n\n'
-          'That point is created once and never moves or goes away, even if you make '
-          'this Moment private again or delete it. Other Moments you capture here will '
-          'share the same point.\n\n'
-          'Who can see this Moment is still yours to change at any time.',
-        ),
-        actions: [
-          TextButton(
-            key: const Key('viewer-publish-cancel'),
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Keep it private'),
-          ),
-          FilledButton(
-            key: const Key('viewer-publish-confirm'),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Put it on Globe'),
-          ),
-        ],
-      ),
-    );
-
-    return agreed ?? false;
-  }
 }
 
 /// What Globe has published about this Moment's place, when there is anything to say.

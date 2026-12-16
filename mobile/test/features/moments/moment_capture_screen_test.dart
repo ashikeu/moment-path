@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +18,7 @@ import 'package:moment_path/features/tracking/state/tracking_providers.dart';
 
 import '../../support/moment_test_doubles.dart';
 import '../../support/tracking_test_doubles.dart';
+import '../../support/widget_tree_harness.dart';
 
 /// Tests for the capture screen.
 ///
@@ -109,6 +111,15 @@ void main() {
     await tester.pump();
   }
 
+  /// Every test here pumps the capture screen, and that screen reads the database.
+  ///
+  /// It did not always: the screen acquired a drift stream in part 11, when it needed to know
+  /// whether publishing would be a place's first publish. Twenty tests that had nothing to do with
+  /// that change then failed at once, on a pending timer, and the fix was a wrapper two other files
+  /// in this directory already had. See `support/widget_tree_test.dart`.
+  void captureTest(String description, Future<void> Function(WidgetTester) body) =>
+      widgetTreeTest(description, body);
+
   Future<void> pumpScreen(WidgetTester tester) async {
     usePhoneScreen(tester);
 
@@ -132,7 +143,7 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('there is no way to pick an existing file', (tester) async {
+  captureTest('there is no way to pick an existing file', (tester) async {
     await pumpScreen(tester);
 
     // The rule is camera-only (M-01) and the server cannot tell a camera JPEG from a gallery
@@ -147,7 +158,7 @@ void main() {
     expect(find.byIcon(Icons.folder_open), findsNothing);
   });
 
-  testWidgets('the free allowance is stated before the shutter', (tester) async {
+  captureTest('the free allowance is stated before the shutter', (tester) async {
     await pumpScreen(tester);
 
     expect(find.byKey(const Key('allowance-free')), findsOneWidget);
@@ -160,7 +171,7 @@ void main() {
     );
   });
 
-  testWidgets('a place with both free uploads spent says an ad is needed, and that there is none',
+  captureTest('a place with both free uploads spent says an ad is needed, and that there is none',
       (tester) async {
     api.allowanceResult = allowanceWith(
       verdict: MediaUploadVerdict.requiresAd,
@@ -177,7 +188,7 @@ void main() {
     expect(find.textContaining('not available in this build'), findsOneWidget);
   });
 
-  testWidgets('a full place says so and says no ad lifts it', (tester) async {
+  captureTest('a full place says so and says no ad lifts it', (tester) async {
     api.allowanceResult = allowanceWith(
       verdict: MediaUploadVerdict.atCapacity,
       freeRemaining: 0,
@@ -190,7 +201,7 @@ void main() {
     expect(find.textContaining('no ad lifts this'), findsOneWidget);
   });
 
-  testWidgets('an allowance nobody could ask for is shown as unconfirmed', (tester) async {
+  captureTest('an allowance nobody could ask for is shown as unconfirmed', (tester) async {
     api.allowanceFailure = Exception('offline');
 
     await pumpScreen(tester);
@@ -199,7 +210,7 @@ void main() {
     expect(find.textContaining('Capture anyway'), findsOneWidget);
   });
 
-  testWidgets('the caption counter counts graphemes, not code units', (tester) async {
+  captureTest('the caption counter counts graphemes, not code units', (tester) async {
     await pumpScreen(tester);
 
     // "ক্ষ": one grapheme cluster, three UTF-16 code units. Flutter's own counter would say
@@ -214,7 +225,7 @@ void main() {
     );
   });
 
-  testWidgets('a caption over the limit counts down past zero and blocks the save',
+  captureTest('a caption over the limit counts down past zero and blocks the save',
       (tester) async {
     await pumpScreen(tester);
 
@@ -232,7 +243,7 @@ void main() {
     expect(save.onPressed, isNull);
   });
 
-  testWidgets('the shutter and the save are on screen without scrolling', (tester) async {
+  captureTest('the shutter and the save are on screen without scrolling', (tester) async {
     await pumpScreen(tester);
 
     final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
@@ -253,7 +264,7 @@ void main() {
     }
   });
 
-  testWidgets('the save button says what it actually does', (tester) async {
+  captureTest('the save button says what it actually does', (tester) async {
     await pumpScreen(tester);
 
     // "Save on this device", because that is the promise being made. The upload happens when it
@@ -261,7 +272,7 @@ void main() {
     expect(find.text('Save on this device'), findsOneWidget);
   });
 
-  testWidgets('nothing captured and nothing written means nothing to save', (tester) async {
+  captureTest('nothing captured and nothing written means nothing to save', (tester) async {
     await pumpScreen(tester);
 
     final save = tester.widget<FilledButton>(find.byKey(const Key('save-moment')));
@@ -269,7 +280,7 @@ void main() {
     expect(save.onPressed, isNull);
   });
 
-  testWidgets('a photo moves to review with a retake offered', (tester) async {
+  captureTest('a photo moves to review with a retake offered', (tester) async {
     await pumpScreen(tester);
 
     await tester.tap(find.byKey(const Key('shutter-photo')));
@@ -289,7 +300,7 @@ void main() {
     expect(find.byKey(const Key('shutter-photo')), findsOneWidget);
   });
 
-  testWidgets('recording shows a countdown rather than a stopwatch', (tester) async {
+  captureTest('recording shows a countdown rather than a stopwatch', (tester) async {
     await pumpScreen(tester);
 
     await tester.tap(find.text('Video, 15s'));
@@ -310,7 +321,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('no camera still allows a written Moment, and says what is missing',
+  captureTest('no camera still allows a written Moment, and says what is missing',
       (tester) async {
     camera.failure = const CameraFailure(CameraProblem.permissionDenied);
 
@@ -340,7 +351,7 @@ void main() {
     expect(save.onPressed, isNotNull);
   });
 
-  testWidgets('a camera that failed can be retried', (tester) async {
+  captureTest('a camera that failed can be retried', (tester) async {
     camera.failure = const CameraFailure(CameraProblem.failed, 'Busy');
 
     await pumpScreen(tester);
@@ -355,7 +366,7 @@ void main() {
     expect(find.byKey(const Key('shutter-photo')), findsOneWidget);
   });
 
-  testWidgets('no fix means the screen says so and the save is blocked', (tester) async {
+  captureTest('no fix means the screen says so and the save is blocked', (tester) async {
     location.fix = null;
 
     await pumpScreen(tester);
@@ -371,7 +382,7 @@ void main() {
     expect(save.onPressed, isNull);
   });
 
-  testWidgets('a vague fix warns about losing the ability to edit', (tester) async {
+  captureTest('a vague fix warns about losing the ability to edit', (tester) async {
     location.fix = testFix(accuracyMeters: 400);
 
     await pumpScreen(tester);
@@ -381,7 +392,7 @@ void main() {
     expect(find.textContaining('may not be able to edit it afterwards'), findsOneWidget);
   });
 
-  testWidgets('the sharing levels are offered but not overpromised', (tester) async {
+  captureTest('the sharing levels are offered but not overpromised', (tester) async {
     await pumpScreen(tester);
     await scrollTo(tester, find.byKey(const Key('visibility')));
 
@@ -394,7 +405,7 @@ void main() {
     expect(find.textContaining('Only you can see this Moment'), findsOneWidget);
   });
 
-  testWidgets('choosing Public says it goes on Globe, not that nobody can see it', (tester) async {
+  captureTest('choosing Public says it goes on Globe, not that nobody can see it', (tester) async {
     // **This assertion exists because its opposite was shipped.** Before Globe, neither shared
     // level had a surface and this note told the user that a public Moment was "still only
     // visible to you". Globe is a tab now, so that sentence became false while sitting directly
@@ -405,12 +416,166 @@ void main() {
     await tester.tap(find.text('Public'));
     await tester.pumpAndSettle();
 
+    // Part 11 put a question in front of this: the note describes a choice that has been made, so
+    // the choice has to be made before it can be read.
+    await tester.tap(find.byKey(const Key('first-publish-confirm')));
+    await tester.pumpAndSettle();
+
     expect(find.textContaining('appear on Globe'), findsOneWidget);
     expect(find.textContaining('never your exact position'), findsOneWidget);
     expect(find.textContaining('still only visible to you'), findsNothing);
   });
 
-  testWidgets('choosing Earth Mates still says there is nowhere for it to go', (tester) async {
+  group('the first publish of a place, asked before the Moment exists', () {
+    /// A capture already at the fix's own coordinate, so it anchors the place the screen is standing
+    /// in. [publicLatitude] decides whether that place has published.
+    Future<void> seedPlaceHere({
+      double? publicLatitude,
+      double offsetMeters = 0,
+    }) async {
+      await database.into(database.capturedMoments).insert(
+            CapturedMomentsCompanion.insert(
+              clientMomentId: 'seed-\$offsetMeters',
+              capturedAt: DateTime.utc(2026, 12, 11, 8),
+
+              // Metres north, converted crudely on purpose: the figure only has to land inside or
+              // outside a 100 m radius, and a test that needed it to be exact would be testing the
+              // conversion rather than the rule.
+              latitude: 23.8103 + offsetMeters / 111320,
+              longitude: 90.4125,
+              accuracyMeters: 8,
+              visibility: MomentVisibility.onlyMe,
+              isQueued: const Value(false),
+              syncedAt: Value(DateTime.utc(2026, 12, 11, 8, 1)),
+              publicLatitude: Value(publicLatitude),
+              publicLongitude: Value(publicLatitude == null ? null : 90.4125),
+              publicPublishedAt: Value(
+                publicLatitude == null ? null : DateTime.utc(2026, 12, 11, 9),
+              ),
+              createdAt: DateTime.utc(2026, 12, 11, 8),
+            ),
+          );
+    }
+
+    Future<void> tapPublic(WidgetTester tester) async {
+      await scrollTo(tester, find.byKey(const Key('visibility')));
+      await tester.tap(find.text('Public'));
+      await tester.pumpAndSettle();
+    }
+
+    /// What the selector currently reads, which is the draft's visibility.
+    bool isPublicSelected(WidgetTester tester) => tester
+        .widget<SegmentedButton<MomentVisibility>>(find.byKey(const Key('visibility')))
+        .selected
+        .contains(MomentVisibility.public);
+
+    captureTest('a place this device has never captured at is asked about', (tester) async {
+      // The common case, and the one that matters: nothing here has published, so saving this
+      // Moment public would create a point that never goes away (D-72, D-73).
+      await pumpScreen(tester);
+      await tapPublic(tester);
+
+      expect(find.byKey(const Key('first-publish')), findsOneWidget);
+      expect(find.textContaining('never your exact position'), findsOneWidget);
+      expect(find.textContaining('never moves or goes away'), findsOneWidget);
+      expect(find.textContaining('still yours to change at any time'), findsOneWidget);
+    });
+
+    captureTest('declining leaves the draft exactly as it was', (tester) async {
+      await pumpScreen(tester);
+      await tapPublic(tester);
+
+      await tester.tap(find.byKey(const Key('first-publish-cancel')));
+      await tester.pumpAndSettle();
+
+      // Not "only me" as a fresh choice - unchanged. The selector springs back and the note under
+      // it still describes the level the draft actually has.
+      expect(isPublicSelected(tester), isFalse);
+      expect(find.textContaining('Only you can see this Moment'), findsOneWidget);
+    });
+
+    captureTest('agreeing makes the draft public', (tester) async {
+      await pumpScreen(tester);
+      await tapPublic(tester);
+
+      await tester.tap(find.byKey(const Key('first-publish-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(isPublicSelected(tester), isTrue);
+    });
+
+    captureTest('a place that has already published is not asked about', (tester) async {
+      // **The asymmetry D-81 turns on.** A second public Moment at a place discloses nothing the
+      // first did not, so there is nothing here to warn about - and the device can answer that
+      // from the places it already holds, without the row this capture has not become yet.
+      await seedPlaceHere(publicLatitude: 23.8103 + 740 / 111320);
+
+      await pumpScreen(tester);
+      await tapPublic(tester);
+
+      expect(find.byKey(const Key('first-publish')), findsNothing);
+      expect(isPublicSelected(tester), isTrue);
+    });
+
+    captureTest('a place captured at but never published is still asked about', (tester) async {
+      // Having been here before is not having published from here. The predicate is the point,
+      // not the history (D-81).
+      await seedPlaceHere();
+
+      await pumpScreen(tester);
+      await tapPublic(tester);
+
+      expect(find.byKey(const Key('first-publish')), findsOneWidget);
+    });
+
+    captureTest('a published place further off than the radius does not count', (tester) async {
+      // 250 m away is a different place by D-49's rule, and its point says nothing about this one.
+      // The radius is the product's radius and is deliberately not widened by the fix's accuracy:
+      // matching a place is what silences the question, so a vague fix must not buy silence.
+      await seedPlaceHere(
+        publicLatitude: 23.8103 + 740 / 111320,
+        offsetMeters: 250,
+      );
+
+      await pumpScreen(tester);
+      await tapPublic(tester);
+
+      expect(find.byKey(const Key('first-publish')), findsOneWidget);
+    });
+
+    captureTest('the question is asked once, not on every toggle', (tester) async {
+      // A question repeated after it has been answered is the thing D-81 refused to do: it trains
+      // the user to dismiss the one that mattered.
+      await pumpScreen(tester);
+      await tapPublic(tester);
+
+      await tester.tap(find.byKey(const Key('first-publish-confirm')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Only me'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Public'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('first-publish')), findsNothing);
+      expect(isPublicSelected(tester), isTrue);
+    });
+
+    captureTest('the two private levels are never asked about', (tester) async {
+      await pumpScreen(tester);
+      await scrollTo(tester, find.byKey(const Key('visibility')));
+
+      await tester.tap(find.text('Earth Mates'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('first-publish')), findsNothing);
+
+      await tester.tap(find.text('Only me'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('first-publish')), findsNothing);
+    });
+  });
+
+  captureTest('choosing Earth Mates still says there is nowhere for it to go', (tester) async {
     // The half of the old note that is still true (E-02): an Earth Mate Moment is stored with
     // that setting and seen by nobody, because the surface does not exist.
     await pumpScreen(tester);
@@ -422,7 +587,7 @@ void main() {
     expect(find.textContaining('still only visible to you'), findsOneWidget);
   });
 
-  testWidgets('saving writes the Moment and closes the screen', (tester) async {
+  captureTest('saving writes the Moment and closes the screen', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [

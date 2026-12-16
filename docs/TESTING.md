@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-16 (Phase 8, part 10).
+Last updated 2026-12-16 (Phase 8, part 11).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 767 tests. No external dependencies.
+# Flutter: 781 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -168,6 +168,59 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-16 (Phase 8, part 11)
+
+```
+dotnet build / dotnet test     → not re-run; no backend code changed by this part
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  781 tests (14 new)
+```
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `published_disclosure_test.dart` | 19 (+6) | Asking the first-publish question of a position, including at the radius boundary |
+| `moment_capture_screen_test.dart` | 28 (+8) | That the screen asks, asks once, and asks whenever it cannot be sure |
+| `support/widget_tree_harness.dart` | - | One copy of a wrapper that existed twice and was missing a `finally` in one of them |
+
+### The part where twenty unrelated tests went red
+
+The capture screen started watching the device's places, which is a drift query stream. Cancelling
+one posts a zero-duration `Timer` (`StreamQueryStore.markAsClosed`), and if the `ProviderScope` is
+unmounted only by the framework's own end-of-test frame, that timer is created with no pump left to
+run it: `flutter_test` fails the test for a pending timer, and **every test after it in the file
+reports "did not complete"**. Twenty capture tests, none of them about publishing, failed together.
+
+**The wrapper that fixes it had been written twice already.** `moment_panel_test.dart` had it with a
+paragraph of explanation; `moment_viewer_screen_test.dart` had copied it **without the `finally`**,
+so a failing assertion in that file would have taken the rest of the file down in the same
+unreadable way - a bug sitting in the test harness, waiting for a red test to reveal it. Both now
+delegate to `widgetTreeTest` in `support/widget_tree_harness.dart`.
+
+**The harness file is not named `_test.dart`, and that was learned here too.** `flutter test` runs
+every file under `test/` matching `*_test.dart`, so the first name made the runner load a library
+with no `main()` and report a failure naming a file that contains no tests.
+
+| Fault introduced on purpose | Tests that failed |
+|---|---|
+| The place-matching radius widened by 200 m | `a published place further off than the radius does not count`, `a published place beyond the radius is a different place` |
+| The first place found taken rather than the nearest | `the nearest place decides, not the first in the list` |
+| `_hasAgreedToPublish` removed, so every toggle re-asks | `the question is asked once, not on every toggle` |
+| `place == null` resolved toward silence instead of toward asking | 4 capture tests, including `a place this device has never captured at is asked about` |
+
+### Why the fourth fault is the one to keep in mind
+
+`return place == null || place.publicPoint == null` becomes `place != null && ...` by deleting four
+characters, and it reads just as sensibly: "a place with no point would be a first publish". What it
+actually does is stop asking about any position the device has never captured at - every genuinely
+new place, which is the entire population the warning exists for. It is the capture-screen twin of
+part 10's discarded dialog answer: a privacy control that is present, looks right, and does nothing.
+
+### A boundary asserted at the boundary
+
+`a place exactly on the radius counts as this place` pins the comparison as inclusive, matching
+`CapturedPlace.group` and the server's anchor rule. One rule with three readers is one rule that can
+disagree with itself at the edge, and the edge is where nobody looks.
 
 ### Results actually observed on 2026-12-16 (Phase 8, part 10)
 
