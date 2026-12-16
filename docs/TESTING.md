@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-16 (Phase 8, part 13).
+Last updated 2026-12-16 (Phase 8, part 14).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 785 tests. No external dependencies.
+# Flutter: 792 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -155,8 +155,11 @@ Two defects were found by these tests rather than by inspection, and fixed:
   The integration suite substitutes only the verifier; everything else is production code.
   This path is covered by manual sign-in on a device, and is not recorded as verified until
   that has actually been done.
-- No end-to-end test of the `AuthInterceptor` retry-once behaviour. The single-flight renewal
-  it depends on is covered directly.
+- ~~No end-to-end test of the `AuthInterceptor` retry-once behaviour.~~ **Closed 2026-12-16
+  (part 14)**: `core/network/auth_interceptor_test.dart` drives the real interceptor chain through a
+  scripted `HttpClientAdapter`. The renewal *count* under concurrency is still covered only at the
+  controller, for the reason given in that file and below - it is not deterministically observable
+  through the interceptor.
 - Coverage is not measured yet. `coverlet.collector` is present on the backend test projects.
 
 ## 7. Operational note
@@ -168,6 +171,60 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-16 (Phase 8, part 14)
+
+```
+dotnet build / dotnet test     → not re-run; no backend code changed by this part
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  792 tests (7 new)
+```
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `core/network/auth_interceptor_test.dart` | 7 (new) | That a 401 is renewed and replayed exactly once, and that nothing else is |
+
+### No mock-HTTP package, and none needed
+
+Dio's own seam is `httpClientAdapter`, so a scripted adapter replaces the socket and leaves the
+whole interceptor chain - base URL, failure mapping, diagnostics, auth - running as it does in
+production. The adapter is installed on **both** clients, because the retry is deliberately issued
+on the unauthenticated `dioProvider` rather than back through the authenticated one; faking only one
+would leave the replay trying to open a real socket and fail for a reason unrelated to the test.
+
+### A test that passed while describing something that never happened
+
+The adapter first recorded `RequestOptions` and read the `Authorization` header off them afterwards.
+The interceptor retries by mutating `err.requestOptions` - the same object the adapter was handed
+for the first attempt - so the recorded list showed the renewed token **twice**, and the assertion
+that the original request carried the stale one passed against a list that could not distinguish
+them. The header is now snapshotted at send time. A recording test that holds a mutable object is
+recording the end state, not the sequence.
+
+### The assertion that was removed for being a scheduler report
+
+`refreshCallCount == 1` for three concurrent refusals is the property that matters most - the server
+rotates the refresh token on every use and treats a reused one as theft - and it is **not** asserted
+here. Through the interceptor, each refusal reaches renewal via its own chain of asynchronous
+handlers, so whether the second arrives before the first renewal completes depends on microtask
+scheduling. The assertion passed or failed with the number of pumps before the gate was released,
+and would have gone green with the single-flight removed as readily as with it present.
+
+`auth_controller_test.dart`'s "three callers share one renewal" proves it properly, by calling
+`forceRefresh` three times in one event-loop turn. This file asserts what does hold deterministically
+at its level: no request is dropped, and none is replayed with a token the server has already
+refused.
+
+| Fault introduced on purpose | Tests that failed |
+|---|---|
+| The replay sent with the refused token instead of the renewed one | `is renewed once and the request is replayed with the new token`, `all come back, and every replay carries the renewed token` |
+| Renewal triggered on any status but 404, rather than only on 401 | `a 403 is not a 401, and is not retried`, `a 500 is passed through untouched and renews nothing` |
+
+**The obvious third fault was not run: removing the retried marker.** With the adapter answering 401
+to everything, that produces the infinite refresh-and-retry loop the marker exists to prevent, and
+the test would hang rather than fail. `does not retry a second time when the renewed token is
+refused too` asserts the request count directly instead, which is the same guarantee without hanging
+the suite to prove it.
 
 ### Part 13 ran no tests, and that is the honest entry
 

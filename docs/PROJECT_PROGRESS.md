@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-16 (Phase 8, part 13).
+Last updated 2026-12-16 (Phase 8, part 14).
 
 ---
 
@@ -3135,3 +3135,57 @@ preamble forbids: an assistant recommendation is never to be read as a user deci
 **Everything parts 9 to 12 owed is unchanged**, including the two that touch this one: the capture
 screen warns from this device's places only, and other devices' Moments are counted but not shown
 (I-40).
+
+### A named test gap closed, 2026-12-16 (part 14)
+
+**Status: the `AuthInterceptor` retry-once behaviour now has an end-to-end test**, which TESTING.md
+has listed as a gap since the auth work. D-84 is still `AWAITING APPROVAL` and untouched, so this
+part took the next thing that needed no decision.
+
+| Side | What changed |
+|---|---|
+| Backend | **Nothing** |
+| Device | **Nothing** - no production code changed; the interceptor is as it was |
+| Device tests | `core/network/auth_interceptor_test.dart`, 7 tests over the real interceptor chain |
+
+### What it covers, and how
+
+A scripted `HttpClientAdapter` replaces the socket, so base URL resolution, failure mapping,
+diagnostics and auth all run as in production. A 401 is renewed and replayed once, with the new
+token; a second 401 on the replay is not retried again; a 500 and a 403 are passed through
+untouched and renew nothing; a request with no session is refused before reaching the network. The
+adapter is installed on both clients, because the replay deliberately goes out on the
+unauthenticated one.
+
+### What this part got wrong, twice, in the test rather than the code
+
+**The adapter recorded request objects and read their headers afterwards.** The interceptor retries
+by mutating the same `RequestOptions` it was given, so the recording showed the renewed token twice
+and an assertion about the original request's stale token passed without being able to see it. The
+header is now captured at send time.
+
+**An assertion about concurrent renewals was removed rather than fixed.** `refreshCallCount == 1`
+for three simultaneous refusals is the property that matters most, and it is not deterministically
+observable through the interceptor: each refusal reaches renewal through its own asynchronous
+chain, so the count depended on how many times the test pumped before releasing the gate. It would
+have gone green with the single-flight removed. The controller test proves it properly by calling
+`forceRefresh` three times in one event-loop turn; this file asserts instead that no request is
+dropped and none is replayed with a refused token.
+
+### Verification
+
+- `dotnet build` / `dotnet test` - not re-run; **no backend code was changed by this part**
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **792 passed, 0 failures** (785 before, 7 new)
+- Two faults introduced on purpose and confirmed to fail the right tests; a third - removing the
+  retried marker - was deliberately **not** run, because against an adapter answering 401 to
+  everything it produces the infinite loop the marker prevents, and would hang the suite rather than
+  fail it
+
+### Still owed after part 14
+
+**The remaining named test gaps**: no widget test for the diagnostics screen, no coverage
+measurement, and the live Google token path, which cannot be automated and is still waiting on a
+manual device sign-in (I-21).
+
+**Everything parts 9 to 13 owed is unchanged**, including the decision D-84 asks for.
