@@ -55,6 +55,7 @@ void main() {
     String? text = 'A quiet afternoon.',
     MomentMediaKind? mediaKind,
     String? mediaPath,
+    bool placeNeverPublic = false,
   }) {
     return dao.enqueueCapture(
       clientMomentId: id,
@@ -68,6 +69,7 @@ void main() {
       text: text,
       mediaKind: mediaKind,
       mediaPath: mediaPath,
+      placeNeverPublic: placeNeverPublic,
     );
   }
 
@@ -190,6 +192,25 @@ void main() {
       // Still queued, and no refusal on the row: there is nothing to tell the user yet.
       expect(stored.serverRefusalCode, isNull);
       expect(stored.isQueued, isTrue);
+    });
+
+    test('the place mark on the row is sent with the capture (D-84, option B)', () async {
+      await store(placeNeverPublic: true);
+
+      await capture.handle(payload());
+
+      // **Read off the row, not the queue.** The outbox carries only the identifier (D-66), so a
+      // mark the user set while offline reaches the server only if the handler reads the column -
+      // and a capture that silently dropped it would create an unmarked place at somebody's home.
+      expect(api.sentPlaceNeverPublic, isTrue);
+    });
+
+    test('an ordinary capture sends no mark at all', () async {
+      await store();
+
+      await capture.handle(payload());
+
+      expect(api.sentPlaceNeverPublic, isFalse);
     });
 
     test('a lapsed session is retryable, because signing in again fixes it', () async {
@@ -348,6 +369,7 @@ class _FakeMomentsApi extends MomentsApi {
   /// What the server says Globe published about this Moment's place, if anything (I-39).
   PublicPoint? nextPublicPoint;
   String? sentText;
+  bool? sentPlaceNeverPublic;
   int? mediaByteSize;
   Duration? mediaDuration;
 
@@ -363,9 +385,11 @@ class _FakeMomentsApi extends MomentsApi {
     String? text,
     String? mediaPath,
     MomentMediaKind? mediaKind,
+    bool placeNeverPublic = false,
   }) async {
     captureCalls++;
     sentText = text;
+    sentPlaceNeverPublic = placeNeverPublic;
 
     final toThrow = failWith;
 

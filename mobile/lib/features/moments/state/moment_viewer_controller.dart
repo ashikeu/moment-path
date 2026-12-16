@@ -17,7 +17,17 @@ import '../service/moment_edit_service.dart';
 import 'moment_providers.dart';
 
 /// What the viewer is doing.
-enum ViewerAction { none, savingText, removingText, savingMedia, removingMedia, visibility }
+enum ViewerAction {
+  none,
+  savingText,
+  removingText,
+  savingMedia,
+  removingMedia,
+  visibility,
+
+  /// Marking the place never-public, or withdrawing that (D-84, option B).
+  placeNeverPublic,
+}
 
 /// Everything the viewer draws from, besides the row itself.
 ///
@@ -269,6 +279,33 @@ class MomentViewerController extends Notifier<MomentViewerState> {
     );
   }
 
+  /// Marks this Moment's **place** never-public, or withdraws that (D-84, option B).
+  ///
+  /// **Marking makes every Moment at this place private, including this one**, so the message says
+  /// so rather than reporting a flag that was set. The row this screen draws is watched from the
+  /// database, so the visibility control springs to "Only me" because the row changed - not
+  /// because anything here told it to.
+  Future<void> setPlaceNeverPublic(bool neverPublic) async {
+    if (state.isBusy) {
+      return;
+    }
+
+    state = state.copyWith(
+      action: ViewerAction.placeNeverPublic,
+      clearMessage: true,
+    );
+
+    _report(
+      await ref.read(momentEditServiceProvider).setPlaceNeverPublic(
+            clientMomentId: clientMomentId,
+            neverPublic: neverPublic,
+          ),
+      done: neverPublic
+          ? 'This place is marked never public, and every Moment here is now private.'
+          : 'This place can be put on Globe again. Nothing was published.',
+    );
+  }
+
   Future<void> removeMedia() async {
     if (state.isBusy) {
       return;
@@ -469,6 +506,14 @@ class MomentViewerController extends Notifier<MomentViewerState> {
         MomentRefusal.videoTooLong => 'That video is longer than 15 seconds.',
         MomentRefusal.duplicateCapture =>
           'A Moment already exists at this place at that exact time.',
+
+        // **The message names the repair, because the user has it on this screen.** This arrives
+        // when the device offered Public at a place another phone marked and the refresh had not
+        // brought the mark yet (D-80) - so the honest thing to say is what the server now knows
+        // and what to do about it, not "not allowed".
+        MomentRefusal.placeNeverPublic =>
+          'This place is marked never public, so nothing here can go on Globe. Turn that off '
+              'first if you want to publish it.',
         MomentRefusal.other => 'The server did not accept this change.',
       };
 }

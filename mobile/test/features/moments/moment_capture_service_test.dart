@@ -274,6 +274,7 @@ class _FailingMomentDao extends MomentDao {
     String? mediaPath,
     int? mediaByteSize,
     Duration? mediaDuration,
+    bool placeNeverPublic = false,
   }) async {
     throw StateError('The disk is full.');
   }

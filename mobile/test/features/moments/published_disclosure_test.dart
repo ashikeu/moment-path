@@ -24,6 +24,7 @@ void main() {
     double? publicLatitude,
     double? publicLongitude,
     DateTime? publicPublishedAt,
+    bool placeNeverPublic = false,
   }) =>
       CapturedMoment(
         clientMomentId: 'm-1',
@@ -39,6 +40,7 @@ void main() {
         publicLatitude: publicLatitude,
         publicLongitude: publicLongitude,
         publicPublishedAt: publicPublishedAt,
+        placeNeverPublic: placeNeverPublic,
         createdAt: DateTime.utc(2026, 12, 14, 9),
       );
 

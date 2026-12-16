@@ -121,6 +121,17 @@ public sealed class MomentService(
                 "A latitude within ±90 and a longitude within ±180 are required.");
         }
 
+        // The two fields contradict each other, so neither is applied (D-84, option B). Resolving
+        // it either way would be the server deciding something the user did not: honouring the
+        // visibility publishes a place they asked to keep off Globe, and honouring the flag
+        // silently stores a Moment they marked public as private.
+        if (request.PlaceNeverPublic && request.Visibility == MomentVisibility.Public)
+        {
+            return MomentResult<CapturedMoment>.Failure(
+                MomentFailureReason.InvalidRequest,
+                "A Moment cannot be public at a place marked never public.");
+        }
+
         // Before anything else, and before a single byte is written: a retry of a capture that
         // already landed must resolve to the Moment it created rather than spending the allowance
         // again. The bytes it re-sent are discarded.
@@ -161,6 +172,19 @@ public sealed class MomentService(
             {
                 return Invalid<CapturedMoment>(exception);
             }
+        }
+        else if (location.IsNeverPublic && request.Visibility == MomentVisibility.Public)
+        {
+            // **Before a byte is written and before the allowance is touched** (D-84, option B).
+            // The check has to sit here rather than beside the publish below, because by then the
+            // media has been stored and charged - and a capture refused after that has either
+            // spent a free upload on nothing or left the service undoing work it should not have
+            // started. A new place cannot reach this: a place created by this very request has no
+            // flag yet, and the request's own flag is handled after the Moment is built.
+            return MomentResult<CapturedMoment>.Failure(
+                MomentFailureReason.PlaceIsNeverPublic,
+                "This place is marked never public. Change that first to put a Moment here on "
+                    + "Globe.");
         }
         else if (await store.HasMomentAtAsync(
                      userId,
@@ -228,6 +252,16 @@ public sealed class MomentService(
         if (request.Visibility == MomentVisibility.Public)
         {
             publicLocations.Publish(location, now);
+        }
+
+        // **After the publish branch, and the two cannot both run** - the contradiction was
+        // refused above, so a request that reaches here asking for the flag is not also asking to
+        // publish. It goes through the same helper the endpoint uses, which is what keeps "mark a
+        // place" meaning one thing: at a place that already exists and already has public Moments,
+        // a capture that raises the flag empties the marker exactly as the viewer's control would.
+        if (request.PlaceNeverPublic)
+        {
+            await MarkPlaceNeverPublicAsync(userId, location, now, cancellationToken);
         }
 
         if (locationIsNew)
@@ -538,6 +572,36 @@ public sealed class MomentService(
 
         var now = timeProvider.GetUtcNow();
 
+        // The other door into publishing, and it has to be here as well as in capture: a Moment
+        // captured privately and opened up later is the commonest way a place first becomes
+        // public, and D-59 deliberately leaves this change unfrozen by distance.
+        //
+        // The place is loaded only for this. A Moment turning private again does not clear the
+        // point, for the reason PublicLocationPublisher.Publish gives: recomputing it later would
+        // be a second sample of the same truth.
+        // Null unless this change publishes, which is what makes the publish below unconditional:
+        // there is one test of the visibility rather than two that could drift apart.
+        MomentLocation? location = null;
+
+        if (visibility == MomentVisibility.Public)
+        {
+            location = await store.FindLocationAsync(
+                userId,
+                moment.LocationId,
+                cancellationToken);
+
+            // **Refused before the Moment is touched** (D-84, option B). Checking after the
+            // visibility had been set would leave a Moment stored as public with no point behind
+            // it - the one state A-02 forbids - so the order is load, refuse, change, publish.
+            if (location is { IsNeverPublic: true })
+            {
+                return MomentResult<Moment>.Failure(
+                    MomentFailureReason.PlaceIsNeverPublic,
+                    "This place is marked never public. Change that first to put this Moment on "
+                        + "Globe.");
+            }
+        }
+
         try
         {
             moment.ChangeVisibility(visibility, now);
@@ -547,29 +611,120 @@ public sealed class MomentService(
             return Invalid<Moment>(exception);
         }
 
-        if (visibility == MomentVisibility.Public)
+        if (location is not null)
         {
-            // The other door into publishing, and it has to be here as well as in capture: a
-            // Moment captured privately and opened up later is the commonest way a place first
-            // becomes public, and D-59 deliberately leaves this change unfrozen by distance.
-            //
-            // The place is loaded only for this. A Moment turning private again does not clear the
-            // point, for the reason PublicLocationPublisher.Publish gives: recomputing it later
-            // would be a second sample of the same truth.
-            var location = await store.FindLocationAsync(
-                userId,
-                moment.LocationId,
-                cancellationToken);
-
-            if (location is not null)
-            {
-                publicLocations.Publish(location, now);
-            }
+            publicLocations.Publish(location, now);
         }
 
         await store.SaveChangesAsync(cancellationToken);
 
         return MomentResult<Moment>.Success(moment);
+    }
+
+    /// <summary>
+    /// Marks the place a Moment belongs to as never-public, or withdraws that (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>Addressed by a Moment and applied to a place</strong>, which is the one awkward
+    /// thing about this operation and is deliberate. Every route in this product is addressed by
+    /// the device-generated Moment identifier, and a place has no identifier a device can quote -
+    /// the anchor's own identifier is server-generated and never leaves the server. So the client
+    /// names a Moment it holds, and the server resolves the place from it.
+    /// </para>
+    /// <para>
+    /// <strong>Marking makes every Moment at the place private, and that is the feature.</strong>
+    /// A user reaching for this at a place they have already published from is asking for the
+    /// place to come off Globe, and raising a flag that only governs future publishes would leave
+    /// it exactly where it was. The published point itself survives - it has to (D-73) - but Globe
+    /// draws a place only where something public stands at it, so a place with nothing public at it
+    /// is absent from the map. What the user cannot be given is the point's deletion, and the
+    /// client says so rather than implying otherwise.
+    /// </para>
+    /// <para>
+    /// <strong>Withdrawing it publishes nothing.</strong> Clearing the flag restores the ability to
+    /// make a Moment here public; it does not make one public, and nothing that was made private by
+    /// the marking is put back. Restoring the previous visibilities would mean storing them, which
+    /// is a record of what a user used to share, kept for a convenience nobody asked for.
+    /// </para>
+    /// </remarks>
+    public async Task<MomentResult<Moment>> SetPlaceNeverPublicAsync(
+        Guid userId,
+        string clientMomentId,
+        bool neverPublic,
+        CancellationToken cancellationToken)
+    {
+        var moment = await store.FindMomentAsync(userId, clientMomentId, cancellationToken);
+
+        if (moment is null)
+        {
+            return MomentResult<Moment>.Failure(MomentFailureReason.MomentNotFound);
+        }
+
+        var location = await store.FindLocationAsync(
+            userId,
+            moment.LocationId,
+            cancellationToken);
+
+        if (location is null)
+        {
+            // A Moment whose place cannot be found is a broken row rather than a missing one, and
+            // the foreign key makes it impossible - but the alternative to handling it is a null
+            // dereference on a privacy control, so it is reported as not-found like any other
+            // identifier that resolves to nothing.
+            return MomentResult<Moment>.Failure(MomentFailureReason.MomentNotFound);
+        }
+
+        var now = timeProvider.GetUtcNow();
+
+        if (neverPublic)
+        {
+            await MarkPlaceNeverPublicAsync(userId, location, now, cancellationToken);
+        }
+        else
+        {
+            location.AllowPublishing(now);
+        }
+
+        await store.SaveChangesAsync(cancellationToken);
+
+        // The Moment this was addressed by, which the marking may itself have made private. The
+        // client needs that: the control it just used is on a screen showing this Moment's
+        // visibility, and returning the row as it stood before the cascade would make the screen
+        // disagree with the server until the next refresh.
+        return MomentResult<Moment>.Success(moment);
+    }
+
+    /// <summary>
+    /// The one implementation of what marking a place never-public does.
+    /// </summary>
+    /// <remarks>
+    /// Shared by the capture form and the dedicated endpoint, so that the flag means the same
+    /// thing however it is raised. Making the Moments private is not a side effect of the flag: it
+    /// is the half of the operation the user can actually see, since the flag alone governs only
+    /// what happens next.
+    /// </remarks>
+    private async Task MarkPlaceNeverPublicAsync(
+        Guid userId,
+        MomentLocation location,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        location.MarkNeverPublic(now);
+
+        var atThisPlace = await store.ListMomentsAtLocationAsync(
+            userId,
+            location.Id,
+            cancellationToken);
+
+        foreach (var other in atThisPlace)
+        {
+            // OnlyMe rather than EarthMate: the user asked for this place not to be discoverable,
+            // and stepping it down one level to a sharing tier they did not choose would be the
+            // server answering a question it was not asked. ChangeVisibility is idempotent, so
+            // every already-private Moment here is left untouched, timestamp included.
+            other.ChangeVisibility(MomentVisibility.OnlyMe, now);
+        }
     }
 
     /// <summary>

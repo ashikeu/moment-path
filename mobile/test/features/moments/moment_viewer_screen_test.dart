@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moment_path/data/local/app_database.dart';
+import 'package:moment_path/core/network/api_failure.dart';
 import 'package:moment_path/data/local/providers.dart';
 import 'package:moment_path/features/moments/data/moment_payloads.dart';
 import 'package:moment_path/features/moments/data/moments_api.dart';
@@ -79,6 +80,7 @@ void main() {
     double? publicLatitude,
     double? publicLongitude,
     DateTime? publicPublishedAt,
+    bool placeNeverPublic = false,
   }) async {
     await database.into(database.capturedMoments).insert(
           CapturedMomentsCompanion.insert(
@@ -98,6 +100,7 @@ void main() {
             publicLatitude: Value(publicLatitude),
             publicLongitude: Value(publicLongitude),
             publicPublishedAt: Value(publicPublishedAt),
+            placeNeverPublic: Value(placeNeverPublic),
             createdAt: DateTime.utc(2026, 12, 12, 10),
           ),
         );
@@ -788,6 +791,170 @@ void main() {
 
       expect(find.byType(AlertDialog), findsNothing);
       expect(api.editCalls, ['changeVisibility']);
+    });
+  });
+
+  group('keeping a place off Globe (D-84, option B)', () {
+    viewerTest('the switch is off and Public is offered at an ordinary place', (tester) async {
+      await seed();
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-never-public')));
+
+      final control = tester.widget<SwitchListTile>(
+        find.byKey(const Key('viewer-never-public')),
+      );
+
+      expect(control.value, isFalse);
+      expect(control.onChanged, isNotNull);
+
+      // The ordinary case: nothing withheld, and the switch explains what it governs.
+      expect(
+        find.text('Applies to every Moment you capture at this place, not just this one.'),
+        findsOneWidget,
+      );
+    });
+
+    viewerTest('a marked place withholds Public and says why beside it', (tester) async {
+      await seed(placeNeverPublic: true);
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-visibility')));
+
+      final selector = tester.widget<SegmentedButton<MomentVisibility>>(
+        find.byKey(const Key('viewer-visibility')),
+      );
+
+      final public = selector.segments
+          .firstWhere((segment) => segment.value == MomentVisibility.public);
+
+      // **Withheld, and the reason is on the same screen.** A disabled control whose explanation
+      // lives elsewhere reads as a bug, which is the failure this guards against.
+      expect(public.enabled, isFalse);
+
+      expect(
+        selector.segments
+            .where((segment) => segment.value != MomentVisibility.public)
+            .every((segment) => segment.enabled),
+        isTrue,
+      );
+
+      await scrollTo(tester, find.byKey(const Key('viewer-never-public')));
+
+      expect(
+        find.text('Nothing captured here can be made public while this is on.'),
+        findsOneWidget,
+      );
+    });
+
+    viewerTest('marking a private, never-published place asks nothing', (tester) async {
+      await seed();
+      api.momentResult = testMoment(placeNeverPublic: true);
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-never-public')));
+
+      await tester.tap(find.byKey(const Key('viewer-never-public')));
+      await tester.pumpAndSettle();
+
+      // Nothing is being undone here: nothing is public and nothing has published, and the mark
+      // itself is reversible in a tap. A question asked anyway is the one D-81 refused to ask.
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(api.editCalls, ['setPlaceNeverPublic']);
+      expect(api.sentNeverPublic, isTrue);
+    });
+
+    viewerTest('marking a published place asks first, and names both consequences',
+        (tester) async {
+      await seed(
+        visibility: MomentVisibility.public,
+        publicLatitude: momentLatitude + 0.005,
+        publicLongitude: momentLongitude,
+        publicPublishedAt: DateTime.utc(2026, 12, 13),
+      );
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-never-public')));
+
+      await tester.tap(find.byKey(const Key('viewer-never-public')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('never-public')), findsOneWidget);
+
+      // The two things the flag cannot simply undo, in the order they land.
+      expect(find.textContaining('becomes private'), findsOneWidget);
+      expect(find.textContaining('cannot be taken back'), findsOneWidget);
+    });
+
+    viewerTest('declining the question sends nothing and leaves the switch alone',
+        (tester) async {
+      await seed(
+        visibility: MomentVisibility.public,
+        publicLatitude: momentLatitude + 0.005,
+        publicLongitude: momentLongitude,
+        publicPublishedAt: DateTime.utc(2026, 12, 13),
+      );
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-never-public')));
+
+      await tester.tap(find.byKey(const Key('viewer-never-public')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('never-public-cancel')));
+      await tester.pumpAndSettle();
+
+      expect(api.editCalls, isEmpty);
+
+      await scrollTo(tester, find.byKey(const Key('viewer-never-public')));
+
+      expect(
+        tester
+            .widget<SwitchListTile>(find.byKey(const Key('viewer-never-public')))
+            .value,
+        isFalse,
+      );
+    });
+
+    viewerTest('withdrawing the mark asks nothing at all', (tester) async {
+      await seed(placeNeverPublic: true);
+      api.momentResult = testMoment();
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-never-public')));
+
+      await tester.tap(find.byKey(const Key('viewer-never-public')));
+      await tester.pumpAndSettle();
+
+      // Withdrawing publishes nothing and makes nothing public, so there is nothing to warn about.
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(api.sentNeverPublic, isFalse);
+    });
+
+    viewerTest('a refusal from a stale device explains the repair', (tester) async {
+      await seed();
+      api.editFailure = const ApiFailure(
+        kind: ApiFailureKind.forbidden,
+        code: 'place_never_public',
+        message: 'The place is marked never public.',
+        statusCode: 403,
+      );
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-visibility')));
+
+      await tester.tap(find.text('Public'));
+      await tester.pumpAndSettle();
+
+      // The dialog comes first, because this device believes the place has never published.
+      if (find.byKey(const Key('first-publish-confirm')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(const Key('first-publish-confirm')));
+        await tester.pumpAndSettle();
+      }
+
+      // **The case the message exists for**: another phone marked this place and the
+      // once-a-session refresh has not brought it (D-80). "Not allowed" would be useless; the
+      // repair is a switch on this screen.
+      expect(find.textContaining('marked never public'), findsOneWidget);
+      expect(find.textContaining('Turn that off first'), findsOneWidget);
     });
   });
 

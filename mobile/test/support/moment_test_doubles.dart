@@ -240,6 +240,9 @@ class StubMomentsApi extends MomentsApi {
   MomentMediaKind? sentMediaKind;
   MomentVisibility? sentVisibility;
 
+  /// What the last never-public call asked for, so a test can assert the direction (D-84, B).
+  bool? sentNeverPublic;
+
   @override
   Future<MomentAllowance> allowance({
     required double latitude,
@@ -315,6 +318,16 @@ class StubMomentsApi extends MomentsApi {
 
     return _answer('changeVisibility');
   }
+
+  @override
+  Future<Moment> setPlaceNeverPublic({
+    required String clientMomentId,
+    required bool neverPublic,
+  }) {
+    sentNeverPublic = neverPublic;
+
+    return _answer('setPlaceNeverPublic');
+  }
 }
 
 /// A Moment as the server would describe it, for tests that need one back.
@@ -329,6 +342,7 @@ Moment testMoment({
   MediaOrientation orientation = MediaOrientation.normal,
   MomentVisibility visibility = MomentVisibility.onlyMe,
   PublicPoint? publicPoint,
+  bool placeNeverPublic = false,
 }) {
   final now = DateTime.utc(2026, 12, 12, 10);
 
@@ -358,6 +372,7 @@ Moment testMoment({
     createdAt: now,
     updatedAt: now,
     publicPoint: publicPoint,
+    placeNeverPublic: placeNeverPublic,
   );
 }
 

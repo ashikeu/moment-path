@@ -2593,8 +2593,9 @@ See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-pe
   `AWAITING APPROVAL` in part 13 and ruled on by the user in part 15, unchanged in substance. The
   options below are kept as they were written, because a decision log that edits away the
   alternatives records a conclusion rather than a decision.
-- **Implemented:** **D in part 15** (`PublicLocationProjector` keys on user and privacy cell).
-  **B is approved and not yet built** - see "Still owed", below.
+- **Implemented:** **D in part 15** (`PublicLocationProjector` keys on user and privacy cell) and
+  **B in part 16** (`MomentLocation.IsNeverPublic`, both publish doors, both screens). Both halves
+  of the approved decision are now built; what is still owed is below and is smaller than it was.
 - **Context:** S-06 ("sensitive locations such as home and workplace protected beyond a plain radius
   rule") is approved and blocked on I-09, which asks what the strategy should be. I-16 asks a
   narrower question - the home radius's default value, and whether the user can change it. Nothing
@@ -2727,13 +2728,106 @@ means accepting that points published before it keep their per-anchor offsets fo
   doors (A, B, C), `MomentLocation` (B), a new user-level setting (A), the capture screen and the
   viewer (B), the public place sheet's copy and Globe's counts (D).
 - **Implementation status:** **D implemented in part 15** - 980 backend tests and 792 device tests
-  green, with the bound asserted from all four corners of a cell. **B not yet built.**
+  green, with the bound asserted from all four corners of a cell. **B implemented in part 16** - see
+  `PROJECT_PROGRESS.md` for the counts and the faults introduced to check the tests.
+
+### How option B was built, and the six choices it turned out to contain (part 16)
+
+The entry above specified B in three lines - a flag, a check at both doors, a control on two
+screens - and each of those hid a decision. They were put to the user as options and settled
+together on 2026-12-16; what follows is what was chosen and why, because the reasoning is the part
+a later reader will need.
+
+**1. A mark makes every Moment at the place private, rather than governing only future publishes.**
+The alternative was forward-only, which is cheaper and useless to the person most likely to reach
+for this control: somebody who has just realised their home is on Globe. Globe draws a place only
+where something public stands at it, so emptying the place of public Moments is what empties the
+marker - and that is achievable without touching D-73. `OnlyMe` rather than `EarthMate`, because
+stepping down to a sharing tier nobody chose would be the server answering a question it was not
+asked. **What it cannot do is withdraw the published point**, and every surface says so rather than
+implying otherwise.
+
+**2. The mark rides on `MomentResponse`, carried per Moment, with the server authoritative.** A
+place has no identifier a client may quote, so a place-level field has nowhere else to go - the
+same constraint `publicPoint` already lives under. The alternative, asking the server at the moment
+of the decision, would be a network call on a capture screen deliberately built to work without
+one. **Answering from the device's own place grouping was rejected outright**: I-40 already records
+that the grouping is a second implementation of D-49 with two known divergences, and privacy
+enforcement must not rest on the copy known to disagree. The cost is the staleness D-80 already
+documents - a place marked on another phone is unmarked here until the next refresh - and it is
+survivable only because the server refuses independently (choice 5).
+
+**3. The control is on both Moment screens, worded about the place.** The mismatch is real and is
+accepted: the flag belongs to a place, and both screens are about a Moment, so marking from one
+silently affects every other Moment there - including ones captured on a device this one has never
+heard from. The place sheet on Your Moment's map would have been the tidier home and is the wrong
+one, because nobody is standing at their home when looking at a map of it.
+
+**4. It is a switch beside the visibility control, not a third button in the first-publish dialog.**
+A button there would catch the user at exactly the right moment and would turn the one sentence in
+this product that must stay reviewable into a settings screen. Part 12 exists because privacy copy
+kept in two places disagreed with itself; this keeps `confirmFirstPublish` to one question.
+
+**5. A publish at a marked place is refused, never silently stored as private.** A silent downgrade
+would show a user the visibility they asked for while the server held another, which is the one
+failure mode this product must not have. It gets its own code, `place_never_public`, because the
+repair is specific and is not the user's to guess. The refusal is also what makes choice 2's
+staleness safe: a device whose copy of the mark is out of date offers a control the server then
+declines **with a reason the screen shows**, rather than publishing.
+
+**6. A hole in the map is accepted.** An area a user captures in and never publishes from is
+visible as an absence. Option D avoids this and options A and B both create it; the user ruled that
+a control they can point at is worth an inference a stranger might draw.
+
+### Two things the implementation added that the options did not name
+
+**The capture form takes the mark, which option B's own argument requires.** The case for B is that
+marking is available at the one moment the user is standing at the place - and at a place nothing
+has been captured at there is no row to address a dedicated call with. Without the form field the
+control could only ever appear for places the device already knew, which is not the case the flag
+exists for. A first capture at home is.
+
+**A capture that is public *and* marks its place is refused rather than resolved.** Honouring the
+visibility would publish a place the user asked to keep off Globe; honouring the mark would store a
+Moment they marked public as private. Neither is the server's to choose, so the pair is a 400 - and
+the capture screen stands the visibility down to `OnlyMe` when the switch goes on, so it cannot
+assemble the pair in the first place.
+
+### What part 16 got wrong
+
+**The viewer asked its confirmation unconditionally**, while its own doc comment said it asked only
+when marking would change something already shared. The widget test written from the comment caught
+it on the first run. It is recorded because the comment was right and the code was wrong, which is
+the failure mode a codebase documented this heavily is most exposed to.
+
+**The capture screen's pre-set read a stream provider nothing was listening to.** `ref.read` on an
+idle `StreamProvider` has no value, so the switch showed off at a place the user had already
+marked - and the form writes what the switch says, so that would have sent a withdrawal nobody
+asked for. The fix is `await ref.read(...future)`, which subscribes and waits for the first
+emission. **The trap was already written up on the visibility picker a few lines away**, which is
+where it should have been read from.
+
+**An integration test asserted that a place had left Globe, from a box around Dhaka.** Globe answers
+with the newest hundred Moments in a box (D-76) and that suite's database accumulates published
+places at one coordinate across runs, so the assertion was about capture order rather than about
+the flag. It captures in an empty corner of the Indian Ocean now.
 
 ### Still owed under this decision
 
-**Option B - the per-place never-publish flag - is approved and unbuilt.** It needs a flag on
-`MomentLocation`, a check at both publish doors in `MomentService`, and a control on the capture
-screen and the viewer. Nothing in part 15 blocks it.
+**The mark is answered from this device's rows, so it is as stale as the refresh** (D-80, I-40). A
+place marked on another phone still offers the Public control here until the next launch or pull,
+and the server's refusal is what stands between that and a publish. Closing it properly means
+asking the server at the moment of the decision, which is a network call on a screen built to work
+without one.
+
+**A capture holds the mark optimistically before the server has agreed.** Between the save and the
+upload, the column is a request rather than a fact, and the app withholds the Public control on the
+strength of it. That is the conservative direction and it is still a claim the device is making on
+its own.
+
+**Nothing withdraws a published point, and no surface pretends to.** A user who marks a place that
+has published is told the point stays on record. That is honest and it is not what they asked for,
+and D-73 is why they cannot have it.
 
 **The cell size is a judgement and has never been measured.** 0.004 degrees was chosen to hold the
 handful of places a person has around one neighbourhood while keeping the bound inside "about a

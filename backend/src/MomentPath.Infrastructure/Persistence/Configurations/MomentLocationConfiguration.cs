@@ -46,6 +46,18 @@ public sealed class MomentLocationConfiguration : IEntityTypeConfiguration<Momen
 
         builder.Property(location => location.PublicLocationPublishedAt);
 
+        // **Not nullable, and defaulted false** (D-84, option B). A three-state column - marked,
+        // not marked, nobody said - would have exactly one honest reading for the third state, and
+        // it is the second one: a place whose owner has never touched this control is a place that
+        // may publish. Writing that as `false` says so once, in the schema, rather than leaving
+        // every reader to decide what a null means about somebody's privacy.
+        //
+        // The default is what makes this migration additive over the Moments already stored: a
+        // place recorded before this column existed is not marked, which is what it was.
+        builder.Property(location => location.IsNeverPublic)
+            .IsRequired()
+            .HasDefaultValue(false);
+
         builder.Property(location => location.GridCellKey)
             .HasMaxLength(32)
             .IsRequired();

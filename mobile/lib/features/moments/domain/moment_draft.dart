@@ -13,6 +13,7 @@ class MomentDraft {
     required this.longitude,
     required this.accuracyMeters,
     required this.visibility,
+    this.placeNeverPublic = false,
     this.isMocked = false,
     this.text,
     this.mediaSourcePath,
@@ -28,6 +29,14 @@ class MomentDraft {
   final double accuracyMeters;
   final bool isMocked;
   final MomentVisibility visibility;
+
+  /// Whether this capture should mark its **place** never-public (D-84, option B).
+  ///
+  /// Never true alongside [MomentVisibility.public]: the server refuses that pair outright rather
+  /// than resolving it, so the capture screen stands the visibility down when the switch goes on
+  /// and this draft can never carry the contradiction.
+  final bool placeNeverPublic;
+
   final String? text;
 
   /// Where the camera left the file, before the app takes ownership of it.

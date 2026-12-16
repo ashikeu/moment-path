@@ -28,6 +28,14 @@ enum MomentRefusal {
   /// Where the user is now could not be established well enough to apply that rule.
   currentLocationUnknown('current_location_unknown'),
 
+  /// The place is marked never-public, so nothing at it may go on Globe (D-84, option B).
+  ///
+  /// **Actionable, and the action is on this screen.** The user withdraws the mark and then
+  /// publishes. It is the refusal a device gets when its copy of the mark is stale - another phone
+  /// raised it, and the once-a-session refresh has not run (D-80) - so it is the one that has to
+  /// explain itself rather than read as "not allowed".
+  placeNeverPublic('place_never_public'),
+
   unsupportedMediaType('unsupported_media_type'),
   mediaTooLarge('media_too_large'),
 
@@ -137,6 +145,7 @@ class MomentsApi {
     String? text,
     String? mediaPath,
     MomentMediaKind? mediaKind,
+    bool placeNeverPublic = false,
   }) {
     return runApiCall(() async {
       final form = FormData.fromMap({
@@ -148,6 +157,11 @@ class MomentsApi {
         'isMocked': isMocked,
         'visibility': visibility.wire,
         if (text != null && text.isNotEmpty) 'text': text,
+
+        // Only sent when set, so an ordinary capture still posts the form the server accepted
+        // before this field existed. It marks the *place* (D-84, option B), and the server refuses
+        // it outright alongside a public visibility rather than resolving the contradiction.
+        if (placeNeverPublic) 'placeNeverPublic': true,
         if (mediaPath != null && mediaKind != null)
           'media': await _filePart(mediaPath, mediaKind),
       });
@@ -277,6 +291,25 @@ class MomentsApi {
       final response = await _dio.put<Map<String, dynamic>>(
         '$_base/$clientMomentId/visibility',
         data: {'visibility': visibility.wire},
+      );
+
+      return Moment.fromJson(response.data ?? const {});
+    });
+  }
+
+  /// Marks this Moment's **place** never-public, or withdraws that (D-84, option B).
+  ///
+  /// Addressed by a Moment because a place has no identifier a client may quote. The answer is the
+  /// addressed Moment, whose visibility the marking may itself have changed - every Moment at the
+  /// place is made private - so the caller writes the returned row rather than the one it sent.
+  Future<Moment> setPlaceNeverPublic({
+    required String clientMomentId,
+    required bool neverPublic,
+  }) {
+    return runApiCall(() async {
+      final response = await _dio.put<Map<String, dynamic>>(
+        '$_base/$clientMomentId/place/never-public',
+        data: {'neverPublic': neverPublic},
       );
 
       return Moment.fromJson(response.data ?? const {});

@@ -107,6 +107,26 @@ public sealed class FakeMomentStore : IMomentStore
         return Task.FromResult(matches);
     }
 
+    /// <summary>
+    /// Every Moment at one place, unordered and uncapped, like the real store (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// Reads the committed list only, which matches the query it stands in for: a Moment still
+    /// pending in this unit of work is the one being captured, and the capture path marks the
+    /// place before that Moment is added rather than after.
+    /// </remarks>
+    public Task<IReadOnlyList<Moment>> ListMomentsAtLocationAsync(
+        Guid userId,
+        Guid locationId,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<Moment> matches = _moments
+            .Where(moment => moment.UserId == userId && moment.LocationId == locationId)
+            .ToArray();
+
+        return Task.FromResult(matches);
+    }
+
     public Task SaveChangesAsync(CancellationToken cancellationToken)
     {
         SaveChangesCallCount++;

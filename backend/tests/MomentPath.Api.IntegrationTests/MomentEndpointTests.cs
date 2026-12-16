@@ -49,6 +49,19 @@ public sealed class MomentEndpointTests(MomentPathApiFactory factory)
 
     private const double FarLatitude = 23.8203;
 
+    /// <summary>
+    /// An empty corner of the Indian Ocean, for the one test that asks what Globe shows.
+    /// </summary>
+    /// <remarks>
+    /// Every other fixture here captures at Dhaka, and this suite's database keeps its rows between
+    /// runs. Globe answers with the newest hundred Moments in a box (D-76), so a box around Dhaka
+    /// can be crowded with other tests' published places - and an assertion about whether one
+    /// Moment is on the map would then be an assertion about capture order. Nobody publishes here.
+    /// </remarks>
+    private const double RemoteLatitude = -12.5;
+
+    private const double RemoteLongitude = 71.25;
+
     private static string NewClientId() => $"id-{Guid.CreateVersion7():N}";
 
     private async Task<HttpClient> ArrangeSignedInClientAsync()
@@ -100,7 +113,8 @@ public sealed class MomentEndpointTests(MomentPathApiFactory factory)
         string? text = "A quiet afternoon.",
         byte[]? media = null,
         string mediaContentType = "image/jpeg",
-        string mediaFileName = "photo.jpg")
+        string mediaFileName = "photo.jpg",
+        bool placeNeverPublic = false)
     {
         var form = new MultipartFormDataContent
         {
@@ -112,6 +126,14 @@ public sealed class MomentEndpointTests(MomentPathApiFactory factory)
             { new StringContent("false"), "isMocked" },
             { new StringContent(visibility), "visibility" },
         };
+
+        if (placeNeverPublic)
+        {
+            // Added only when set, so that every other test in this suite still sends the form a
+            // client sent before the field existed - which is the shape the server has to keep
+            // accepting while old builds are in people's hands.
+            form.Add(new StringContent("true"), "placeNeverPublic");
+        }
 
         if (text is not null)
         {
@@ -1333,5 +1355,313 @@ public sealed class MomentEndpointTests(MomentPathApiFactory factory)
         // surface rests on - asserted here too because this test is the one that holds both
         // responses at once.
         Assert.NotEqual(moment.Latitude, published.Latitude);
+    }
+
+    // ---- Never-public places, end to end (D-84, option B) ----
+
+    [Fact]
+    public async Task AMarkedPlaceRefusesToPublishThroughTheVisibilityEndpoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Home.");
+
+        Assert.False(moment.PlaceNeverPublic);
+
+        var marked = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/place/never-public",
+            new SetPlaceNeverPublicRequest { NeverPublic = true },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
+
+        var afterMarking = await marked.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.True(afterMarking!.PlaceNeverPublic);
+
+        var published = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/visibility",
+            new ChangeMomentVisibilityRequest { Visibility = MomentVisibilityDto.Public },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Forbidden, published.StatusCode);
+
+        var error = await published.Content.ReadFromJsonAsync<ApiErrorResponse>(JsonOptions);
+
+        // Its own code, because the client's repair is specific: withdraw the mark, then publish.
+        // A generic `forbidden` would leave the app saying "not allowed" beside a switch that
+        // would allow it.
+        Assert.Equal(ErrorCodes.PlaceNeverPublic, error!.Error.Code);
+
+        // Nothing was published and nothing moved. The refusal happens before the Moment is
+        // touched, so there is no row stored as public with no point behind it.
+        var reread = await client.GetFromJsonAsync<MomentResponse>(
+            $"/api/v1/moments/{moment.ClientMomentId}",
+            JsonOptions);
+
+        Assert.Equal(MomentVisibilityDto.OnlyMe, reread!.Visibility);
+        Assert.Null(reread.PublicPoint);
+        Assert.True(reread.PlaceNeverPublic);
+    }
+
+    [Fact]
+    public async Task AMarkedPlaceRefusesToPublishThroughTheCaptureEndpoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Home, again.");
+
+        await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/place/never-public",
+            new SetPlaceNeverPublicRequest { NeverPublic = true },
+            JsonOptions);
+
+        var response = await CaptureAsync(
+            client,
+            capturedAt: CapturedAt.AddMinutes(20),
+            media: TestMedia.Jpeg(4_000),
+            visibility: "public");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+        var error = await response.Content.ReadFromJsonAsync<ApiErrorResponse>(JsonOptions);
+
+        Assert.Equal(ErrorCodes.PlaceNeverPublic, error!.Error.Code);
+
+        // **The allowance was not spent and no file was written.** This is the assertion that would
+        // catch the check being moved below the media step: the free tier never falls (D-49), so an
+        // upload charged to a capture that was then refused could never be given back.
+        var allowance = await client.GetFromJsonAsync<MomentAllowanceResponse>(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"/api/v1/moments/allowance?latitude={Latitude}&longitude={Longitude}"),
+            JsonOptions);
+
+        Assert.Equal(MomentLimits.FreeMediaUploadsPerLocation, allowance!.FreeUploadsRemaining);
+        Assert.Equal(0, allowance.StoredMediaCount);
+    }
+
+    [Fact]
+    public async Task MarkingAPublishedPlaceTakesItOffGlobeAndKeepsItsPoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var caption = $"Marked after publishing {Guid.CreateVersion7():N}";
+
+        // **Deliberately nowhere near Dhaka, which every other fixture uses.** Globe answers with
+        // the newest hundred Moments in the box (D-76), and this suite's database accumulates
+        // published places at one coordinate across runs - so a box around Dhaka can be full of
+        // other tests' Moments, and "is mine on the map?" becomes a question about capture order
+        // rather than about the flag. An empty corner of the world makes the assertion mean what it
+        // says. This cost one failed run to learn, and the reason is written here rather than
+        // rediscovered.
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            latitude: RemoteLatitude,
+            longitude: RemoteLongitude,
+            visibility: "public",
+            text: caption);
+
+        var moment = await (await client.PostAsync("/api/v1/moments", form))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        var point = moment!.PublicPoint;
+
+        Assert.NotNull(point);
+
+        var query = string.Create(
+            CultureInfo.InvariantCulture,
+            $"/api/v1/globe/moments?south={point!.Latitude - 0.05}&north={point.Latitude + 0.05}&west={point.Longitude - 0.05}&east={point.Longitude + 0.05}");
+
+        var before = await client.GetFromJsonAsync<GlobeMomentsResponse>(query, JsonOptions);
+
+        Assert.Contains(before!.Moments, entry => entry.Text == caption);
+
+        var marked = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/place/never-public",
+            new SetPlaceNeverPublicRequest { NeverPublic = true },
+            JsonOptions);
+
+        var afterMarking = await marked.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        // **The Moment came back private, which is the operation working rather than a conflict.**
+        // The caller sent a flag about a place and got a Moment whose visibility it did not
+        // change; returning the row as it stood before the cascade would leave the screen
+        // disagreeing with the server until the next refresh.
+        Assert.Equal(MomentVisibilityDto.OnlyMe, afterMarking!.Visibility);
+        Assert.True(afterMarking.PlaceNeverPublic);
+
+        // **Gone from the public map.** Globe draws a place only where something public stands at
+        // it, so emptying the place of public Moments is what empties the marker.
+        var after = await client.GetFromJsonAsync<GlobeMomentsResponse>(query, JsonOptions);
+
+        Assert.DoesNotContain(after!.Moments, entry => entry.Text == caption);
+
+        // **And the point is still there, reported to its owner, unmoved.** It cannot be withdrawn
+        // (D-73) and the product does not pretend otherwise: clearing it would let a later publish
+        // take a second sample of the same truth, which is the averaging this whole scheme exists
+        // to prevent.
+        Assert.NotNull(afterMarking.PublicPoint);
+        Assert.Equal(point.Latitude, afterMarking.PublicPoint!.Latitude);
+        Assert.Equal(point.Longitude, afterMarking.PublicPoint.Longitude);
+        Assert.Equal(point.PublishedAt, afterMarking.PublicPoint.PublishedAt);
+    }
+
+    [Fact]
+    public async Task AFirstCaptureCanMarkThePlaceItCreates()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            text: "First time here, and never on Globe.",
+            placeNeverPublic: true);
+
+        var response = await client.PostAsync("/api/v1/moments", form);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var moment = await response.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        // **The case the control exists for.** Standing at a place for the first time, there is no
+        // Moment to address the dedicated route with - so without the form field the control could
+        // only ever appear for places the device already knew about.
+        Assert.True(moment!.PlaceNeverPublic);
+        Assert.Null(moment.PublicPoint);
+    }
+
+    [Fact]
+    public async Task ACaptureCannotBePublicAndMarkItsPlaceAtOnce()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            visibility: "public",
+            text: "Both at once.",
+            placeNeverPublic: true);
+
+        var response = await client.PostAsync("/api/v1/moments", form);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        // Neither field applied, and nothing stored. Picking one for the user would mean either
+        // publishing a place they asked to keep off Globe or silently storing a Moment they marked
+        // public as private.
+        var listed = await client.GetFromJsonAsync<MomentListResponse>(
+            "/api/v1/moments",
+            JsonOptions);
+
+        Assert.Empty(listed!.Moments);
+    }
+
+    [Fact]
+    public async Task WithdrawingTheMarkLetsThePlacePublishAgainOnItsOriginalPoint()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            visibility: "public",
+            text: "Published, withdrawn, published.");
+
+        var moment = await (await client.PostAsync("/api/v1/moments", form))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        var point = moment!.PublicPoint;
+
+        Assert.NotNull(point);
+
+        await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/place/never-public",
+            new SetPlaceNeverPublicRequest { NeverPublic = true },
+            JsonOptions);
+
+        var withdrawn = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/place/never-public",
+            new SetPlaceNeverPublicRequest { NeverPublic = false },
+            JsonOptions);
+
+        var afterWithdrawal = await withdrawn.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        Assert.False(afterWithdrawal!.PlaceNeverPublic);
+
+        // Withdrawing restores the ability to publish; it does not publish, and it does not put
+        // back the visibility the marking took away.
+        Assert.Equal(MomentVisibilityDto.OnlyMe, afterWithdrawal.Visibility);
+
+        var republished = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/visibility",
+            new ChangeMomentVisibilityRequest { Visibility = MomentVisibilityDto.Public },
+            JsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, republished.StatusCode);
+
+        var again = await republished.Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        // **The same point, through the column rather than a recomputation.** If a round trip
+        // through the flag moved the published point, a user flicking the control would hand an
+        // observer a fresh sample of the same truth each time.
+        Assert.Equal(point!.Latitude, again!.PublicPoint!.Latitude);
+        Assert.Equal(point.Longitude, again.PublicPoint.Longitude);
+        Assert.Equal(point.PublishedAt, again.PublicPoint.PublishedAt);
+    }
+
+    [Fact]
+    public async Task MarkingWithoutSayingWhichWayIsRefused()
+    {
+        var client = await ArrangeSignedInClientAsync();
+
+        var moment = await CaptureSucceedsAsync(client, text: "Which way?");
+
+        var response = await client.PutAsJsonAsync(
+            $"/api/v1/moments/{moment.ClientMomentId}/place/never-public",
+            new { },
+            JsonOptions);
+
+        // The two directions of a privacy switch must not share a default, so an omitted field is
+        // refused rather than read as "withdraw".
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task MarkingAPlaceAffectsNobodyElsesPlaceAtTheSameCoordinate()
+    {
+        var mine = await ArrangeSignedInClientAsync();
+        var theirs = await ArrangeSignedInClientAsync();
+
+        var myMoment = await CaptureSucceedsAsync(mine, text: "My corner.");
+
+        var caption = $"Their corner {Guid.CreateVersion7():N}";
+
+        using var form = CaptureForm(
+            NewClientId(),
+            CapturedAt,
+            visibility: "public",
+            text: caption);
+
+        var theirMoment = await (await theirs.PostAsync("/api/v1/moments", form))
+            .Content.ReadFromJsonAsync<MomentResponse>(JsonOptions);
+
+        await mine.PutAsJsonAsync(
+            $"/api/v1/moments/{myMoment.ClientMomentId}/place/never-public",
+            new SetPlaceNeverPublicRequest { NeverPublic = true },
+            JsonOptions);
+
+        // **An anchor belongs to one user** (D-72), so two people capturing at one café hold two
+        // rows - and one of them marking their row must not silence the other's Moment. This is
+        // the test that would fail if the flag were ever keyed on a coordinate or a cell rather
+        // than on the place row.
+        var theirReread = await theirs.GetFromJsonAsync<MomentResponse>(
+            $"/api/v1/moments/{theirMoment!.ClientMomentId}",
+            JsonOptions);
+
+        Assert.Equal(MomentVisibilityDto.Public, theirReread!.Visibility);
+        Assert.False(theirReread.PlaceNeverPublic);
+        Assert.NotNull(theirReread.PublicPoint);
     }
 }

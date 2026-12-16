@@ -127,6 +127,10 @@ class CaptureMomentHandler implements OutboxHandler {
         text: local.momentText,
         mediaPath: local.mediaPath,
         mediaKind: local.mediaKind,
+
+        // Read off the row rather than the outbox payload, like every other field here: the row is
+        // what the user chose, and the queue carries only the identifier (D-66).
+        placeNeverPublic: local.placeNeverPublic,
       );
 
       await _dao.markSynced(
@@ -136,6 +140,11 @@ class CaptureMomentHandler implements OutboxHandler {
         mediaDuration: outcome.moment.media?.duration,
         mediaOrientation: outcome.moment.media?.orientation,
         publicPoint: outcome.moment.publicPoint,
+
+        // The place's mark, learned from the same answer. A capture that created the place can
+        // have set it (D-84, option B), and a capture at an existing place is the cheapest
+        // moment to notice that another device marked it.
+        placeNeverPublic: outcome.moment.placeNeverPublic,
       );
     } on ApiFailure catch (failure) {
       final outboxFailure = _asOutboxFailure(failure);

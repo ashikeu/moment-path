@@ -49,6 +49,17 @@ public static class ErrorCodes
     /// <summary>The user has left the Moment's 100 m radius, so it is frozen to deletion (D-52).</summary>
     public const string OutsideMomentRadius = "outside_moment_radius";
 
+    /// <summary>
+    /// The place is marked never public, so nothing at it may be published (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// Its own code because the client's repair is specific and is not the user's to guess: the
+    /// never-public control has to be withdrawn before the visibility control will take. A generic
+    /// <c>forbidden</c> would leave the app saying "not allowed" next to a switch that would allow
+    /// it.
+    /// </remarks>
+    public const string PlaceNeverPublic = "place_never_public";
+
     /// <summary>Where the user is now could not be established well enough to apply D-52.</summary>
     public const string CurrentLocationUnknown = "current_location_unknown";
 

@@ -76,6 +76,17 @@ class CapturedPlace {
   bool get isPublic =>
       moments.any((moment) => moment.visibility == MomentVisibility.public);
 
+  /// Whether the owner has said this place must never be on Globe (D-84, option B).
+  ///
+  /// **Any row saying so is enough.** The mark belongs to the place, so every Moment here reports
+  /// the same answer once the server has been heard from - but a Moment captured offline, or one
+  /// stored before the mark was made, carries the default. Reading the mark as set when *any* row
+  /// says it is set makes the stale rows harmless, and the error it leaves is the safe one: the
+  /// Public control is withheld at a place that permits it, which the user can correct in a tap,
+  /// rather than offered at a place that refuses it.
+  bool get isNeverPublic =>
+      moments.any((moment) => moment.placeNeverPublic);
+
   /// What Globe published about this place, as the server reported it (I-39, D-78).
   ///
   /// Null when the place has never published, **and also** when this device has not yet been told -

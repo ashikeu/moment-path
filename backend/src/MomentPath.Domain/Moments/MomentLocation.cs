@@ -133,6 +133,36 @@ public sealed class MomentLocation
     /// </remarks>
     public DateTimeOffset? PublicLocationPublishedAt { get; private set; }
 
+    /// <summary>
+    /// Whether the user has said this place must never appear on Globe (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>A standing answer to the first-publish question, stored where the question is
+    /// asked.</strong> Option D removed the averaging attack for everybody by publishing one point
+    /// per user per privacy cell; this is the other half of the same decision, for the user who
+    /// does not want one particular place discoverable at all, whatever a cell does with it. It
+    /// stores no new coordinate, because an anchor is already a row - which is the whole reason
+    /// option B was cheap enough to approve beside option D.
+    /// </para>
+    /// <para>
+    /// <strong>Enforced by <see cref="PublishPublicLocation"/> itself, not only by its
+    /// callers.</strong> A rule checked in the application tier holds until somebody adds a third
+    /// publish door; checked here, a place that must never publish cannot acquire a point however
+    /// it is reached. The service checks it first so that the user is refused with a reason rather
+    /// than an exception, and the two checks are deliberate duplication rather than an oversight.
+    /// </para>
+    /// <para>
+    /// <strong>Reversible, and safely so.</strong> Clearing it lets the place publish again, and
+    /// what it publishes then is whatever point it already had - a place that published before the
+    /// flag was raised keeps that point for ever (D-73), so no amount of toggling this yields a
+    /// second sample of the same truth. What the flag cannot do is withdraw a point: raising it
+    /// stops Globe drawing the place by making every Moment there private, and leaves the stored
+    /// point exactly where it is.
+    /// </para>
+    /// </remarks>
+    public bool IsNeverPublic { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -199,6 +229,17 @@ public sealed class MomentLocation
         ReadOnlySpan<byte> serverSecret,
         DateTimeOffset now)
     {
+        // **Before the stored-point shortcut, deliberately.** Checking after it would let a place
+        // that published once and was then marked never-public go on reporting its old point to
+        // every caller that asks, which is the one thing a user raising this flag is asking the
+        // product to stop doing. The point itself is not cleared - it cannot be, and D-73 says why
+        // - but nothing here hands it back while the flag stands.
+        if (IsNeverPublic)
+        {
+            throw new DomainException(
+                "This place is marked never public, so nothing here can be put on Globe.");
+        }
+
         if (PublicLatitude is { } latitude && PublicLongitude is { } longitude)
         {
             return PublicCoordinate.Round(latitude, longitude);
@@ -223,6 +264,59 @@ public sealed class MomentLocation
         // - and a surface comparing against it to decide whether its counters are stale should not
         // be woken by a place publishing for the first time.
         return published;
+    }
+
+    /// <summary>
+    /// Says this place must never appear on Globe (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>It does not clear the published point, and no method here will.</strong> A place
+    /// that has already published keeps its point for ever (D-73), because recomputing one later
+    /// would be a second sample of the same truth. What raising this achieves for such a place is
+    /// that Globe stops drawing it - Globe's query is driven by public Moments and joins to the
+    /// point for a coordinate, so a place with nothing public at it is already absent from the map.
+    /// Making every Moment there private is therefore the operation that empties the marker, and
+    /// it belongs to the service, which is the only tier that can see the other rows.
+    /// </para>
+    /// <para>
+    /// Idempotent: marking a place that is already marked is not an error, because a device
+    /// retrying a request it did not hear the answer to must not be told it did something wrong.
+    /// </para>
+    /// </remarks>
+    public void MarkNeverPublic(DateTimeOffset now)
+    {
+        if (IsNeverPublic)
+        {
+            return;
+        }
+
+        IsNeverPublic = true;
+
+        // UpdatedAt does move here, unlike on a first publish: this is a change to what the place
+        // permits rather than to what has been spent at it, and a device deciding whether its copy
+        // of this place is stale needs to see it.
+        UpdatedAt = now;
+    }
+
+    /// <summary>
+    /// Withdraws <see cref="MarkNeverPublic"/>, letting Moments here be made public again.
+    /// </summary>
+    /// <remarks>
+    /// <strong>This does not make anything public.</strong> It removes a refusal; every Moment
+    /// here stays exactly as private as it was, and a user who wants one on Globe says so with the
+    /// visibility control, through the confirmation that publishing a place asks for. A place that
+    /// had already published before being marked will then re-use the point it already holds.
+    /// </remarks>
+    public void AllowPublishing(DateTimeOffset now)
+    {
+        if (!IsNeverPublic)
+        {
+            return;
+        }
+
+        IsNeverPublic = false;
+        UpdatedAt = now;
     }
 
     /// <summary>Whether a coordinate counts as this same place.</summary>

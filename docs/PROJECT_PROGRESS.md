@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-16 (Phase 8, part 15).
+Last updated 2026-12-16 (Phase 8, part 16).
 
 ---
 
@@ -3285,3 +3285,117 @@ still does not exist.
 they are. Recorded as a cost before the ruling, and still one.
 
 **Everything parts 9 to 14 owed is unchanged.**
+
+### A place that refuses to be published, 2026-12-16 (part 16)
+
+**Status: option B is built, so both halves of D-84 now exist.** A place carries a standing refusal
+to appear on Globe. Part 15 removed the density attack for everybody by publishing one point per
+user per privacy cell; this is the control for the person who wants one particular place kept off
+the map whatever a cell does with it, and it is the half they can point at.
+
+| Side | What changed |
+|---|---|
+| Backend domain | `MomentLocation.IsNeverPublic`, `MarkNeverPublic`, `AllowPublishing`; `PublishPublicLocation` throws while the mark stands |
+| Backend application | Both publish doors refuse; `SetPlaceNeverPublicAsync` and the shared `MarkPlaceNeverPublicAsync`; `CaptureMomentRequest.PlaceNeverPublic`; `MomentFailureReason.PlaceIsNeverPublic`; `IMomentStore.ListMomentsAtLocationAsync` |
+| Backend infrastructure | `MomentStore.ListMomentsAtLocationAsync`; `GlobeStore` excludes marked places; `IsNeverPublic` column, migration `MomentLocationNeverPublic` |
+| Contracts and API | `MomentResponse.PlaceNeverPublic`, `SetPlaceNeverPublicRequest`, `CaptureMomentFields.PlaceNeverPublic`, `ErrorCodes.PlaceNeverPublic`, `PUT /moments/{id}/place/never-public` |
+| Device | Schema 6 `place_never_public`; `Moment.placeNeverPublic`; `CapturedPlace.isNeverPublic`; `MomentsApi.setPlaceNeverPublic`; `MomentEditService.setPlaceNeverPublic`; `MomentRefusal.placeNeverPublic`; a switch on the viewer and the capture screen; `never_public_dialog.dart` |
+
+### Six decisions were hiding inside three lines of specification
+
+D-84 specified B as a flag, a check at both doors, and a control on two screens. Each of those
+contained a choice, and the decision log now carries all six with their rejected alternatives. The
+two that change what the feature *is*:
+
+**Marking a place makes every Moment at it private.** A flag governing only future publishes is
+cheaper and useless to the person most likely to use it - somebody who has just realised their home
+is on Globe. Globe draws a place only where something public stands at it, so emptying the place is
+what empties the marker, and that needs no exception to D-73.
+
+**A publish at a marked place is refused, never quietly stored as private.** A silent downgrade
+would show a user one visibility while the server held another. That refusal is also what makes the
+device's stale copy of the mark safe: the app offers a control the server then declines, with a
+reason the screen shows.
+
+### The published point still cannot be taken back, and three surfaces say so
+
+A place publishes once and never un-publishes (D-73). Marking it stops Globe drawing it and leaves
+the coordinate on the row, so a withdrawal later re-uses that same point rather than computing a
+second offset around the same truth - which is the property that makes the switch safe to toggle at
+all, and it is asserted in the domain, the service and the endpoint suites.
+
+**The dialog says it in the user's words rather than the log's**: Globe will stop showing this
+place, the point it was given cannot be taken back, and turning the switch off does not make
+anything public again. A product that implied the point was withdrawn would be lying about the one
+thing the user cares about here.
+
+### Where the control had to go, and the mismatch that was accepted
+
+The flag belongs to a place; both screens that carry it are about a Moment. Marking from one
+silently affects every other Moment there, including ones captured on a phone this one has never
+heard from - so the copy is worded about the place throughout, and the message after a successful
+mark is in the plural.
+
+**The capture form carries the mark as well, which option B's own argument requires.** The case for
+B is that marking is available at the one moment the user is standing at the place, and at a place
+nothing has been captured at there is no row to address a dedicated call with. Without the form
+field the control could only appear for places the device already knew, which is not the case the
+flag exists for.
+
+**A capture cannot be public and mark its place at once.** The server refuses the pair rather than
+resolving it, and the capture screen stands the visibility down to Only me when the switch goes on,
+so it cannot assemble the pair at all.
+
+### Three faults, two of them in code that was already documented correctly
+
+**The viewer asked its confirmation on every mark**, while its own doc comment said it asked only
+when marking would change something already shared. The widget test written from the comment caught
+it on the first run. The comment was right and the code was wrong, which is the failure a codebase
+documented this heavily is most exposed to.
+
+**The capture screen's pre-set read a stream provider nothing was listening to**, so the switch
+showed off at a place the user had already marked - and since the form writes what the switch says,
+that would have sent a withdrawal nobody asked for. The trap is written up on the visibility picker
+a few lines away. The first repair, awaiting `.future` inside the location step, then **hung
+twenty-two controller tests**: a fix is what decides whether a Moment can be saved and must never
+wait on a database query for a switch. It runs alongside now, and only ever turns the switch on.
+
+**An integration test asserted a place had left Globe from a box around Dhaka**, where this suite's
+database accumulates published places across runs and Globe answers with the newest hundred (D-76).
+The assertion was about capture order, not about the flag. It captures in an empty corner of the
+Indian Ocean now, with the reason written on it.
+
+### Verification
+
+- `dotnet build MomentPath.slnx` - 0 warnings, 0 errors
+- `dotnet test MomentPath.slnx` - **1,002 passed** (980 before, 22 new)
+- `flutter analyze` - "No issues found!"
+- `dart run build_runner build` - 223 outputs, drift regenerated for schema 6
+
+| Suite | Before | After | Added |
+|---|---|---|---|
+| `MomentPath.Domain.UnitTests` | 433 | 439 | 6 |
+| `MomentPath.Application.UnitTests` | 239 | 247 | 8 |
+| `MomentPath.Infrastructure.UnitTests` | 125 | 125 | - |
+| `MomentPath.Api.IntegrationTests` | 183 | 191 | 8 |
+
+### Still owed after part 16
+
+**The device's copy of a mark is only as fresh as the refresh** (D-80, I-40). A place marked on
+another phone still offers Public here until the next launch or pull, and the server's refusal is
+what stands between that and a publish. Closing it properly means asking the server at the moment of
+the decision, on a screen built to work without a connection.
+
+**A queued capture holds the mark optimistically.** Between the save and the upload the column is a
+request rather than a fact, and the app withholds Public on the strength of it. Conservative, and
+still a claim the device makes on its own.
+
+**The cell size in option D is still a judgement nobody has measured**, and cells still have edges.
+Unchanged from part 15, and unaffected by anything here.
+
+**Everything parts 9 to 14 owed is unchanged**: no second page, one backfill a session, no
+reconciliation of a deletion made elsewhere (I-42), other devices' Moments counted but not shown
+(I-40), Your Moment's map without filters (I-41).
+
+**Public media and moderation are untouched** (I-14), and still the reason the public half is not
+shippable.

@@ -556,6 +556,9 @@ class _MomentStatus {
         'The file could not be read as the kind it was sent as. Capture it again.',
       MomentRefusal.videoTooLong => 'That video is longer than 15 seconds.',
       MomentRefusal.duplicateCapture => 'A Moment already exists at this place at that exact time.',
+      MomentRefusal.placeNeverPublic =>
+        'This place is marked never public, so this Moment could not be captured as public. Turn '
+            'that off first, or capture it privately.',
       MomentRefusal.other => 'The server did not accept this Moment, and gave the reason "$code".',
     };
   }

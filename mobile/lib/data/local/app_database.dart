@@ -277,6 +277,21 @@ class CapturedMoments extends Table {
   /// When the place published, which is not when this Moment was captured or made public.
   DateTimeColumn get publicPublishedAt => dateTime().nullable()();
 
+  /// Whether the owner has said this Moment's **place** must never be on Globe (D-84, option B).
+  ///
+  /// A place-level fact cached on every row at that place, like the three columns above, and for
+  /// the same reason: the device has no place table, so a place is whatever its Moments say it is.
+  ///
+  /// **Not nullable, and false by default.** A place whose owner has never touched this control is
+  /// a place that may publish, and writing that as `false` says so once rather than leaving every
+  /// reader to decide what a null means about somebody's privacy. The default is also what makes
+  /// the migration additive over Moments already captured.
+  ///
+  /// The server is the authority. This column decides whether the Public control is offered; it
+  /// never decides whether something is published, and a device whose copy is stale offers a
+  /// control the server then refuses with a reason the screen can show.
+  BoolColumn get placeNeverPublic => boolean().withDefault(const Constant(false))();
+
   /// True once this Moment has been handed to the outbox.
   BoolColumn get isQueued => boolean().withDefault(const Constant(false))();
 
@@ -311,7 +326,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? driftDatabase(name: 'moment_path'));
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   /// Timestamps are stored as ISO-8601 text, not as unix timestamps.
   ///
@@ -391,6 +406,19 @@ class AppDatabase extends _$AppDatabase {
             await migrator.addColumn(capturedMoments, capturedMoments.publicLatitude);
             await migrator.addColumn(capturedMoments, capturedMoments.publicLongitude);
             await migrator.addColumn(capturedMoments, capturedMoments.publicPublishedAt);
+          }
+
+          // Schema 6 adds the never-public mark on a Moment's place (D-84, option B). Additive,
+          // with the same lower bound as schemas 4 and 5 and for the same reason: `createTable`
+          // has already given this column to anybody arriving from schema 1 or 2.
+          //
+          // **Not nullable, so this one needs its default and gets it from the column
+          // definition.** Every row the migration touches belongs to a place whose owner has never
+          // seen this control, and "may publish" is exactly what those places were - so false is a
+          // statement about the data rather than a guess at it. No backfill in the other direction
+          // either: marking places on a user's behalf would silence Moments they chose to publish.
+          if (from >= 3 && from < 6) {
+            await migrator.addColumn(capturedMoments, capturedMoments.placeNeverPublic);
           }
         },
         beforeOpen: (details) async {

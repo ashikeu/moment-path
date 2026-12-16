@@ -180,6 +180,7 @@ void main() {
 
     database.execute('ALTER TABLE captured_moments DROP COLUMN media_orientation');
     dropPublishedColumns(database);
+    dropNeverPublicColumn(database);
     database.execute('PRAGMA user_version = 3');
     database.close();
   }
@@ -209,7 +210,39 @@ void main() {
     final database = sqlite.sqlite3.open(file.path);
 
     dropPublishedColumns(database);
+    dropNeverPublicColumn(database);
     database.execute('PRAGMA user_version = 4');
+    database.close();
+  }
+
+  /// Builds a database in the state schema 5 would have left it, with a Moment already captured.
+  ///
+  /// The state of every device that has opened the app since the published point shipped and
+  /// before the never-public mark existed (D-84, option B) - which, the day this was written, is
+  /// every device there is. The published columns are kept this time, because schema 5 had them:
+  /// only the one column schema 6 adds is dropped.
+  Future<void> createSchemaFiveDatabase() async {
+    final seeded = AppDatabase(NativeDatabase(file));
+    final moments = MomentDao(seeded, OutboxDao(seeded));
+
+    await moments.enqueueCapture(
+      clientMomentId: 'legacy-moment',
+      capturedAt: DateTime.utc(2026, 12, 11, 9),
+      latitude: 23.8103,
+      longitude: 90.4125,
+      accuracyMeters: 8,
+      isMocked: false,
+      visibility: MomentVisibility.public,
+      now: DateTime.utc(2026, 12, 11, 9, 0, 30),
+      text: 'Captured under schema 5.',
+    );
+
+    await seeded.close();
+
+    final database = sqlite.sqlite3.open(file.path);
+
+    dropNeverPublicColumn(database);
+    database.execute('PRAGMA user_version = 5');
     database.close();
   }
 
@@ -463,6 +496,40 @@ void main() {
     await upgraded.close();
   });
 
+  test('upgrading from schema 5 adds the never-public mark and keeps captured Moments', () async {
+    await createSchemaFiveDatabase();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    final moments = MomentDao(upgraded, OutboxDao(upgraded));
+
+    final legacy = await moments.find('legacy-moment');
+
+    expect(legacy?.momentText, 'Captured under schema 5.');
+
+    // **Unmarked, and still public.** The column is not nullable, so this asserts what the
+    // default means as much as that it was applied: a place whose owner has never seen this
+    // control is a place that may publish, and a migration that marked places on a user's behalf
+    // would have silenced Moments they chose to share. This row is one of them.
+    expect(legacy!.placeNeverPublic, false);
+    expect(legacy.visibility, MomentVisibility.public);
+
+    // The column is really there and really writable, which `find` alone would not prove.
+    await moments.applyServerState(
+      clientMomentId: 'legacy-moment',
+      visibility: MomentVisibility.onlyMe,
+      syncedAt: DateTime.utc(2026, 12, 16, 10),
+      text: 'Captured under schema 5.',
+      placeNeverPublic: true,
+    );
+
+    final marked = (await moments.find('legacy-moment'))!;
+
+    expect(marked.placeNeverPublic, true);
+    expect(marked.visibility, MomentVisibility.onlyMe);
+
+    await upgraded.close();
+  });
+
   test('a fresh install stores timestamps with their precision and offset', () async {
     // The fresh-install path and the upgrade path must agree, or a bug appears only for users
     // who have had the app since Phase 1.
@@ -511,4 +578,15 @@ void dropPublishedColumns(sqlite.Database database) {
   database.execute('ALTER TABLE captured_moments DROP COLUMN public_latitude');
   database.execute('ALTER TABLE captured_moments DROP COLUMN public_longitude');
   database.execute('ALTER TABLE captured_moments DROP COLUMN public_published_at');
+}
+
+/// Removes the column schema 6 added (D-84, option B), for the same reason as the three above.
+///
+/// **Every fixture that predates schema 6 needs this, which is all of them.** A fixture is built
+/// by today's `createTable`, so it already holds this column; leaving it in place makes the
+/// upgrade's `ADD COLUMN` a duplicate-column error that fails the whole migration. That is the
+/// third time this exact trap has been sprung here, and the migration's own comment names it -
+/// so the lesson is now in two places rather than one.
+void dropNeverPublicColumn(sqlite.Database database) {
+  database.execute('ALTER TABLE captured_moments DROP COLUMN place_never_public');
 }

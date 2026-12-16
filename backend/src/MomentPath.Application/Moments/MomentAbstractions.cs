@@ -20,6 +20,23 @@ public sealed record DeviceFix(double Latitude, double Longitude, double Accurac
 public sealed record MediaUpload(string? ContentType, Stream Content);
 
 /// <summary>A capture as it arrived from a device, before anything has been validated.</summary>
+/// <param name="PlaceNeverPublic">
+/// Whether the user marked this place never-public while capturing (D-84, option B).
+/// </param>
+/// <remarks>
+/// <para>
+/// <strong><see cref="PlaceNeverPublic"/> is on the capture form because of what option B is
+/// for.</strong> The argument that made it worth building is that marking is available at the one
+/// moment the user is standing at the place - and at a place nothing has been captured at yet
+/// there is no row to mark, so without this the control could only appear for places the device
+/// already knew. A first capture at home is exactly the case the flag exists for.
+/// </para>
+/// <para>
+/// Setting it alongside <see cref="MomentVisibility.Public"/> is a contradiction and is refused
+/// rather than resolved. Picking one of the two for the user would mean either publishing a place
+/// they just said to keep off Globe, or silently discarding the visibility they chose.
+/// </para>
+/// </remarks>
 public sealed record CaptureMomentRequest(
     string? ClientMomentId,
     DateTimeOffset CapturedAt,
@@ -29,7 +46,8 @@ public sealed record CaptureMomentRequest(
     bool IsMocked,
     MomentVisibility Visibility,
     string? Text,
-    MediaUpload? Media);
+    MediaUpload? Media,
+    bool PlaceNeverPublic = false);
 
 /// <summary>A Moment, and whether this call is the one that created it.</summary>
 /// <remarks>
@@ -115,6 +133,19 @@ public enum MomentFailureReason
 
     /// <summary>The user has left the Moment's radius, so it is frozen to deletion (D-52).</summary>
     OutsideMomentRadius,
+
+    /// <summary>
+    /// The place is marked never public, so nothing at it may be made public (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// A refusal rather than a silent downgrade to private. Storing the Moment as private and
+    /// reporting success would be the one failure mode this product must not have: the client
+    /// would show a user the visibility they asked for while the server held another. It is
+    /// returned to a client the server has no reason to expect - the app does not offer Public at
+    /// a marked place - so in practice it answers a stale device, which is exactly the device that
+    /// must not be allowed to guess.
+    /// </remarks>
+    PlaceIsNeverPublic,
 
     /// <summary>
     /// Where the user is now could not be established well enough to apply D-52.
@@ -378,6 +409,28 @@ public interface IMomentStore
         Guid userId,
         MomentListFilter filter,
         int limit,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every Moment the user has at one place, with no limit (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>Unlimited where every other list here is capped, and that is the point.</strong>
+    /// Marking a place never-public makes every Moment at it private, and a cap would leave the
+    /// hundred-and-first public - a privacy operation that silently did most of its job. The
+    /// ceiling that makes this safe is the product's own: a place holds at most five media
+    /// (D-49), and the text Moments beside them are bounded by how often one person stands in one
+    /// 100 m circle.
+    /// </para>
+    /// <para>
+    /// Assets are deliberately not included. The caller changes visibility and nothing else, and
+    /// loading five files' worth of rows to set a column would be work for no reader.
+    /// </para>
+    /// </remarks>
+    Task<IReadOnlyList<Moment>> ListMomentsAtLocationAsync(
+        Guid userId,
+        Guid locationId,
         CancellationToken cancellationToken);
 
     Task SaveChangesAsync(CancellationToken cancellationToken);

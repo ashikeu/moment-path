@@ -209,6 +209,28 @@ class MomentEditService {
         ),
       );
 
+  /// Marks this Moment's **place** never-public, or withdraws that (D-84, option B).
+  ///
+  /// Interactive and never queued, like every other call here and for the sharpest version of
+  /// D-67's reason: queueing "keep this place off Globe" would mean telling somebody their place
+  /// is private while it is still public on the server. That is not a lie this product should be
+  /// able to tell, so with no connection this refuses rather than promising.
+  ///
+  /// Marking makes every Moment at the place private, so the row this writes back may carry a
+  /// visibility nothing asked to change - which is why it goes through [_send] like the rest
+  /// rather than writing the field alone.
+  Future<MomentEditResult> setPlaceNeverPublic({
+    required String clientMomentId,
+    required bool neverPublic,
+  }) =>
+      _send(
+        clientMomentId,
+        () => _api.setPlaceNeverPublic(
+          clientMomentId: clientMomentId,
+          neverPublic: neverPublic,
+        ),
+      );
+
   /// Runs one call, writes what came back, and tidies up any file nothing points at.
   ///
   /// The row is written before the old file is deleted, which is the ordering D-63 settled on the
@@ -262,6 +284,11 @@ class MomentEditService {
       // response to a visibility change is the first moment the device can learn what was
       // published, and dropping it here would leave the map silent until the next capture.
       publicPoint: moment.publicPoint,
+
+      // Carried for the same reason, and it is this path that writes it most: the never-public
+      // control reaches the server through here, so this is where the row learns the answer to
+      // the request the user just made.
+      placeNeverPublic: moment.placeNeverPublic,
     );
 
     if (previousPath != null && previousPath != path) {

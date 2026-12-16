@@ -371,6 +371,78 @@ void main() {
     });
   });
 
+  group('keeping a place off Globe (D-84, option B)', () {
+    test('marking it writes back the mark and whatever the cascade did', () async {
+      await seed(visibility: MomentVisibility.public);
+
+      // The server's answer to a mark: the place is marked, and this Moment - which was public -
+      // came back private, because marking makes every Moment there private.
+      api.momentResult = testMoment(
+        text: 'As it was',
+        visibility: MomentVisibility.onlyMe,
+        placeNeverPublic: true,
+      );
+
+      final result = await service.setPlaceNeverPublic(
+        clientMomentId: 'm-1',
+        neverPublic: true,
+      );
+
+      expect(result, isA<MomentEditApplied>());
+      expect(api.sentNeverPublic, isTrue);
+
+      final stored = await row();
+
+      // **Both fields come from the answer, not from the request.** The caller asked about a
+      // place and the visibility changed; a service that wrote only what it sent would leave the
+      // screen showing a public Moment the server holds as private.
+      expect(stored.placeNeverPublic, isTrue);
+      expect(stored.visibility, MomentVisibility.onlyMe);
+    });
+
+    test('withdrawing it clears the mark and publishes nothing', () async {
+      await seed();
+
+      api.momentResult = testMoment(text: 'As it was');
+
+      await service.setPlaceNeverPublic(
+        clientMomentId: 'm-1',
+        neverPublic: false,
+      );
+
+      final stored = await row();
+
+      expect(api.sentNeverPublic, isFalse);
+      expect(stored.placeNeverPublic, isFalse);
+
+      // Withdrawing removes a refusal. It does not make anything public, and nothing here is.
+      expect(stored.visibility, MomentVisibility.onlyMe);
+      expect(stored.publicLatitude, null);
+    });
+
+    test('a refusal is reported as one the user can act on', () async {
+      await seed();
+      api.editFailure = const ApiFailure(
+        kind: ApiFailureKind.forbidden,
+        code: 'place_never_public',
+        message: 'The place is marked never public.',
+        statusCode: 403,
+      );
+
+      final result = await service.changeVisibility(
+        clientMomentId: 'm-1',
+        visibility: MomentVisibility.public,
+      );
+
+      // Actionable rather than "something went wrong": the repair is a control the user has.
+      expect(result, isA<MomentEditRefused>());
+      expect(
+        (result as MomentEditRefused).refusal,
+        MomentRefusal.placeNeverPublic,
+      );
+    });
+  });
+
   group('swapping the file', () {
     test('uploads, then takes ownership of the new file and deletes the old one', () async {
       final oldPath = await ownedFile('m-1', MomentMediaKind.photo);

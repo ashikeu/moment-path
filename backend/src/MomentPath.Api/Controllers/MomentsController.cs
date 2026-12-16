@@ -132,7 +132,8 @@ public sealed class MomentsController(MomentService moments) : ControllerBase
                 fields.IsMocked,
                 ToDomain(fields.Visibility),
                 fields.Text,
-                content is null ? null : new MediaUpload(media!.ContentType, content)),
+                content is null ? null : new MediaUpload(media!.ContentType, content),
+                fields.PlaceNeverPublic),
             cancellationToken);
 
         if (!result.Succeeded)
@@ -366,6 +367,37 @@ public sealed class MomentsController(MomentService moments) : ControllerBase
                 ct),
             cancellationToken);
 
+    /// <summary>Marks this Moment's place never-public, or withdraws that (D-84, option B).</summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>The route is addressed by a Moment and the effect is on its place</strong>, which is
+    /// stated in the path rather than left for a reader to infer: <c>place/never-public</c>, not
+    /// another property of the Moment. A place has no identifier a client may quote.
+    /// </para>
+    /// <para>
+    /// Marking makes every Moment at the place private, so the Moment returned may come back with a
+    /// visibility the caller did not send - that is the operation working, not a conflict. What it
+    /// cannot do is withdraw a point the place has already published (D-73); Globe stops drawing
+    /// the place because nothing public stands at it, and the published point stays where it is.
+    /// </para>
+    /// </remarks>
+    [HttpPut("{clientMomentId}/place/never-public")]
+    [ProducesResponseType<MomentResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status404NotFound)]
+    public Task<IActionResult> SetPlaceNeverPublic(
+        string clientMomentId,
+        [FromBody] SetPlaceNeverPublicRequest request,
+        CancellationToken cancellationToken) =>
+        MutateAsync(
+            (userId, ct) => moments.SetPlaceNeverPublicAsync(
+                userId,
+                clientMomentId,
+                request.NeverPublic!.Value,
+                ct),
+            cancellationToken);
+
     /// <summary>Deletes a Moment, its file and its slot at the place.</summary>
     /// <remarks>
     /// <para>
@@ -504,6 +536,18 @@ public sealed class MomentsController(MomentService moments) : ControllerBase
                     "A Moment can only be changed while you are still at the place it records.",
                     traceId)),
 
+            // 403 for the reason an ad gets one: the request is not permitted as it stands, and
+            // the code says what would change that. Not a 409 - nothing about the place conflicts
+            // with the request, it refuses it, and the refusal is permanent until the user lifts
+            // the mark themselves.
+            MomentFailureReason.PlaceIsNeverPublic => StatusCode(
+                StatusCodes.Status403Forbidden,
+                ApiErrorResponse.Create(
+                    ErrorCodes.PlaceNeverPublic,
+                    message
+                        ?? "This place is marked never public, so nothing here can go on Globe.",
+                    traceId)),
+
             MomentFailureReason.CurrentLocationUnknown => BadRequest(ApiErrorResponse.Create(
                 ErrorCodes.CurrentLocationUnknown,
                 "Where you are now could not be established accurately enough to change this "
@@ -567,7 +611,14 @@ public sealed class MomentsController(MomentService moments) : ControllerBase
             : null,
         moment.CreatedAt,
         moment.UpdatedAt,
-        ToPublicPoint(moment.Location));
+        ToPublicPoint(moment.Location),
+
+        // False when the place was not loaded, which is the same answer a place that is not marked
+        // gives. That is safe in one direction only and it is this one: the client uses this to
+        // *withhold* the Public control, so a false negative offers a control the server will then
+        // refuse with a stated reason, while a false positive would hide a control the user is
+        // entitled to and explain nothing.
+        moment.Location?.IsNeverPublic ?? false);
 
     /// <summary>What Globe published about this Moment's place, if anything (I-39).</summary>
     /// <remarks>

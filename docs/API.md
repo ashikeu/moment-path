@@ -75,6 +75,11 @@ parse.
 `session_expired` · `session_revoked` · `forbidden` · `not_found` · `conflict` · `rate_limited` ·
 `internal_error` · `dependency_unavailable`
 
+The Moment routes add their own, each because the client's repair differs: `rewarded_ad_required`,
+`media_limit_reached`, `outside_moment_radius`, `current_location_unknown`,
+`unsupported_media_type`, `media_too_large`, `media_unreadable`, `video_too_long`, and
+`place_never_public`.
+
 ### Information disclosure
 
 No exception message, type name or stack trace is ever returned, **in any environment**. During
@@ -170,6 +175,40 @@ Three things about the field are easy to get wrong when writing a client:
 
 No other account ever receives this shape, and the public contracts still carry no field an exact
 coordinate could be put in (D-74).
+
+### A place can refuse to be published at all, and says so on every Moment at it
+
+`placeNeverPublic` rides on the same responses as `publicPoint`, and is a fact about the **place**
+for the same reason: a client addresses a place through the Moments it holds, because an anchor's
+own identifier is server-generated and never leaves the server (D-84, option B).
+
+It is a sibling of `publicPoint` rather than a field inside it, because it matters most when there
+is no point - a place marked before it ever published has one and not the other.
+
+**`PUT /moments/{id}/place/never-public`** sets or withdraws it, with a body of
+`{"neverPublic": true|false}`. The field is required: the two directions of a privacy switch must
+not share a default, so a body that omits it is a 400 rather than a withdrawal. Three things a
+client has to expect:
+
+- **The Moment it returns may carry a visibility nobody asked to change.** Marking a place makes
+  every Moment at it `onlyMe`, which is the half of the operation a user can see - a flag governing
+  only future publishes would leave a published place exactly where it was on Globe. The response is
+  the row after that cascade, and a client that kept the row it sent would disagree with the server
+  until its next refresh.
+- **It never withdraws a published point.** A place publishes once and never un-publishes (D-73).
+  Globe stops drawing the place because nothing public stands at it, and `publicPoint` keeps
+  reporting the coordinate that was published. Withdrawing the mark later re-uses that same point
+  rather than computing a second one, which is what makes the switch safe to toggle.
+- **Withdrawing publishes nothing.** It removes a refusal. Nothing the marking made private is put
+  back, because restoring previous visibilities would mean storing a record of what a user used to
+  share.
+
+While the mark stands, both publish doors refuse with `403 place_never_public`: `PUT
+/moments/{id}/visibility` to `public`, and a capture sent as `public`. The capture form also accepts
+`placeNeverPublic`, so a first capture can mark the place it creates - there is no row to address
+the route with until then, which is the argument the control rests on. Sending that field *and*
+`visibility=public` on one capture is a 400: the contradiction is refused rather than resolved,
+because resolving it either way would decide something the user did not.
 
 #### `GET /moments` is also the device's backfill, which constrains how a client may read it
 

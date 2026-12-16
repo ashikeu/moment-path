@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-16 (Phase 8, part 15).
+Last updated 2026-12-16 (Phase 8, part 16).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,12 +9,12 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 980 tests. Requires the local SQL Server instance to be running.
+# Backend: 1,002 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 792 tests. No external dependencies.
+# Flutter: 814 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -50,7 +50,7 @@ list.
 | `test/app/auth_gate_test.dart` | The auth gate, the sign-in screen offering only Google, diagnostics reachable before sign-in, profile and sign-out confirmation |
 | `test/features/auth/auth_controller_test.dart` | Session restore, sign-in outcomes, single-flight renewal, refusal handling |
 | `test/features/auth/auth_tokens_test.dart` | Token expiry margins and serialisation |
-| `test/data/local/schema_migration_test.dart` | The schema 1 to 2 upgrade, against a real schema-1 database file: the tracking tables are added, an existing setting survives, a queued outbox entry survives with its instant intact, and timestamps keep their precision and offset |
+| `test/data/local/schema_migration_test.dart` | Every upgrade path, each against a real database file of that version: the tracking tables added, an existing setting and a queued outbox entry surviving with their instants intact, timestamps keeping their precision and offset, and one test per later step - the orientation (4), the published point (5) and the never-public mark (6), each asserting that the rows already captured arrive intact and that the new column is writable |
 | `test/features/tracking/location_filter_test.dart` | The quality pipeline: check order, per-profile accuracy ceilings, the teleport rule and its uncertainty allowance, mock locations, out-of-order fixes |
 | `test/features/tracking/tracking_dao_test.dart` | The on-device store: counters, distance accumulation, duplicate fixes, excluded fixes kept intact, one open gap at a time, queue flags, cascade delete |
 | `test/features/tracking/tracking_recorder_test.dart` | The recorder: start, pause, resume, stop, batching thresholds, gap detection by elapsed time, stream faults and retry, restart recovery, snapshot emission |
@@ -58,11 +58,11 @@ list.
 | `test/core/formatting/app_formats_test.dart` | Distance and duration formatting, including never rendering negative time |
 | `test/features/tracking/path_panel_test.dart` | Your Path in each permission state, and what it says in each |
 | `test/features/moments/moment_capture_controller_test.dart` | The capture rules: the fix, the allowance, the 15-second cap, retake, no camera at all, and what is on the disk after a save |
-| `test/features/moments/moment_capture_screen_test.dart` | The capture screen: **no picker**, the allowance before the shutter, the grapheme counter, the controls on screen without scrolling |
+| `test/features/moments/moment_capture_screen_test.dart` | The capture screen: **no picker**, the allowance before the shutter, the grapheme counter, the controls on screen without scrolling, and from part 16 marking a place before it exists - the switch pre-set from a place already marked, the visibility stood down so the refused pair cannot be assembled, and the mark surviving the save onto the row |
 | `test/features/moments/moment_panel_test.dart` | Your Moment's list: the three sync states told apart, an unknown refusal code shown rather than hidden, deletion confirmed first |
 | `test/features/moments/moment_editability_test.dart` | **D-52 on the device**, against the server's own fixtures and verdicts |
 | `test/features/moments/moment_edit_service_test.dart` | The edit path: refused before sending, the row written from the server's answer, no file left pointing nowhere |
-| `test/features/moments/moment_viewer_screen_test.dart` | The viewer: what each verdict says, which controls are frozen, the replacement camera, deletion from anywhere |
+| `test/features/moments/moment_viewer_screen_test.dart` | The viewer: what each verdict says, which controls are frozen, the replacement camera, deletion from anywhere, and from part 16 the never-public switch - Public withheld with its reason on the same screen, the confirmation asked only when something already shared would change, and the refusal a stale device gets |
 | `test/services/sync/outbox_worker_test.dart` | Delivery: strict ordering with a halt on retryable failure, stepping over terminal entries, the attempt limit, crash recovery, single-flight runs |
 | `test/features/tracking/background_survival_test.dart` | Surviving a restart: the guard that stops a service started with no open journey, a journey resuming into itself with the lost time as a gap, a stopped journey never resuming, and the readiness checklist in each state including that it states its own limits |
 
@@ -171,6 +171,33 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-16 (Phase 8, part 16)
+
+```
+dotnet build MomentPath.slnx   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test MomentPath.slnx    → 1,002 total, 0 failures (980 before, 22 new)
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  814 tests (792 before, 22 new)
+```
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `Moments/MomentLocationTests.cs` | +6 | That the domain itself refuses a marked place, that the stored point survives the mark, and that withdrawing re-uses that point instead of computing a second one |
+| `Moments/MomentServiceTests.cs` | +8 | Both doors refused; the cascade to `OnlyMe`; that a refused capture spends no allowance and writes no bytes; the public-and-marked contradiction; another account's place reported as not found |
+| `MomentEndpointTests.cs` | +8 | The same over HTTP, plus the one that matters most: a published place leaves Globe when marked, and its point is still reported to its owner, unmoved |
+| `moment_viewer_screen_test.dart` | +7 | Public withheld with its reason beside it; asked only when something shared would change; the refusal message naming the repair |
+| `moment_capture_screen_test.dart` | +6 | The switch pre-set from a place already marked, the visibility stood down, and the mark surviving the save onto the row |
+| `moment_place_test.dart`, `moment_edit_service_test.dart`, `moment_sync_handlers_test.dart`, `schema_migration_test.dart` | +9 | One row marks the whole place; the answer written back rather than the request; the mark sent from the row when the queue drains; schema 5 → 6 keeping a public Moment unmarked |
+
+#### What the tests caught, in the order they caught it
+
+Three faults, recorded because two of them were in code whose own comments were already correct: the
+viewer asked its confirmation unconditionally while documenting that it did not; the capture
+screen's pre-set read a `StreamProvider` nothing was listening to, and the first repair for that
+hung twenty-two controller tests by making a location fix wait on a database query; and an
+integration test asserted a place had left Globe from a box around Dhaka, where this suite's own
+accumulated rows decide what the newest hundred are. See `PROJECT_PROGRESS.md` part 16.
 
 ### Results actually observed on 2026-12-16 (Phase 8, part 15)
 

@@ -15,6 +15,7 @@ import '../service/moment_camera.dart';
 import '../state/moment_capture_controller.dart';
 import '../state/moment_providers.dart';
 import 'first_publish_dialog.dart';
+import 'never_public_dialog.dart';
 
 /// Capturing a Moment: the camera, the caption, and who may see it.
 ///
@@ -611,21 +612,25 @@ class _VisibilityPickerState extends ConsumerState<_VisibilityPicker> {
         const SizedBox(height: Spacing.sm),
         SegmentedButton<MomentVisibility>(
           key: const Key('visibility'),
-          segments: const [
-            ButtonSegment(
+          segments: [
+            const ButtonSegment(
               value: MomentVisibility.onlyMe,
               icon: Icon(Icons.lock_outline),
               label: Text('Only me'),
             ),
-            ButtonSegment(
+            const ButtonSegment(
               value: MomentVisibility.earthMate,
               icon: Icon(Icons.people_outline),
               label: Text('Earth Mates'),
             ),
             ButtonSegment(
               value: MomentVisibility.public,
-              icon: Icon(Icons.public),
-              label: Text('Public'),
+              icon: const Icon(Icons.public),
+              label: const Text('Public'),
+
+              // Withheld while the switch below is on, so the screen cannot assemble the one pair
+              // the server refuses outright: public *and* marking its place (D-84, option B).
+              enabled: !state.placeNeverPublic,
             ),
           ],
           selected: {state.visibility},
@@ -657,8 +662,67 @@ class _VisibilityPickerState extends ConsumerState<_VisibilityPicker> {
           },
           style: theme.textTheme.bodySmall,
         ),
+        const SizedBox(height: Spacing.xs),
+        SwitchListTile(
+          key: const Key('capture-never-public'),
+          contentPadding: EdgeInsets.zero,
+          value: state.placeNeverPublic,
+
+          // **Pre-set from the place this capture would join, so the switch reports rather than
+          // asks.** A place the user marked last week must not appear unmarked here, and the
+          // matching is the same radius rule the server anchors with (D-49). A position matching
+          // no place leaves it off, which is correct: there is nothing marked yet.
+          onChanged: (wanted) => _mark(wanted, places),
+          title: const Text('Keep this place off Globe'),
+          subtitle: Text(
+            state.placeNeverPublic
+                ? 'Nothing captured here can be made public while this is on.'
+                : 'Applies to every Moment at this place, not just this one.',
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
       ],
     );
+  }
+
+  /// Applies the switch, asking first only when it would change something already shared.
+  ///
+  /// **The question is asked of the place, not of this capture**, because there is no capture yet
+  /// - so what it can warn about is what the device knows of the place it would join: whether
+  /// anything there is public now, and whether it has published. A position matching no place has
+  /// neither, and is marked with no question at all, which is right: there is nothing to undo.
+  Future<void> _mark(bool wanted, List<CapturedPlace> places) async {
+    if (!wanted) {
+      widget.controller.setPlaceNeverPublic(false);
+
+      return;
+    }
+
+    final fix = widget.state.fix;
+
+    final place = fix == null
+        ? null
+        : PublishedDisclosure.nearestPlaceTo(
+            fix.latitude,
+            fix.longitude,
+            places,
+          );
+
+    if (place != null && (place.isPublic || place.publicPoint != null)) {
+      if (!await confirmNeverPublic(
+        context,
+        hasPublicMoments: place.isPublic,
+        hasPublishedPoint: place.publicPoint != null,
+      )) {
+        return;
+      }
+
+      if (!mounted) {
+        return;
+      }
+    }
+
+    widget.controller.setPlaceNeverPublic(true);
   }
 
   /// Applies a choice, asking first if it would publish a place for the first time.

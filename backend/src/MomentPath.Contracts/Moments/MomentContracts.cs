@@ -222,6 +222,24 @@ public sealed class CaptureMomentFields
     /// </summary>
     [StringLength(MomentApiLimits.TextMaxCodeUnits)]
     public string? Text { get; init; }
+
+    /// <summary>
+    /// Marks the place this capture belongs to as never-public (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// On the capture form so that a place nothing has ever been captured at can be marked at the
+    /// moment it is created - which is the argument option B rests on, since standing at the place
+    /// is the one time a user thinks of this. There is no row to address a dedicated call with
+    /// until this capture is stored.
+    /// </para>
+    /// <para>
+    /// Applies to the place, not to this Moment, so at an existing place it also makes every
+    /// Moment already there private. Sending it with
+    /// <see cref="MomentVisibilityDto.Public"/> is refused as the contradiction it is.
+    /// </para>
+    /// </remarks>
+    public bool PlaceNeverPublic { get; init; }
 }
 
 /// <summary>Rewrites a Moment's text, which needs the user to still be at the place.</summary>
@@ -254,6 +272,32 @@ public sealed class ChangeMomentVisibilityRequest
     [Required]
     [EnumDataType(typeof(MomentVisibilityDto))]
     public MomentVisibilityDto Visibility { get; init; }
+}
+
+/// <summary>Marks the Moment's place never-public, or withdraws that (D-84, option B).</summary>
+/// <remarks>
+/// <para>
+/// <strong>Addressed by a Moment and applied to its place.</strong> A place has no identifier a
+/// client may quote - the anchor's is server-generated and never leaves the server - so the route
+/// names a Moment the device holds and the server resolves the place behind it. Every other Moment
+/// at that place is affected, including ones this device has never seen.
+/// </para>
+/// <para>
+/// No fix is sent, for D-59's reason: this is a privacy control, and a control that worked only
+/// within 100 m of a place would tell someone to travel in order to withdraw a disclosure.
+/// </para>
+/// </remarks>
+public sealed class SetPlaceNeverPublicRequest
+{
+    /// <summary>
+    /// True to mark the place never-public, false to withdraw the marking.
+    /// </summary>
+    /// <remarks>
+    /// Required rather than defaulted, so that a body which omits it is refused rather than read
+    /// as "withdraw". The two directions of a privacy switch must not share a default.
+    /// </remarks>
+    [Required]
+    public bool? NeverPublic { get; init; }
 }
 
 /// <summary>A Moment's file, as described to its owner.</summary>
@@ -317,6 +361,13 @@ public sealed record PublicPointResponse(
 /// carried <em>alongside</em> the exact one rather than instead of it, because the recipient is the
 /// owner and the question it answers is "what did you tell everybody else?".
 /// </para>
+/// <para>
+/// <see cref="PlaceNeverPublic"/> is a fact about the <em>place</em>, carried on every Moment at
+/// it, exactly as <see cref="PublicPoint"/> is and for the same reason: a device addresses places
+/// through the Moments it holds, so a place-level field has nowhere else to ride. It is a sibling
+/// of the point rather than a field inside it, because it matters most when there is no point -
+/// a place marked before it ever published has one and not the other.
+/// </para>
 /// </remarks>
 public sealed record MomentResponse(
     string ClientMomentId,
@@ -332,7 +383,8 @@ public sealed record MomentResponse(
     MomentMediaResponse? Media,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    PublicPointResponse? PublicPoint = null);
+    PublicPointResponse? PublicPoint = null,
+    bool PlaceNeverPublic = false);
 
 /// <summary>The owner's Moments, newest capture first.</summary>
 public sealed record MomentListResponse(IReadOnlyList<MomentResponse> Moments);

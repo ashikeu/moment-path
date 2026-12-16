@@ -149,6 +149,12 @@ class MomentRefreshService {
         mediaPath: keptPath,
         mediaOrientation: moment.media?.orientation,
         publicPoint: moment.publicPoint,
+
+        // **The one path that can learn a mark made on another device.** The control is local to
+        // whichever phone used it, and the server is the only thing that knows about both - so
+        // until the once-a-session refresh runs (D-80), this device still offers Public at a place
+        // another device marked, and the server refuses it with a reason the screen can show.
+        placeNeverPublic: moment.placeNeverPublic,
       );
 
       // After the row, never before: the order D-63 settled on the server, for the same reason.

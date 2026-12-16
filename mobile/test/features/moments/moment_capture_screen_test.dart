@@ -595,6 +595,142 @@ void main() {
     expect(find.textContaining('still only visible to you'), findsOneWidget);
   });
 
+  group('keeping a place off Globe, before the place exists (D-84, option B)', () {
+    /// A capture at the fix's own coordinate, so it anchors the place the screen stands in.
+    Future<void> seedPlaceHere({
+      bool placeNeverPublic = false,
+      MomentVisibility visibility = MomentVisibility.onlyMe,
+      double? publicLatitude,
+    }) async {
+      await database.into(database.capturedMoments).insert(
+            CapturedMomentsCompanion.insert(
+              clientMomentId: 'seed-mark',
+              capturedAt: DateTime.utc(2026, 12, 11, 8),
+              latitude: 23.8103,
+              longitude: 90.4125,
+              accuracyMeters: 8,
+              visibility: visibility,
+              isQueued: const Value(false),
+              syncedAt: Value(DateTime.utc(2026, 12, 11, 8, 1)),
+              publicLatitude: Value(publicLatitude),
+              publicLongitude: Value(publicLatitude == null ? null : 90.4125),
+              publicPublishedAt: Value(
+                publicLatitude == null ? null : DateTime.utc(2026, 12, 11, 9),
+              ),
+              placeNeverPublic: Value(placeNeverPublic),
+              createdAt: DateTime.utc(2026, 12, 11, 8),
+            ),
+          );
+    }
+
+    SwitchListTile markSwitch(WidgetTester tester) => tester.widget<SwitchListTile>(
+          find.byKey(const Key('capture-never-public')),
+        );
+
+    bool isPublicOffered(WidgetTester tester) => tester
+        .widget<SegmentedButton<MomentVisibility>>(find.byKey(const Key('visibility')))
+        .segments
+        .firstWhere((segment) => segment.value == MomentVisibility.public)
+        .enabled;
+
+    captureTest('the switch is off at a place nothing is known about', (tester) async {
+      await pumpScreen(tester);
+      await scrollTo(tester, find.byKey(const Key('capture-never-public')));
+
+      expect(markSwitch(tester).value, isFalse);
+      expect(isPublicOffered(tester), isTrue);
+    });
+
+    captureTest('a place already marked shows the switch on, and withholds Public',
+        (tester) async {
+      // **The reason the switch is pre-set rather than reset to off.** A place the user marked
+      // last week must not appear unmarked - and the form writes what the switch says, so an
+      // unset switch here would send a withdrawal nobody asked for.
+      await seedPlaceHere(placeNeverPublic: true);
+      await pumpScreen(tester);
+      await scrollTo(tester, find.byKey(const Key('capture-never-public')));
+
+      expect(markSwitch(tester).value, isTrue);
+      expect(isPublicOffered(tester), isFalse);
+    });
+
+    captureTest('marking a new place asks nothing and withholds Public', (tester) async {
+      await pumpScreen(tester);
+      await scrollTo(tester, find.byKey(const Key('capture-never-public')));
+
+      await tester.tap(find.byKey(const Key('capture-never-public')));
+      await tester.pumpAndSettle();
+
+      // Nothing to undo at a place that does not exist yet, so nothing is asked.
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(markSwitch(tester).value, isTrue);
+      expect(isPublicOffered(tester), isFalse);
+    });
+
+    captureTest('marking a place that has published asks first', (tester) async {
+      await seedPlaceHere(
+        visibility: MomentVisibility.public,
+        publicLatitude: 23.8103 + 740 / 111320,
+      );
+
+      await pumpScreen(tester);
+      await scrollTo(tester, find.byKey(const Key('capture-never-public')));
+
+      await tester.tap(find.byKey(const Key('capture-never-public')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('never-public')), findsOneWidget);
+      expect(find.textContaining('cannot be taken back'), findsOneWidget);
+    });
+
+    captureTest('marking a public draft stands the visibility down to Only me', (tester) async {
+      await pumpScreen(tester);
+
+      // Make the draft public first, through the confirmation the screen asks for.
+      await scrollTo(tester, find.byKey(const Key('visibility')));
+      await tester.tap(find.text('Public'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('first-publish-confirm')));
+      await tester.pumpAndSettle();
+
+      await scrollTo(tester, find.byKey(const Key('capture-never-public')));
+      await tester.tap(find.byKey(const Key('capture-never-public')));
+      await tester.pumpAndSettle();
+
+      // **The screen must not be able to assemble the pair the server refuses outright.** Standing
+      // the visibility down is the only resolution available before the request exists, and it is
+      // the conservative one.
+      final selected = tester
+          .widget<SegmentedButton<MomentVisibility>>(find.byKey(const Key('visibility')))
+          .selected;
+
+      expect(selected, {MomentVisibility.onlyMe});
+      expect(markSwitch(tester).value, isTrue);
+    });
+
+    captureTest('saving a marked capture stores the mark on the row', (tester) async {
+      await pumpScreen(tester);
+      await scrollTo(tester, find.byKey(const Key('capture-never-public')));
+
+      await tester.tap(find.byKey(const Key('capture-never-public')));
+      await tester.pumpAndSettle();
+
+      await scrollTo(tester, find.byKey(const Key('caption')));
+      await tester.enterText(find.byKey(const Key('caption')), 'Home.');
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('save-moment')));
+      await tester.pumpAndSettle();
+
+      final rows = await database.select(database.capturedMoments).get();
+
+      // **Held optimistically, before the server has been told.** The row is what the outbox
+      // sends, so the mark has to survive the save or the request would carry nothing.
+      expect(rows.single.placeNeverPublic, isTrue);
+      expect(rows.single.visibility, MomentVisibility.onlyMe);
+    });
+  });
+
   captureTest('saving writes the Moment and closes the screen', (tester) async {
     await tester.pumpWidget(
       ProviderScope(

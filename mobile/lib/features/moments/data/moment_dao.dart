@@ -46,6 +46,7 @@ class MomentDao {
     String? mediaPath,
     int? mediaByteSize,
     Duration? mediaDuration,
+    bool placeNeverPublic = false,
   }) {
     final normalised = MomentText.normalise(text);
     final storedText = normalised.isEmpty ? null : normalised;
@@ -67,6 +68,14 @@ class MomentDao {
               mediaByteSize: Value(mediaByteSize),
               mediaDurationMs: Value(mediaDuration?.inMilliseconds),
               isQueued: const Value(true),
+
+              // **What the user asked for, before the server has been told.** This column is the
+              // server's answer everywhere else; here it is a request, and the two meet when the
+              // upload is confirmed and the answer overwrites the claim. Holding it optimistically
+              // is right in the one direction that matters: the app withholds the Public control
+              // at a place it believes is marked, which is the conservative error, and a capture
+              // that never reaches the server is a place nothing was published from anyway.
+              placeNeverPublic: Value(placeNeverPublic),
               createdAt: now,
             ),
 
@@ -181,6 +190,7 @@ class MomentDao {
     Duration? mediaDuration,
     MediaOrientation? mediaOrientation,
     PublicPoint? publicPoint,
+    bool? placeNeverPublic,
   }) {
     return (_db.update(_db.capturedMoments)
           ..where((row) => row.clientMomentId.equals(clientMomentId)))
@@ -214,6 +224,15 @@ class MomentDao {
       publicPublishedAt: publicPoint == null
           ? const Value.absent()
           : Value(publicPoint.publishedAt),
+
+      // **Written in both directions when the server says, unlike the point above.** A published
+      // point can only ever appear, so absent-when-silent is the only safe reading of it; this mark
+      // can be withdrawn, so a stale `true` left behind would hide a control the user has since
+      // given themselves back. Null here means the caller had no answer to write - an older server,
+      // or a path that does not read the response - and not "false".
+      placeNeverPublic: placeNeverPublic == null
+          ? const Value.absent()
+          : Value(placeNeverPublic),
     ));
   }
 
@@ -241,6 +260,7 @@ class MomentDao {
     String? mediaPath,
     MediaOrientation? mediaOrientation,
     PublicPoint? publicPoint,
+    bool? placeNeverPublic,
   }) {
     final normalised = MomentText.normalise(text);
     final storedText = normalised.isEmpty ? null : normalised;
@@ -273,6 +293,12 @@ class MomentDao {
       publicPublishedAt: publicPoint == null
           ? const Value.absent()
           : Value(publicPoint.publishedAt),
+
+      // Written in both directions when the caller has an answer, for the reason given on
+      // `markSynced`: this mark can be withdrawn, and the point cannot.
+      placeNeverPublic: placeNeverPublic == null
+          ? const Value.absent()
+          : Value(placeNeverPublic),
       isQueued: const Value(false),
       syncedAt: Value(syncedAt),
       serverRefusalCode: const Value(null),

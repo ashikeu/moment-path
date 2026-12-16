@@ -200,9 +200,23 @@ Moment at it, because the free tier is spent once per place and never refills.
 | StoredMediaCount | int | rises on every upload, falls on every delete |
 | PublicLatitude, PublicLongitude | decimal(6,3) | null until something here is made public. The approximated point Globe may show (A-02, D-72), and since part 7 the one figure the **owner** is also told about their own place (D-78) |
 | PublicLocationPublishedAt | datetimeoffset | null, or when the public point was computed. Written once; a place never un-publishes (D-73), so these three are **set from null exactly once and never cleared** |
+| IsNeverPublic | bit, not null, default 0 | the owner's standing refusal to let this place appear on Globe (D-84, option B, S-06). Checked at both publish doors and by the domain itself |
 | CreatedAt, UpdatedAt | datetimeoffset | server clock |
 
 Index: IX_MomentLocations_UserId_GridCellKey.
+
+- **`IsNeverPublic` is the one column here that is not nullable and carries a default**, and the
+  contrast with the three public columns above is deliberate. A null public coordinate means "this
+  place has never published", which is a fact worth distinguishing. A null here would have only one
+  honest reading - "nobody has said" - and that reading is identical to `false`: a place whose owner
+  has never touched the control is a place that may publish. Writing it as `false` says so once, in
+  the schema, rather than leaving every reader to decide what a null means about somebody's privacy.
+  It is also what made the migration additive over every place already recorded.
+- **Marking a place does not clear its published point**, and nothing ever will (D-73). What the
+  mark achieves at a place that has already published is that Globe stops drawing it, because
+  Globe's query is driven by public Moments and marking makes every Moment there `OnlyMe`. The
+  coordinate stays on the row, and a later withdrawal re-uses it rather than computing a second
+  offset around the same truth.
 
 - **The index is not unique, deliberately.** One cell is about 111 m across, so it may legitimately
   hold two anchors more than 100 m apart. A unique index here would merge two different places into
@@ -377,7 +391,7 @@ dotnet ef migrations script --project src/MomentPath.Infrastructure --startup-pr
 
 ## 5. On-device database (SQLite via Drift)
 
-Separate from SQL Server and never a replacement for it. **Schema version 5.**
+Separate from SQL Server and never a replacement for it. **Schema version 6.**
 
 | Version | Added | Phase |
 |---|---|---|
@@ -386,6 +400,7 @@ Separate from SQL Server and never a replacement for it. **Schema version 5.**
 | 3 | `captured_moments` | 5 |
 | 4 | `media_orientation` | 5 |
 | 5 | `public_latitude`, `public_longitude`, `public_published_at` | 8 (part 7) |
+| 6 | `place_never_public` | 8 (part 16) |
 
 **Every step from 3 onward is bounded below as well as above**, which is not a stylistic
 preference. `createTable` builds a table from the class as it stands *today*, so the step that
@@ -393,6 +408,12 @@ creates `captured_moments` hands a device arriving from schema 1 or 2 every late
 and an unbounded `addColumn` then adds a column that is already there, which SQLite refuses and
 which fails the whole upgrade. Schema 4 shipped that bug and schema 5 was written with the bound
 from the start; removing it fails five migration tests with `duplicate column name`.
+
+**Schema 6 sprang the same trap a third time, in the test fixtures rather than the migration.** The
+step itself was written with its bound; what broke was that every pre-schema-6 fixture is built by
+today's `createTable` and therefore already held `place_never_public`, so the upgrade's `ADD COLUMN`
+was a duplicate. The fixtures now drop it, as they already dropped the schema-5 columns, and the
+lesson is written in both places.
 
 - **`app_settings`** - key/value device settings. Holds the API base URL override and the
   selected tracking profile. Non-sensitive values only; authentication tokens live in platform
@@ -412,8 +433,9 @@ from the start; removing it fails five migration tests with `duplicate column na
   gap closes, so the close is sent as well as the open.
 - **`captured_moments`** - `client_moment_id` as the primary key, the capture's own coordinate and
   accuracy, its visibility, text, media kind and local file path, `is_queued`, `synced_at`,
-  `refusal_code`, `media_orientation`, and - since schema 5 - the three published-point columns
-  below. There is no server id column, for the same reason `journeys` has none.
+  `refusal_code`, `media_orientation`, the three published-point columns below (schema 5), and
+  `place_never_public` (schema 6). There is no server id column, for the same reason `journeys` has
+  none.
 
 #### The three published-point columns
 
@@ -430,6 +452,27 @@ come back as absent. A published point cannot be deleted - a place publishes onc
 un-publishes - so a silent server means "never published", and writing null would be this device
 forgetting a disclosure that still stands. Both write-back paths use `Value.absent()`, and the DAO
 tests hold the sequences that would otherwise lose it.
+
+#### `place_never_public`, which is the same shape and the opposite rule
+
+It caches a fact about the place, like the three above, and for the same reason: the device has no
+place table, so a place is whatever its Moments say it is. `CapturedPlace.isNeverPublic` reads it as
+set when **any** row at the place says so, which makes a row captured offline or stored before the
+mark harmless.
+
+**It is written in both directions, unlike the point.** A published point can only ever appear, so
+absent-when-the-server-is-silent is the only safe reading of it. This mark can be withdrawn, so a
+stale `true` left in place would hide a control the user has since given back to themselves. Null
+from a caller means "no answer to write" - an older server, or a path that does not read the
+response - and not `false`.
+
+**It is also the one column on this table that holds a request before it holds an answer.** A
+capture carries the mark the user chose, written at `enqueueCapture` time and sent when the outbox
+drains, because the queue carries only the identifier (D-66). So between the save and the upload the
+column is a claim rather than a fact, and the upload's answer overwrites it. Holding it
+optimistically errs in the safe direction: the app withholds the Public control at a place it
+believes is marked, and a capture that never reaches the server is a place nothing was published
+from anyway.
 
 Indexes are created explicitly, on both the fresh-install and the upgrade path so they provably
 match: `idx_location_fixes_journey_recorded`, `idx_location_fixes_queued`,

@@ -36,6 +36,7 @@ void main() {
     double? publicLatitude,
     double? publicLongitude,
     DateTime? publicPublishedAt,
+    bool placeNeverPublic = false,
   }) {
     sequence++;
 
@@ -55,6 +56,7 @@ void main() {
       publicLatitude: publicLatitude,
       publicLongitude: publicLongitude,
       publicPublishedAt: publicPublishedAt,
+      placeNeverPublic: placeNeverPublic,
       createdAt: capturedAt ?? DateTime(2026, 12, 14, 9, sequence),
     );
   }
@@ -373,6 +375,50 @@ void main() {
 
       expect(places.single.isPublic, isFalse);
       expect(places.single.publicPoint, isNotNull);
+    });
+
+    test('one row saying never-public marks the whole place', () {
+      // **Any row is enough, and the asymmetry is deliberate.** The mark belongs to the place, so
+      // every row here reports it once the server has been heard from - but a Moment captured
+      // offline, or one stored before the mark was made, carries the default. Reading it as set
+      // when any row says so makes those stale rows harmless, and leaves the safe error: the
+      // Public control is withheld at a place that permits it, which is a tap to correct.
+      final places = CapturedPlace.group([
+        momentAt(latitude: 23.81, longitude: 90.41),
+        momentAt(
+          latitude: 23.81,
+          longitude: 90.41,
+          capturedAt: DateTime(2026, 12, 15),
+          placeNeverPublic: true,
+        ),
+      ]);
+
+      expect(places.single.count, 2);
+      expect(places.single.isNeverPublic, isTrue);
+    });
+
+    test('a place nobody has marked is not marked', () {
+      final places = CapturedPlace.group([
+        momentAt(latitude: 23.81, longitude: 90.41),
+      ]);
+
+      expect(places.single.isNeverPublic, isFalse);
+    });
+
+    test('marking one place leaves a neighbouring place alone', () {
+      // The mark is per place, not per area - unlike the published point, which is now per cell
+      // (D-84, option D). Two anchors 300 m apart are two places and two answers.
+      final places = CapturedPlace.group([
+        momentAt(latitude: 23.81, longitude: 90.41, placeNeverPublic: true),
+        momentAt(
+          latitude: 23.81 + 300 / 111320,
+          longitude: 90.41,
+          capturedAt: DateTime(2026, 12, 15),
+        ),
+      ]);
+
+      expect(places, hasLength(2));
+      expect(places.where((place) => place.isNeverPublic), hasLength(1));
     });
 
     test('a point with no published time falls back to the capture rather than failing', () {

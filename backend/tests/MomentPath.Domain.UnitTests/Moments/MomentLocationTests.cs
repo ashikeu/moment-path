@@ -471,6 +471,114 @@ public sealed class MomentLocationTests
     }
 
     [Fact]
+    public void ANeverPublicPlaceRefusesToPublish()
+    {
+        var location = Create();
+
+        location.MarkNeverPublic(Now);
+
+        // The domain refuses, not only the service. A rule enforced one tier up holds until
+        // somebody adds a third publish door; enforced here, there is no way to reach a point.
+        var exception = Assert.Throws<DomainException>(
+            () => location.PublishPublicLocation(Secret, Now));
+
+        Assert.Contains("never public", exception.Message, StringComparison.OrdinalIgnoreCase);
+
+        Assert.False(location.HasPublicLocation);
+        Assert.Null(location.PublicLatitude);
+        Assert.Null(location.PublicLongitude);
+    }
+
+    [Fact]
+    public void MarkingAPlaceThatHasPublishedStopsItReportingItsPoint()
+    {
+        var location = Create();
+
+        var published = location.PublishPublicLocation(Secret, Now);
+
+        location.MarkNeverPublic(Now.AddDays(1));
+
+        // **The check sits before the stored-point shortcut on purpose.** The point survives in
+        // the column - it has to (D-73), and the assertions below say so - but while the mark
+        // stands nothing hands it back to a caller. Refusing here is what makes the flag mean
+        // something at a place that has already published, which is the likeliest place a user
+        // reaches for it.
+        Assert.Throws<DomainException>(() => location.PublishPublicLocation(Secret, Now.AddDays(2)));
+
+        Assert.True(location.HasPublicLocation);
+        Assert.Equal(published.Latitude, location.PublicLatitude);
+        Assert.Equal(published.Longitude, location.PublicLongitude);
+    }
+
+    [Fact]
+    public void WithdrawingTheMarkRestoresTheOriginalPointRatherThanComputingANewOne()
+    {
+        var location = Create();
+
+        var published = location.PublishPublicLocation(Secret, Now);
+
+        location.MarkNeverPublic(Now.AddDays(1));
+        location.AllowPublishing(Now.AddDays(2));
+
+        // **The property that makes the flag safe to toggle.** If withdrawing the mark recomputed
+        // the point, a user flicking the control would hand an observer a fresh sample of the same
+        // truth each time, and the mean of enough samples is the truth - the exact attack D-72 and
+        // D-73 exist to prevent. The stored point is returned instead, and the stamp does not move.
+        Assert.Equal(published, location.PublishPublicLocation(Secret, Now.AddDays(3)));
+        Assert.Equal(Now, location.PublicLocationPublishedAt);
+    }
+
+    [Fact]
+    public void MarkingAndWithdrawingAreIdempotentAndOnlyTheRealChangeMovesTheTimestamp()
+    {
+        var location = Create();
+
+        var before = location.UpdatedAt;
+
+        // A device retrying a request whose answer it never heard must not be told it did
+        // something wrong, so a second mark is a no-op rather than an error.
+        location.MarkNeverPublic(Now.AddDays(1));
+
+        var afterFirstMark = location.UpdatedAt;
+
+        location.MarkNeverPublic(Now.AddDays(2));
+
+        Assert.True(location.IsNeverPublic);
+        Assert.NotEqual(before, afterFirstMark);
+        Assert.Equal(afterFirstMark, location.UpdatedAt);
+
+        location.AllowPublishing(Now.AddDays(3));
+
+        var afterWithdrawal = location.UpdatedAt;
+
+        location.AllowPublishing(Now.AddDays(4));
+
+        Assert.False(location.IsNeverPublic);
+        Assert.Equal(afterWithdrawal, location.UpdatedAt);
+    }
+
+    [Fact]
+    public void MarkingAPlaceChangesNothingAboutItsAllowance()
+    {
+        var location = WithFreeTierSpent();
+
+        location.MarkNeverPublic(Now.AddDays(1));
+
+        // Privacy and allowance are different ledgers. A user who keeps a place off Globe has not
+        // bought anything back: the free tier stays spent, and the next upload still costs an ad.
+        Assert.Equal(MomentLimits.FreeMediaUploadsPerLocation, location.FreeUploadsUsed);
+        Assert.Equal(MediaUploadVerdict.RequiresAd, location.NextUploadVerdict());
+    }
+
+    [Fact]
+    public void ANewPlaceIsNotMarked()
+    {
+        // The default a migration gives every row that existed before the column did, asserted
+        // here so that "nobody has said" and "may publish" stay the same answer.
+        Assert.False(Create().IsNeverPublic);
+    }
+
+    [Fact]
     public void TwoPlacesAtTheSameCoordinatePublishDifferentPoints()
     {
         // Anchors belong to a user, so two people capturing at one place publish two points. That

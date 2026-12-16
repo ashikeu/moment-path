@@ -101,7 +101,8 @@ public sealed class MomentServiceTests
         double latitude = Latitude,
         double longitude = Longitude,
         DateTimeOffset? capturedAt = null,
-        MomentVisibility visibility = MomentVisibility.OnlyMe) =>
+        MomentVisibility visibility = MomentVisibility.OnlyMe,
+        bool placeNeverPublic = false) =>
         new(
             clientMomentId,
             capturedAt ?? CapturedAt,
@@ -111,7 +112,8 @@ public sealed class MomentServiceTests
             IsMocked: false,
             visibility,
             text,
-            media);
+            media,
+            placeNeverPublic);
 
     private static DeviceFix Here() => new(Latitude, Longitude, GoodAccuracy);
 
@@ -1345,5 +1347,244 @@ public sealed class MomentServiceTests
             CancellationToken.None);
 
         Assert.False(Assert.Single(_store.Locations).HasPublicLocation);
+    }
+
+    // ---- Never-public places (D-84, option B) ----
+
+    [Fact]
+    public async Task MarkingAPlaceNeverPublicRefusesTheVisibilityDoor()
+    {
+        var moment = await ArrangeAsync();
+        var service = CreateService();
+
+        await service.SetPlaceNeverPublicAsync(
+            _userId,
+            moment.ClientMomentId,
+            neverPublic: true,
+            CancellationToken.None);
+
+        var result = await service.ChangeVisibilityAsync(
+            _userId,
+            moment.ClientMomentId,
+            MomentVisibility.Public,
+            CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(MomentFailureReason.PlaceIsNeverPublic, result.FailureReason);
+
+        // **The Moment was not touched and the place did not publish.** The order inside the
+        // service is load, refuse, change, publish - checking after the visibility had been set
+        // would leave a Moment stored as public with no point behind it, which is the one state
+        // A-02 forbids.
+        Assert.Equal(
+            MomentVisibility.OnlyMe,
+            _store.Moments.Single(stored => stored.ClientMomentId == moment.ClientMomentId)
+                .Visibility);
+
+        Assert.False(Assert.Single(_store.Locations).HasPublicLocation);
+    }
+
+    [Fact]
+    public async Task MarkingAPlaceNeverPublicRefusesTheCaptureDoor()
+    {
+        var first = await ArrangeAsync();
+        var service = CreateService();
+
+        await service.SetPlaceNeverPublicAsync(
+            _userId,
+            first.ClientMomentId,
+            neverPublic: true,
+            CancellationToken.None);
+
+        var result = await service.CaptureAsync(
+            _userId,
+            Request(
+                "moment-2",
+                media: Photo(),
+                capturedAt: CapturedAt.AddMinutes(5),
+                visibility: MomentVisibility.Public),
+            CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(MomentFailureReason.PlaceIsNeverPublic, result.FailureReason);
+
+        // **Refused before a byte was written and before the allowance was touched.** The check
+        // sits before ChargeAndStoreAsync precisely so that a refusal leaves nothing behind: one
+        // free upload spent on a Moment that does not exist would be unrecoverable, because the
+        // free tier never falls.
+        Assert.Empty(_media.Stored);
+        Assert.Equal(0, Assert.Single(_store.Locations).FreeUploadsUsed);
+    }
+
+    [Fact]
+    public async Task MarkingAPlaceMakesEveryMomentTherePrivate()
+    {
+        var service = CreateService();
+
+        // Three Moments at one place, two of them public - which is the state a user reaches for
+        // this control in.
+        var first = await ArrangeAsync("moment-1");
+
+        await service.CaptureAsync(
+            _userId,
+            Request("moment-2", capturedAt: CapturedAt.AddMinutes(5)),
+            CancellationToken.None);
+
+        await service.CaptureAsync(
+            _userId,
+            Request("moment-3", capturedAt: CapturedAt.AddMinutes(9)),
+            CancellationToken.None);
+
+        foreach (var id in new[] { "moment-1", "moment-2" })
+        {
+            await service.ChangeVisibilityAsync(
+                _userId,
+                id,
+                MomentVisibility.Public,
+                CancellationToken.None);
+        }
+
+        var publishedPoint = Assert.Single(_store.Locations).PublicLatitude;
+
+        var result = await service.SetPlaceNeverPublicAsync(
+            _userId,
+            first.ClientMomentId,
+            neverPublic: true,
+            CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+
+        // **The half of the operation the user can see.** A flag that only governed future
+        // publishes would leave this place exactly where it was on Globe, which is not what the
+        // person asking for it wants. OnlyMe rather than EarthMate, because stepping down to a
+        // sharing tier nobody chose would be the server answering a question it was not asked.
+        Assert.All(
+            _store.Moments,
+            stored => Assert.Equal(MomentVisibility.OnlyMe, stored.Visibility));
+
+        var place = Assert.Single(_store.Locations);
+
+        Assert.True(place.IsNeverPublic);
+
+        // **And the point survives, because it must** (D-73). Globe stops drawing the place because
+        // nothing public stands at it, not because the coordinate was forgotten - forgetting it
+        // would let a later publish take a second sample of the same truth.
+        Assert.Equal(publishedPoint, place.PublicLatitude);
+    }
+
+    [Fact]
+    public async Task WithdrawingTheMarkPublishesNothingByItself()
+    {
+        var moment = await ArrangeAsync();
+        var service = CreateService();
+
+        await service.SetPlaceNeverPublicAsync(
+            _userId,
+            moment.ClientMomentId,
+            neverPublic: true,
+            CancellationToken.None);
+
+        var result = await service.SetPlaceNeverPublicAsync(
+            _userId,
+            moment.ClientMomentId,
+            neverPublic: false,
+            CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        Assert.False(Assert.Single(_store.Locations).IsNeverPublic);
+
+        // Withdrawing removes a refusal; it does not make anything public, and it does not restore
+        // a visibility the marking took away. Restoring would mean storing what a user used to
+        // share, for a convenience nobody asked for.
+        Assert.Equal(MomentVisibility.OnlyMe, Assert.Single(_store.Moments).Visibility);
+        Assert.False(Assert.Single(_store.Locations).HasPublicLocation);
+
+        // And the door it was blocking is open again.
+        var published = await service.ChangeVisibilityAsync(
+            _userId,
+            moment.ClientMomentId,
+            MomentVisibility.Public,
+            CancellationToken.None);
+
+        Assert.True(published.Succeeded);
+        Assert.True(Assert.Single(_store.Locations).HasPublicLocation);
+    }
+
+    [Fact]
+    public async Task CapturingCanMarkANewPlaceThatHasNoRowToAddressYet()
+    {
+        // **The case option B was approved for.** A first capture at home: there is no Moment to
+        // address a dedicated call with until this one is stored, so the flag rides on the capture
+        // form or the control cannot exist at the one moment the user is standing at the place.
+        var result = await CreateService().CaptureAsync(
+            _userId,
+            Request(placeNeverPublic: true),
+            CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        Assert.True(Assert.Single(_store.Locations).IsNeverPublic);
+    }
+
+    [Fact]
+    public async Task CapturingPubliclyAtAPlaceItAlsoMarksIsRefusedAsAContradiction()
+    {
+        var result = await CreateService().CaptureAsync(
+            _userId,
+            Request(media: Photo(), visibility: MomentVisibility.Public, placeNeverPublic: true),
+            CancellationToken.None);
+
+        // Neither field is applied. Resolving the contradiction either way would be the server
+        // deciding something the user did not: honouring the visibility publishes a place they
+        // asked to keep off Globe, and honouring the flag stores a Moment they marked public as
+        // private.
+        Assert.False(result.Succeeded);
+        Assert.Equal(MomentFailureReason.InvalidRequest, result.FailureReason);
+
+        Assert.Empty(_store.Moments);
+        Assert.Empty(_store.Locations);
+        Assert.Empty(_media.Stored);
+    }
+
+    [Fact]
+    public async Task CapturingAtAMarkedPlaceIsAllowedWhileItIsNotPublic()
+    {
+        var first = await ArrangeAsync();
+        var service = CreateService();
+
+        await service.SetPlaceNeverPublicAsync(
+            _userId,
+            first.ClientMomentId,
+            neverPublic: true,
+            CancellationToken.None);
+
+        var result = await service.CaptureAsync(
+            _userId,
+            Request("moment-2", media: Photo(), capturedAt: CapturedAt.AddMinutes(5)),
+            CancellationToken.None);
+
+        // The flag refuses publishing, not capturing. A user who keeps their home off Globe still
+        // records Moments there - that is the whole point of a private journal - and a control that
+        // stopped them would be a different feature nobody asked for.
+        Assert.True(result.Succeeded);
+        Assert.Equal(MomentVisibility.OnlyMe, result.Value!.Moment.Visibility);
+    }
+
+    [Fact]
+    public async Task MarkingAPlaceOfSomebodyElsesIsReportedAsNotFound()
+    {
+        var moment = await ArrangeAsync();
+
+        var result = await CreateService().SetPlaceNeverPublicAsync(
+            Guid.CreateVersion7(),
+            moment.ClientMomentId,
+            neverPublic: true,
+            CancellationToken.None);
+
+        // Not-found rather than forbidden, like every other route here: a Moment belonging to
+        // another account must be indistinguishable from one that does not exist, or this becomes
+        // a way to discover that an identifier is in use.
+        Assert.False(result.Succeeded);
+        Assert.Equal(MomentFailureReason.MomentNotFound, result.FailureReason);
+        Assert.False(Assert.Single(_store.Locations).IsNeverPublic);
     }
 }

@@ -13,6 +13,8 @@ import '../domain/moment.dart';
 import '../domain/moment_draft.dart';
 import '../domain/moment_limits.dart';
 import '../domain/moment_text.dart';
+import '../domain/moment_place.dart';
+import '../domain/published_disclosure.dart';
 import '../service/moment_camera.dart';
 import '../service/moment_capture_service.dart';
 import 'moment_providers.dart';
@@ -49,6 +51,7 @@ class MomentCaptureState {
     this.capture,
     this.text = '',
     this.visibility = MomentVisibility.onlyMe,
+    this.placeNeverPublic = false,
     this.recordedSoFar = Duration.zero,
     this.cameraFailure,
     this.draftProblem,
@@ -76,6 +79,17 @@ class MomentCaptureState {
   final CameraCapture? capture;
   final String text;
   final MomentVisibility visibility;
+
+  /// Whether this capture should mark its **place** never-public (D-84, option B).
+  ///
+  /// **A property of the place, chosen before the place exists.** A first capture somewhere has no
+  /// row to address the dedicated endpoint with, so the choice rides on the capture itself - which
+  /// is the whole argument for having this control on this screen: standing at the place is when
+  /// a person thinks of it.
+  ///
+  /// Pre-set from a matching place the device already knows about, so the switch shows what is
+  /// already true rather than resetting to off at a place the user marked last week.
+  final bool placeNeverPublic;
 
   /// How long the current recording has run, for the countdown.
   final Duration recordedSoFar;
@@ -134,6 +148,7 @@ class MomentCaptureState {
     bool clearCapture = false,
     String? text,
     MomentVisibility? visibility,
+    bool? placeNeverPublic,
     Duration? recordedSoFar,
     CameraFailure? cameraFailure,
     bool clearCameraFailure = false,
@@ -151,6 +166,7 @@ class MomentCaptureState {
       capture: clearCapture ? null : capture ?? this.capture,
       text: text ?? this.text,
       visibility: visibility ?? this.visibility,
+      placeNeverPublic: placeNeverPublic ?? this.placeNeverPublic,
       recordedSoFar: recordedSoFar ?? this.recordedSoFar,
       cameraFailure:
           clearCameraFailure ? null : cameraFailure ?? this.cameraFailure,
@@ -224,10 +240,69 @@ class MomentCaptureController extends Notifier<MomentCaptureState> {
 
       if (fix != null) {
         state = state.copyWith(fix: fix);
+
+        // **Not awaited, and that is a rule rather than a shortcut.** A fix is what decides whether
+        // a Moment can be saved at all; the place's mark decides which visibility is offered. The
+        // second must never hold up the first, so this runs alongside and writes the switch when
+        // the query answers. Awaiting it here hung every test that drives this controller without
+        // pumping frames, which is the loudest possible version of the same point.
+        unawaited(_syncPlaceMark(fix));
       }
     } on LocationStreamException {
       // Left as no fix. The screen says a place is needed rather than inventing one, and a
       // Moment with made-up coordinates would be worse than no Moment.
+    }
+  }
+
+  /// Whether the place this fix would join is already marked never-public (D-84, option B).
+  ///
+  /// **So the switch reports rather than asks.** A place the user marked weeks ago must not show
+  /// as unmarked here and invite them to mark it again; and a capture screen that quietly sent
+  /// `false` for such a place would be sending a withdrawal nobody asked for - the server writes
+  /// what the form says, so an unset switch is an instruction, not a silence.
+  ///
+  /// Answered from the places this device holds, by the radius rule the server anchors with
+  /// (D-49). Its known gaps are the ones I-40 already records: a place filled from another phone
+  /// is a place this answer does not know about, and the once-a-session refresh is what closes
+  /// that (D-80). A position matching no place is not marked, which is simply true - there is no
+  /// place yet.
+  /// Shows the switch as on if the place this fix would join is already marked (D-84, option B).
+  ///
+  /// **So the switch reports rather than asks.** A place the user marked weeks ago must not appear
+  /// unmarked here and invite them to mark it again - and the capture form writes what the switch
+  /// says, so an unset switch at a marked place would send a withdrawal nobody asked for.
+  ///
+  /// **Subscribed rather than read, which is the trap this file already documents elsewhere.** A
+  /// `StreamProvider` nothing is listening to has no value: `ref.read(...).value` is null every
+  /// time here, because the only widget that watches it is built later. Reading `.future`
+  /// subscribes and waits for the first emission.
+  ///
+  /// Answered from the places this device holds, by the radius rule the server anchors with
+  /// (D-49), so it carries I-40's known gaps: a place marked from another phone is one this answer
+  /// does not know about until the refresh brings it (D-80). The server refuses independently,
+  /// which is what makes that survivable.
+  Future<void> _syncPlaceMark(LocationFix fix) async {
+    final List<CapturedPlace> places;
+
+    try {
+      places = await ref.read(capturedPlacesProvider.future);
+    } catch (_) {
+      // The switch stays off, which is the state of every place nobody has marked. A database this
+      // cannot read is not a reason to claim a place is protected.
+      return;
+    }
+
+    final place = PublishedDisclosure.nearestPlaceTo(
+      fix.latitude,
+      fix.longitude,
+      places,
+    );
+
+    if (place?.isNeverPublic ?? false) {
+      // Only ever turned on from here, never off. The user may have flicked the switch while this
+      // was in flight, and a late answer that silently undid their choice would be worse than a
+      // late answer that arrives too late to matter.
+      state = state.copyWith(placeNeverPublic: true);
     }
   }
 
@@ -317,6 +392,22 @@ class MomentCaptureController extends Notifier<MomentCaptureState> {
 
   void setVisibility(MomentVisibility visibility) =>
       state = state.copyWith(visibility: visibility);
+
+  /// Marks the place this capture will join as never-public, or withdraws that (D-84, option B).
+  ///
+  /// **Sets "Only me" as well when it is turned on, rather than refusing the pair later.** The
+  /// server refuses a capture that is public and marks its place at once, because resolving that
+  /// contradiction either way would decide something the user did not - so the screen must not be
+  /// able to assemble one. Standing the visibility down here is the only resolution available
+  /// before the request exists, and it is the conservative one.
+  void setPlaceNeverPublic(bool neverPublic) {
+    state = state.copyWith(
+      placeNeverPublic: neverPublic,
+      visibility: neverPublic && state.visibility == MomentVisibility.public
+          ? MomentVisibility.onlyMe
+          : state.visibility,
+    );
+  }
 
   /// Takes a photo and moves to the review stage.
   Future<void> takePhoto() async {
@@ -444,6 +535,7 @@ class MomentCaptureController extends Notifier<MomentCaptureState> {
       accuracyMeters: fix.accuracyMeters,
       isMocked: fix.isMocked,
       visibility: state.visibility,
+      placeNeverPublic: state.placeNeverPublic,
       text: state.text,
       mediaSourcePath: capture?.path,
       mediaKind: capture?.kind,

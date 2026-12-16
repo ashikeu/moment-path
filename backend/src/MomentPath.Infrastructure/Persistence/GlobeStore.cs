@@ -166,6 +166,16 @@ public sealed class GlobeStore(MomentPathDbContext context) : IGlobeStore
             // Public and nothing else. Stored on the row, never derived from a request.
             .Where(moment => moment.Visibility == MomentVisibility.Public)
 
+            // **Belt and braces, and worth the clause** (D-84, option B). Marking a place
+            // never-public already makes every Moment at it private, so in a consistent database
+            // the predicate above has excluded all of them and this one removes nothing. It is here
+            // because the cost of being wrong is asymmetric: a row that escapes the cascade - a
+            // future code path, a partially applied change, a restore of older rows - would
+            // otherwise be drawn on the public map, which is the single outcome this flag exists to
+            // prevent. Enforced in the query rather than trusted from a column's history, which is
+            // S-04's rule.
+            .Where(moment => !moment.Location!.IsNeverPublic)
+
             // A place that has never published has null coordinates, and the join below would
             // compare against them. Stated explicitly so the filtered index is usable and so the
             // intent survives somebody rewriting the comparisons.

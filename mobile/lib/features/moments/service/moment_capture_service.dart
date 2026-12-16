@@ -104,6 +104,7 @@ class MomentCaptureService {
         accuracyMeters: draft.accuracyMeters,
         isMocked: draft.isMocked,
         visibility: draft.visibility,
+        placeNeverPublic: draft.placeNeverPublic,
         now: _clock(),
         text: normalised.isEmpty ? null : normalised,
         mediaKind: draft.mediaKind,

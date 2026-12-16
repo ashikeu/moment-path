@@ -18,6 +18,7 @@ import '../domain/moment_text.dart';
 import '../domain/published_disclosure.dart';
 import '../state/moment_providers.dart';
 import 'first_publish_dialog.dart';
+import 'never_public_dialog.dart';
 import '../state/moment_viewer_controller.dart';
 
 /// One Moment: what was captured, where it stands, and what may still be changed.
@@ -609,21 +610,27 @@ class _Visibility extends StatelessWidget {
         const SizedBox(height: Spacing.sm),
         SegmentedButton<MomentVisibility>(
           key: const Key('viewer-visibility'),
-          segments: const [
-            ButtonSegment(
+          segments: [
+            const ButtonSegment(
               value: MomentVisibility.onlyMe,
               icon: Icon(Icons.lock_outline),
               label: Text('Only me'),
             ),
-            ButtonSegment(
+            const ButtonSegment(
               value: MomentVisibility.earthMate,
               icon: Icon(Icons.people_outline),
               label: Text('Earth Mates'),
             ),
             ButtonSegment(
               value: MomentVisibility.public,
-              icon: Icon(Icons.public),
-              label: Text('Public'),
+              icon: const Icon(Icons.public),
+              label: const Text('Public'),
+
+              // **Withheld rather than offered-and-refused** (D-84, option B). The server refuses
+              // it either way and says why, so this is about not putting a control in front of
+              // somebody that their own standing decision forbids - the switch below is the one
+              // that governs it, and it is a finger's width away.
+              enabled: !moment.placeNeverPublic,
             ),
           ],
           selected: {moment.visibility},
@@ -634,6 +641,8 @@ class _Visibility extends StatelessWidget {
               ? null
               : (selected) => _choose(context, selected.first),
         ),
+        const SizedBox(height: Spacing.sm),
+        _NeverPublic(moment: moment, state: state, controller: controller),
       ],
     );
   }
@@ -659,6 +668,78 @@ class _Visibility extends StatelessWidget {
     await controller.setVisibility(chosen);
   }
 
+}
+
+/// The standing answer to the publish question, for this Moment's **place** (D-84, option B).
+///
+/// **A switch rather than a button, because it is a setting and not an act.** It says what is
+/// true of the place and can be turned either way; the control above it says what is true of this
+/// one Moment. Keeping them adjacent is deliberate - the mark is the reason the Public segment is
+/// unavailable, and a disabled control whose explanation is on another screen explains nothing.
+///
+/// It is worded about the place throughout, including in the confirmation, because marking affects
+/// every Moment here - including ones captured on another phone that this device has never seen.
+class _NeverPublic extends StatelessWidget {
+  const _NeverPublic({
+    required this.moment,
+    required this.state,
+    required this.controller,
+  });
+
+  final CapturedMoment moment;
+  final MomentViewerState state;
+  final MomentViewerController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return SwitchListTile(
+      key: const Key('viewer-never-public'),
+      contentPadding: EdgeInsets.zero,
+      value: moment.placeNeverPublic,
+      onChanged: state.isBusy ? null : (wanted) => _set(context, wanted),
+      title: const Text('Keep this place off Globe'),
+      subtitle: Text(
+        moment.placeNeverPublic
+            ? 'Nothing captured here can be made public while this is on.'
+            : 'Applies to every Moment you capture at this place, not just this one.',
+        style: theme.textTheme.bodySmall,
+      ),
+    );
+  }
+
+  /// Applies the switch, asking first only when marking would change something already shared.
+  ///
+  /// Withdrawing asks nothing: it publishes nothing and makes nothing public, so there is nothing
+  /// to warn about. Marking asks when this place has public Moments or has already published,
+  /// which are the two things the flag cannot simply undo.
+  Future<void> _set(BuildContext context, bool wanted) async {
+    if (wanted) {
+      final hasPublishedPoint = moment.publicLatitude != null;
+
+      // **Asked of this row, which is all this screen can see.** A sibling Moment here that is
+      // public does not reach this widget, so the dialog can understate what will change - it
+      // names this Moment's own state. The service is what actually makes them all private, and
+      // the message it reports afterwards says so in the plural.
+      final hasPublicMoments = moment.visibility == MomentVisibility.public;
+
+      // **Asked only when one of them is true.** Neither means nothing is being undone: nothing
+      // here is public, this place has never published, and the mark itself comes off in a tap.
+      // A question asked anyway is the one D-81 refused to ask - it would teach the user to
+      // dismiss the dialog that does matter.
+      if ((hasPublicMoments || hasPublishedPoint) &&
+          !await confirmNeverPublic(
+            context,
+            hasPublicMoments: hasPublicMoments,
+            hasPublishedPoint: hasPublishedPoint,
+          )) {
+        return;
+      }
+    }
+
+    await controller.setPlaceNeverPublic(wanted);
+  }
 }
 
 /// What Globe has published about this Moment's place, when there is anything to say.

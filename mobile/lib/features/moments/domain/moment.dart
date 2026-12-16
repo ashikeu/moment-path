@@ -345,6 +345,7 @@ class Moment {
     required this.createdAt,
     required this.updatedAt,
     this.publicPoint,
+    this.placeNeverPublic = false,
   });
 
   final String clientMomentId;
@@ -373,6 +374,19 @@ class Moment {
   /// What Globe published about this Moment's place, or null if it never has.
   final PublicPoint? publicPoint;
 
+  /// Whether the owner has said this Moment's **place** must never be on Globe (D-84, option B).
+  ///
+  /// A fact about the place, carried on every Moment at it, exactly as [publicPoint] is and for the
+  /// same reason: a device addresses a place through the Moments it holds. It is a sibling of the
+  /// point rather than a field inside it, because it matters most when there is no point - a place
+  /// marked before it ever published has one and not the other.
+  ///
+  /// **False is the safe default for a missing field, and only in this direction.** The app uses
+  /// this to *withhold* the Public control, so reading false where the server meant true offers a
+  /// control the server then refuses with a stated reason, which the screen can show. The opposite
+  /// mistake would hide a control the user is entitled to and explain nothing.
+  final bool placeNeverPublic;
+
   bool get hasMedia => media != null;
 
   bool get hasText => text != null && text!.isNotEmpty;
@@ -392,6 +406,7 @@ class Moment {
         createdAt: _readTime(json['createdAt']),
         updatedAt: _readTime(json['updatedAt']),
         publicPoint: PublicPoint.fromJson(json['publicPoint']),
+        placeNeverPublic: json['placeNeverPublic'] == true,
       );
 }
 

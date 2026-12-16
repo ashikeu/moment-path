@@ -30,6 +30,7 @@ void main() {
     MomentVisibility visibility = MomentVisibility.onlyMe,
     double? publicLatitude,
     double? publicLongitude,
+    bool placeNeverPublic = false,
   }) {
     sequence++;
 
@@ -49,6 +50,7 @@ void main() {
       publicLatitude: publicLatitude,
       publicLongitude: publicLongitude,
       publicPublishedAt: publicLatitude == null ? null : DateTime(2026, 12, 13),
+      placeNeverPublic: placeNeverPublic,
       createdAt: DateTime(2026, 12, 14, 9, sequence),
     );
   }

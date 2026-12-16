@@ -140,6 +140,22 @@ public sealed class MomentStore(MomentPathDbContext db) : IMomentStore
     }
 
     /// <summary>
+    /// Every Moment at one place, for the never-public rule (D-84, option B).
+    /// </summary>
+    /// <remarks>
+    /// Owner-filtered like every other read here, so a location identifier taken from somebody
+    /// else's place returns nothing rather than their Moments. No <c>Take</c>: the interface says
+    /// why, and a cap on this query would be a privacy bug rather than a page size.
+    /// </remarks>
+    public async Task<IReadOnlyList<Moment>> ListMomentsAtLocationAsync(
+        Guid userId,
+        Guid locationId,
+        CancellationToken cancellationToken) =>
+        await db.Moments
+            .Where(moment => moment.UserId == userId && moment.LocationId == locationId)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
     /// Commits the unit of work, turning a unique-index violation into a retryable outcome rather
     /// than an unhandled database error.
     /// </summary>
