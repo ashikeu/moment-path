@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-16 (Phase 8, part 12).
+Last updated 2026-12-16 (Phase 8, part 13).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -168,6 +168,14 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Part 13 ran no tests, and that is the honest entry
+
+Part 13 wrote D-84 - options for the sensitive-location strategy (I-09, I-16) - and no code. No
+source file changed, so `flutter analyze` and `flutter test` were not re-run and the figures below
+from part 12 stand unaltered. A test result is only recorded here after the command has actually
+been run, which is the rule this file opens with, and a part that changed nothing has nothing to
+record.
 
 ### Results actually observed on 2026-12-16 (Phase 8, part 12)
 

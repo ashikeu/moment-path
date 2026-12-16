@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-16 (Phase 8, part 12).
+Last updated 2026-12-16 (Phase 8, part 13).
 
 ---
 
@@ -3075,3 +3075,63 @@ implementation, are what is owed there, and this part did not write them.
 places only, no second page, one backfill a session, no reconciliation of a deletion made elsewhere
 (I-42), other devices' Moments counted but not shown (I-40), Your Moment's map without filters
 (I-41).
+
+### Sensitive locations, analysed and not built, 2026-12-16 (part 13)
+
+**Status: no code was written in this part, and none should be read into it.** S-06 is approved and
+blocked on I-09, which asks what the protection strategy should be - a privacy design question the
+user owns, not one to settle by implementing an answer. What this part produced is D-84: four
+options, their costs, a recommendation, and an explicit `AWAITING APPROVAL`. I-09 and I-16 stay
+**Open**.
+
+This section records it because the analysis found something, not because a document was written.
+
+### The weakness is about density, which changes the question
+
+`PublicLocationProjector` keys its offset on the place anchor, and its own notes explain why: keyed
+on the Moment, *n* Moments at one place would be *n* independent offsets around one true point, and
+their mean converges on it as roughly the radius over the square root of *n*. Keying on the anchor
+makes every Moment at a place publish the same point, so repetition reveals nothing.
+
+**Two different anchors are two independent offsets again.** A user's home, their cafe, their gym
+and the corner shop are four anchors within a few hundred metres, and published they are four
+independent samples around that cluster - the same arithmetic one level up, giving roughly 500 m for
+four and 220 m for twenty. Globe's clustering performs the averaging on an observer's behalf, which
+R-04 names as "cluster centroids at high zoom" without connecting it to this.
+
+So the exposure is a function of **how many anchors a user has published in an area**, not of
+distance from any one address - and a radius around a declared home is aimed at the wrong quantity.
+It removes the densest anchor and leaves the other three, while requiring the product to store the
+exact home coordinate as a protection for the home coordinate.
+
+### What D-84 recommends, and what it admits
+
+Key the offset on a coarse deterministic **area** rather than on the anchor, so a user's nearby
+places publish one shared point - the correction D-72 made at the Moment level, applied one level
+up - with a per-place never-publish flag as a cheap complement. The costs are stated: a Globe marker
+stops meaning "a place", cells have edges, and D-73 means points published under the old key keep
+it forever.
+
+**It also admits what it cannot know.** The input that would settle the choice is the real
+distribution of anchors per user, which decides whether the cluster attack is a realistic 450 m or a
+theoretical 220 m. There is no deployment and no published point, so D-84 is a judgement from the
+projector's arithmetic rather than a conclusion from data, and says so.
+
+### Verification
+
+- **Nothing to verify, because nothing was built.** No source file changed; `flutter analyze` and
+  `flutter test` were not re-run for this part, and the 785 figure from part 12 stands
+- The arithmetic quoted above is the projector's own rule of thumb, applied to anchors instead of
+  Moments; it was checked against the figure its notes already give (twenty Moments, about 220 m)
+- The claim that nothing is built was checked rather than assumed: `grep` for a home radius or
+  sensitive-location concept across `backend/src` and `mobile/lib` finds nothing
+
+### Still owed after part 13
+
+**The decision itself.** I-09 and I-16 remain open, and D-84 is a recommendation that has not been
+accepted. Implementing it before it is accepted would be the one thing the decision log's own
+preamble forbids: an assistant recommendation is never to be read as a user decision.
+
+**Everything parts 9 to 12 owed is unchanged**, including the two that touch this one: the capture
+screen warns from this device's places only, and other devices' Moments are counted but not shown
+(I-40).

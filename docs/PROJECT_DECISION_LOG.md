@@ -2583,3 +2583,111 @@ See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-pe
 [D-78](#d-78---the-owner-is-told-what-globe-published-about-them-and-the-map-draws-both-circles),
 [D-81](#d-81---the-viewer-says-what-globe-published-and-asks-once-about-the-one-act-with-no-undo),
 [D-82](#d-82---the-capture-screen-asks-the-same-question-of-a-position-because-there-is-no-row-to-ask-it-of).
+
+---
+
+## D-84 - Sensitive locations: options for I-09 and I-16
+
+- **Date:** 2026-12-16
+- **Status:** `AWAITING APPROVAL` - **an assistant recommendation, not a decision.** Nothing in this
+  entry is implemented and no code in this part depends on it.
+- **Context:** S-06 ("sensitive locations such as home and workplace protected beyond a plain radius
+  rule") is approved and blocked on I-09, which asks what the strategy should be. I-16 asks a
+  narrower question - the home radius's default value, and whether the user can change it. Nothing
+  is built: there is no `home`, no radius and no sensitive-place concept anywhere in `backend/src`
+  or `mobile/lib`. The register has carried both since Phase 3, re-targeted to Phase 8.
+
+### What the product already does, and the gap that is left
+
+`PublicLocationProjector` keys its offset on the **place anchor**, not on the Moment. Its own notes
+record why: keyed on the Moment, every Moment at one place would get an independent offset around
+the same true point, and the mean of *n* independent offsets converges on that point with the error
+falling as roughly the radius over the square root of *n* - "twenty public Moments taken at home
+would locate it to about 220 m". Keying on the anchor makes every Moment at one place publish the
+same point, so repetition reveals nothing.
+
+**That correction protects a place. It does not protect a neighbourhood.** Two *different* anchors
+are two different HMAC inputs, so their offsets are independent again - and a user's home, their
+café, their gym and the corner shop are four anchors within a few hundred metres of each other.
+Published, they are four independent samples around that cluster, and the same arithmetic applies
+one level up: four gives roughly 500 m, nine roughly 330 m, twenty roughly 220 m. The attack needs
+no cleverness, and Globe's clustering again performs the averaging on the observer's behalf.
+
+**This is the concrete content of I-09's "radius alone is a known weakness", and it reframes I-16.**
+The exposure is a function of *density of published anchors*, not of distance from any one address,
+so a radius around a declared home is aimed at the wrong quantity: it removes the single densest
+anchor and leaves the other three.
+
+### The options
+
+**A. A radius around a declared home, enforced server-side.** What the original requirement said.
+- *For:* simple, explicable, and it does remove the most-captured anchor.
+- *Against:* it requires storing the user's exact home coordinate - the product would hold, as a
+  protection, precisely the datum it is protecting. It leaves the surrounding anchors, which is the
+  gap above. A hole in Globe is itself a signal: an area a user captures in and never publishes from
+  is visible as an absence. And one radius cannot be right for a home, a workplace, a clinic and a
+  shelter at once.
+- *I-16 under this option:* a default has to be chosen and justified, and no value is defensible
+  from anything the product knows today.
+
+**B. Places marked never-public, using the anchors that already exist.** The user marks a place,
+not a coordinate or a radius; both publish doors check the flag.
+- *For:* stores no new location - an anchor is already a row. Marking is available at capture time,
+  which is the one moment the user is standing at the place. It composes with parts 10 to 12: the
+  first-publish question already exists at both doors, and this is the standing answer to it.
+- *Against:* covers only places the user has captured at and thought to mark, and does nothing
+  about density. Protection the user has to remember to ask for protects the people who were already
+  careful.
+- *I-16 under this option:* dissolves. There is no radius to default.
+
+**C. A cap on how many anchors may publish within an area.** Refuse the *n*th first-publish inside
+some cell.
+- *For:* aims at the actual quantity - density - and stores nothing new.
+- *Against:* the cap is as unjustifiable as a radius default, and the refusal arrives at a moment
+  the user will experience as arbitrary ("why not this one?"). Explaining it honestly means
+  explaining the averaging attack in a dialog.
+
+**D. One published point per *area*, not per anchor - the same correction applied one level up.**
+Recommended. The HMAC input becomes a coarse deterministic cell containing the anchor rather than
+the anchor itself, so every place of one user within that cell publishes the *same* point.
+- *For:* it removes the attack rather than hiding from it. *n* nearby anchors become one point, and
+  the mean of *n* identical points is that point - the exact argument the projector already makes
+  about Moments at one place, applied to places in one area. It needs no home declaration, no
+  radius, no user action and no new stored location, and D-73's "never moves" still holds, because
+  a cell is deterministic.
+- *Against:* it changes what a Globe marker means. Four places become one, so a count that read
+  "four places" now reads "one", and the public place sheet's text needs rewriting. It is a change
+  to the projector's key, which means existing published points keep their old value while new ones
+  use the new rule - two schemes coexisting, which needs its own decision. And a cell has edges: two
+  anchors either side of a boundary publish independently, so the protection is uneven in a way a
+  radius is not.
+- *I-16 under this option:* dissolves, and is better answered by the cell's size.
+
+### Recommendation, and what is not known
+
+**D, with B as a cheap complement** - D removes the density attack for everybody without asking
+anything of the user, and B gives a user who wants a specific place kept off Globe a way to say so.
+A and C are not recommended: A protects the wrong quantity while storing the sensitive datum, and C
+refuses the user's action for a reason that cannot be stated kindly.
+
+**What would settle this is a measurement nobody can take yet.** The right input is the real
+distribution of anchors per user - how many places a typical user has within a few hundred metres,
+which decides whether the cluster attack is a realistic 450 m or a theoretical 220 m. There are no
+users and no published points, so this entry is a judgement from the projector's arithmetic rather
+than a conclusion from data, and it should be revisited against real usage before Phase 9 ships
+anything that depends on it.
+
+**Two things are worth deciding separately from the strategy.** Whether a hole in the map is
+acceptable at all, which is a product question A and B both raise and D avoids; and whether existing
+published points are migrated if the key changes, which D-73 says they cannot be - so choosing D
+means accepting that points published before it keep their per-anchor offsets forever.
+
+- **Affected components if approved:** `PublicLocationProjector` (D), `MomentService` at both publish
+  doors (A, B, C), `MomentLocation` (B), a new user-level setting (A), the capture screen and the
+  viewer (B), the public place sheet's copy and Globe's counts (D).
+- **Implementation status:** **Not implemented.** No part of this is written, and the register rows
+  stay open.
+
+See also [D-49](#d-49---one-location-is-a-100-m-anchor-and-the-free-allowance-is-spent-once-per-place),
+[D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
+[D-73](#d-73---the-public-location-key-base64-checked-at-start-up-and-never-un-published).
