@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-15 (Phase 8, part 9).
+Last updated 2026-12-16 (Phase 8, part 10).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -114,6 +114,16 @@ on the place there is nothing to average: narrowing a window until one Moment su
 place's published point, which is what the point query returns for it anyway. **A filter narrows a
 set; a box narrows a coordinate**, which is why `GlobeFilter` needs no equivalent of `GlobeBounds`'
 warning and why nothing on it may ever become a radius or a centre.
+
+**Part 10 is where it reaches the person deciding** (D-81). Parts 6 and 7 explain the published
+point on a map; the control that publishes a Moment is on the viewer, which a user can reach, use and
+leave without opening one. `PublishedDisclosure` sorts a row into four states - never published,
+public with no point yet, public with a point, private with a point - because the two a reader calls
+impossible are both ordinary, and the viewer states the real offset for this place rather than the
+bound a stranger could infer. The first public Moment at a place is confirmed and no later one is,
+the predicate being the place's point rather than the Moment's visibility: the first share is a
+permanent disclosure about a location and every later one discloses nothing new. Where this device's
+knowledge of the point is stale (I-40), it over-warns, which is the safe direction.
 
 **Part 7 is where it becomes checkable** (I-39, D-78). The owner's own Moment response carries the
 published point alongside the exact one - the only place in this product where those two numbers sit

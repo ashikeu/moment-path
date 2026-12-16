@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-15 (Phase 8, part 9).
+Last updated 2026-12-16 (Phase 8, part 10).
 
 ---
 
@@ -2811,6 +2811,111 @@ from a capped list. Closing that needs the server to say what was deleted, which
 
 **Your Moment's map still has no filters and no time window** (I-41), **the device still sends no
 `capturedBefore`** to Globe, and **no stored aggregate** exists - all unchanged from part 8.
+
+**Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
+unchanged, and still the reason the public half is not shippable.
+
+### The decision moves next to its consequence, added 2026-12-16 (part 10)
+
+**Status: the viewer now says what Globe published about this place, and asks once before the one
+act on the screen that has no undo.** Parts 6 and 7 explained the published point thoroughly - on a
+map, and in a place sheet reached from a map. The control that publishes a Moment is on the viewer,
+which a user can reach, use and leave without ever opening either.
+
+| Side | What changed |
+|---|---|
+| Backend | **Nothing.** The fields were already on the row; part 7 put them there |
+| Device domain | `published_disclosure.dart` - `PublishedDisclosure`, its four states, `offsetMeters`, `wouldPublishForTheFirstTime` |
+| Device UI | `_Published` on the viewer, and a confirmation on the first public share of a place |
+| Device UI | The capture screen's visibility note, which had become false for `public` |
+
+### Four states, because two of them are the ones a reader calls impossible
+
+`PublishedDisclosure.of` sorts a row into never published, public with no point yet, public with a
+point, or private with a point. The middle one is a Moment captured offline or captured before the
+field existed: the device is only ever *told* a published point and cannot derive one, because the
+key is deliberately not on the phone (D-73, D-80), so "published, and this device has not been told
+where" is a real state and must not be rendered as the silence that means "nothing is published".
+The last one is the state a user is most likely to be wrong about - a place never un-publishes, so
+making a Moment private withdraws the Moment and not the disclosure. That is the screen's single
+most useful sentence: *This place is still on Globe.*
+
+### The figure, not the bound
+
+A stranger can infer "up to about a kilometre". The owner is told 739 m, because the distance is
+between two numbers the owner already holds and so reveals nothing to anybody else - the argument
+D-78 made for showing the point at all, applied to the one number that makes the guarantee
+checkable. No coordinate is printed as digits in any of the four states, which has its own test: a
+screenshot of this screen is a share, and an approximated coordinate is still a coordinate.
+
+### The question is asked of the point, not of the visibility
+
+A place acquires its point the first time something there becomes public and never loses it (D-72,
+D-73), so the first public Moment at a place is permanent and the second discloses nothing new.
+Asking every time would train the user to dismiss the question that mattered, so the predicate is
+"does this row have a point". Where this device's knowledge is stale - a place another phone
+published at, before a refresh brings the point (I-40) - it over-warns, which is the direction worth
+erring in.
+
+The dialog names the two permanent things and the one reversible thing: the place gets a point, the
+point never moves or goes away even if the Moment is made private or deleted, and who can see this
+Moment is still the user's to change at any time. The third line is pinned by a test, because a
+warning that reads as "this is forever" when the *Moment* is not forever would stop a user doing
+something they are allowed to undo. Unsharing is never confirmed at all (I-34).
+
+### A false sentence found above the other publish control
+
+Reading the capture screen in order to write I-43 turned up copy that had quietly stopped being
+true: "Sharing surfaces arrive in a later phase. Until then, Earth Mate and Public Moments are
+stored with that setting but are still only visible to you." That was correct when written, in a
+build where neither shared level had a surface. **Globe has been a routed tab since part 3**, so the
+screen was telling its user that a public Moment was visible only to them, immediately above the
+control that publishes it - and a test was holding the sentence in place, with a comment explaining
+why it was honest.
+
+The note is now written per level: Globe and its approximated point for public, the unchanged
+promise for Earth Mate (E-02, still true), and what "only me" actually means for the default. A test
+can preserve a statement that has stopped being true, and nothing about it will fail - which is the
+transferable lesson, and the reason this is recorded rather than quietly fixed.
+
+### What this part got wrong
+
+**The confirmation was awaited and its answer thrown away.** `_choose` called the dialog, waited for
+it, and then called `setVisibility` whatever came back - so "Keep it private" published the Moment.
+It analysed clean, the dialog looked right by hand, and every other test in the file passed; the
+test that caught it asserts the stored row and the API calls rather than the dialog, which is why it
+caught it. A confirmation whose answer is discarded is worse than no confirmation, because it
+reports consent that was refused.
+
+### Verification
+
+- `dotnet build` / `dotnet test` - not re-run; **no backend code was changed by this part**
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **767 passed, 0 failures** (742 before, 25 new)
+- Baseline re-measured at `fbe1fab` with the work stashed - 742 - rather than quoted from part 9
+- Four faults introduced on purpose and confirmed to fail the right tests
+
+| Fault introduced | Tests that failed |
+|---|---|
+| The dialog's answer discarded, as originally written | `declining changes nothing at all` |
+| `wouldPublishForTheFirstTime` asked of the visibility instead of the point | `a place that has already published is not asked about again`, `a place that has published would not`, `it is asked of the point and not of the visibility` |
+| `publicAwaitingPoint` collapsed into `neverPublished` | `a public Moment whose point has not arrived says that, not nothing`, `public with no point is waiting to be told, not unpublished`, `half a point is no point` |
+| The capture screen's old note restored for the public level | `choosing Public says it goes on Globe, not that nobody can see it` |
+
+### Still owed after part 10
+
+**The capture screen still does not ask** (I-43). Its note now says truthfully what publishing
+does, but a Moment can be set public there before it is ever saved and nothing confirms the first
+publish at a place. It is the harder half: there is no row yet, so whether this place has already
+published has to be answered from the places the device already holds rather than from a point the
+row carries.
+
+**The over-warning is not repaired by anything.** A place another device published at is warned
+about again here until a refresh brings the point, and the refresh runs once a session (D-80).
+
+**Everything part 9 still owed is still owed**: no second page, no backfill more often than once a
+session, no reconciliation of a deletion made on another device (I-42), Moments captured on other
+devices counted but not shown (I-40), Your Moment's map without filters or a time window (I-41).
 
 **Public media, moderation, the home radius and sensitive locations** (I-14, I-16, I-09, S-06),
 unchanged, and still the reason the public half is not shippable.

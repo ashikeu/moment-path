@@ -606,10 +606,23 @@ class _VisibilityPicker extends StatelessWidget {
         ),
         const SizedBox(height: Spacing.xs),
         Text(
-          // Said plainly, because the two shared levels have no surface yet and a user choosing
-          // "Public" today would reasonably expect to find their Moment somewhere.
-          'Sharing surfaces arrive in a later phase. Until then, Earth Mate and Public Moments '
-          'are stored with that setting but are still only visible to you.',
+          // **One of these two sentences used to be false.** Until Globe shipped, neither shared
+          // level had a surface and this note said so for both. Globe is now a tab, so a public
+          // Moment is seen by everybody the moment it is saved - and the screen was still telling
+          // its user that it was "still only visible to you", directly above the control that
+          // publishes it. Earth Mate is the half that is still true (E-02).
+          switch (state.visibility) {
+            MomentVisibility.public =>
+              'Public Moments appear on Globe, at an approximated point up to about a '
+                  'kilometre from where you really were - never your exact position. That '
+                  'point is created once and never moves or goes away.',
+            MomentVisibility.earthMate =>
+              'Earth Mate sharing arrives in a later phase. Until then this Moment is '
+                  'stored with that setting but is still only visible to you.',
+            MomentVisibility.onlyMe =>
+              'Only you can see this Moment, on this device and on any other you sign in '
+                  'to.',
+          },
           style: theme.textTheme.bodySmall,
         ),
       ],

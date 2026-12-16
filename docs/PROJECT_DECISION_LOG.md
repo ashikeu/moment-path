@@ -1,6 +1,6 @@
 # Moment Path — Decision Log
 
-Durable record of significant decisions. Last updated 2026-12-15.
+Durable record of significant decisions. Last updated 2026-12-16.
 
 **Approval states used in this file:**
 `USER-APPROVED` · `AWAITING APPROVAL` (assistant recommendation, not yet decided) ·
@@ -2415,3 +2415,80 @@ See also [D-63](#d-63---two-orderings-in-capture-both-chosen-against-the-users-d
 [D-66](#d-66---the-moment-endpoints-a-multipart-capture-codes-a-client-can-act-on-and-no-url-for-a-file),
 [D-73](#d-73---the-public-location-key-base64-checked-at-start-up-and-never-un-published),
 [D-78](#d-78---the-owner-is-told-what-globe-published-about-them-and-the-map-draws-both-circles).
+
+---
+
+### D-81 - The viewer says what Globe published, and asks once about the one act with no undo
+
+**Context.** Part 7 gave the owner their published point and part 6 drew it on Your Moment's map;
+part 7 also put the real offset in the place sheet. All of that is on a map, and the control that
+publishes a Moment is not: it is the visibility selector on the viewer, which a user can reach, use
+and leave without ever opening a map. So the product had reached the state where the *consequence*
+of publishing was explained thoroughly in one place and the *decision* was taken in another.
+
+**Where a Moment stands with Globe is four states, not a boolean.** `PublishedDisclosure` names
+them: nothing here has ever been public; it is public and the point has not reached this device; it
+is public and the point is known; it is private now and the place published before. A reader
+expects two of those and the other two are ordinary - a Moment captured offline has no point yet,
+because the device is only ever *told* one (D-73, D-80), and a place never un-publishes, so making
+a Moment private leaves the disclosure standing. Both were worth a named state rather than a
+rendering of `visibility`, because collapsing either is how a screen comes to tell its owner
+something false about their own data, and three of the four are things only the owner can ever be
+told (I-39, D-78).
+
+**The real offset, not the stated bound.** A stranger can infer "up to about a kilometre"; the
+owner is told that theirs is 739 m. The distance is between two numbers the owner already holds, so
+computing it reveals nothing to anybody else - the same argument D-78 made for showing the point at
+all, applied to the one figure that makes the guarantee checkable rather than believable. The
+coordinate itself is still never printed as digits, the rule the facts block has followed since
+Phase 5: a screenshot of this screen is a share, and an approximated coordinate is still a
+coordinate.
+
+**The confirmation is asked of the place's point, never of the Moment's visibility.** A place
+acquires its approximated point the first time something at it becomes public and never loses it
+(D-72, D-73). The *first* public Moment at a place is therefore a permanent disclosure about a
+location, and the second - and every later one - discloses nothing that is not already disclosed.
+Asking every time would be asking about something that is not happening, and would train the user
+to dismiss the one question that mattered. So the predicate is "does this row have a point", which
+is also why it lives next to the four states rather than inside the widget.
+
+**Over-warning is the error worth having, and the device will sometimes commit it.** The point is
+carried per row, so a place another phone published at has no point here until a refresh brings one
+(I-40, D-80) - and this screen will then ask "first time?" about a place that has in fact already
+published. That is the harmless direction. The other way round, a user is told nothing before the
+one act they cannot take back, so the stale answer is allowed to stand rather than being traded for
+a network call the screen does not otherwise need.
+
+**The dialog names what is permanent and what is not, in that order.** The place gets a point; the
+point never moves or goes away, even if this Moment is made private or deleted; and who can see
+this Moment is still the user's to change at any time. The last line carries as much weight as the
+first - a warning that reads as "this is forever" when the *Moment* is not forever would stop
+someone doing a thing they are expressly allowed to undo - and it is pinned by a test for exactly
+that reason.
+
+**Unsharing is never confirmed.** I-34 settled that a user who cannot unshare from where they are
+is trapped with a published Moment they regret, so a dialog on the way out would be asking
+permission to undo something. Declining the publish dialog is likewise not a choice of "only me":
+it is the absence of a choice, so the selector springs back to what the Moment already was and
+nothing is sent. That is one `return` in the handler and a test, because the version that awaited
+the answer and then published anyway analysed clean, passed every other test in the file, and is the
+most plausible way this feature ships broken.
+
+**The capture screen's note was false and is now true per level.** It said that Earth Mate and
+public Moments were "stored with that setting but are still only visible to you", which was correct
+in a build where neither shared level had a surface and became false when Globe shipped as a tab in
+part 3 - directly above the other control that publishes. It now states Globe and the approximated
+point for public, the unchanged promise for Earth Mate (E-02), and what "only me" means for the
+default. The *confirmation* is not there yet and is filed as I-43, because the capture screen cannot
+ask the viewer's question: there is no row, so whether this place has already published has to come
+from the places the device holds rather than from a point a row carries.
+
+**Consequences.** The explanation of an irreversible disclosure is now adjacent to the control that
+performs it, and reaches a user who never opens a map. Nothing about the published coordinate, the
+key, or the server changed: the four states are read from fields the row already carried, and the
+offset from two numbers already on the device.
+
+See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),
+[D-73](#d-73---the-public-location-key-base64-checked-at-start-up-and-never-un-published),
+[D-78](#d-78---the-owner-is-told-what-globe-published-about-them-and-the-map-draws-both-circles),
+[D-80](#d-80---the-device-asks-what-the-server-knows-and-never-deletes-because-the-server-was-quiet).

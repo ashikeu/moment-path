@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-15 (Phase 8, part 9).
+Last updated 2026-12-16 (Phase 8, part 10).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -14,7 +14,7 @@ to something that was merely implemented.
 cd backend
 dotnet test MomentPath.slnx
 
-# Flutter: 742 tests. No external dependencies.
+# Flutter: 767 tests. No external dependencies.
 cd mobile
 flutter analyze
 flutter test
@@ -168,6 +168,81 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-16 (Phase 8, part 10)
+
+```
+dotnet build / dotnet test     → not re-run; no backend code changed by this part
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  767 tests (25 new)
+flutter test test/features/moments/published_disclosure_test.dart
+     + moment_viewer_screen_test.dart
+                               → 47, 0 failures, run after each fault was reverted
+```
+
+**The baseline was measured, not quoted.** 742 is what `flutter test` reported at `fbe1fab` with
+this part's work stashed, rather than the figure part 9 recorded - the arithmetic that gives "23
+new" is then between two numbers from the same machine on the same day.
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `published_disclosure_test.dart` | 13 (new) | The four states, and that two of them cross what a reader expects |
+| `moment_viewer_screen_test.dart` | 47 (+10) | What the screen says about each state, and who gets asked before publishing |
+| `moment_capture_screen_test.dart` | 20 (+2) | That the note under the visibility control is true of the level selected |
+
+### The test that caught a real bug in this part
+
+`declining changes nothing at all` is the reason this part is not shipping a confirmation that
+confirms nothing. As first written, `_choose` awaited the dialog and then called `setVisibility`
+regardless of the answer, so "Keep it private" published the Moment. The code analysed clean and the
+dialog looked correct by hand.
+
+**The test asserts the stored row and the recorded API calls, not the dialog.** A test that checked
+the dialog closed would have passed. What makes a confirmation real is that refusing it changes
+nothing, so that is the assertion - `visibilityOf('m-1')` is still `onlyMe` and `api.editCalls` is
+empty.
+
+| Fault introduced on purpose | Tests that failed |
+|---|---|
+| The dialog's answer discarded (the bug as originally written) | `declining changes nothing at all` |
+| `wouldPublishForTheFirstTime` reading `visibility` instead of the point | `a place that has already published is not asked about again`, `a place that has published would not`, `it is asked of the point and not of the visibility` |
+| `publicAwaitingPoint` collapsed into `neverPublished` | `a public Moment whose point has not arrived says that, not nothing`, `public with no point is waiting to be told, not unpublished`, `half a point is no point` |
+| The capture screen's old note restored for `public` | `choosing Public says it goes on Globe, not that nobody can see it` |
+
+### A false sentence found above the other publish control
+
+Reading the capture screen to write I-43 turned up copy that had quietly become untrue: "Sharing
+surfaces arrive in a later phase. Until then, Earth Mate and Public Moments are stored with that
+setting but are still only visible to you." It was correct when written, in a build where neither
+shared level had a surface. Globe has been a routed tab since part 3.
+
+So the screen was telling a user that a public Moment was visible only to them, immediately above the
+control that publishes it - and `the sharing levels are offered but not overpromised` was holding
+that sentence in place with a comment explaining why it was honest. The note is now per level: Globe
+and its approximated point for `public`, the unchanged promise for `earthMate` (E-02, still true),
+and what "only me" means for the default. **The test that pinned the stale copy is why this is worth
+recording**: a test can preserve a statement that has stopped being true, and nothing about it will
+fail.
+
+### Two tests that assert an absence, for two different reasons
+
+`no coordinate is printed in any of those states` searches the rendered text for `23.81` and `90.41`
+and requires neither - the same rule the facts block has followed since Phase 5, extended to the
+published point, because an approximated coordinate is still a coordinate and a screenshot is a
+share.
+
+`a private Moment at a place nothing was ever published from says nothing` requires the banner to be
+absent on the ordinary Moment. Without it, the honest way to write this feature is a notice on every
+Moment in the product, which is noise that teaches nobody anything - and the absence also pins the
+layout decision, since the gap below the banner belongs to the banner rather than to the list.
+
+### An offset fixture that does not round its own input
+
+The published point in these tests is `momentLatitude + 740 / 111320`, and the assertion is `739 m`.
+A degree of latitude is not exactly 111,320 m, so the geodesic distance the code returns is not the
+number the arithmetic was aiming at. The test asserts what `Geo.distanceMeters` actually returns for
+that pair; a fixture that rounded its input to make the figure come out even would be asserting the
+wrong thing twice and would hide a real change in the distance function.
 
 ### Results actually observed on 2026-12-15 (Phase 8, part 9)
 

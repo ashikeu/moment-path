@@ -390,8 +390,35 @@ void main() {
     expect(find.text('Earth Mates'), findsOneWidget);
     expect(find.text('Public'), findsOneWidget);
 
-    // There is no surface that shows anybody else's Moments yet, so a user choosing "Public"
-    // is told what that does and does not mean today.
+    // Only me, by default, and the note says what that means rather than nothing.
+    expect(find.textContaining('Only you can see this Moment'), findsOneWidget);
+  });
+
+  testWidgets('choosing Public says it goes on Globe, not that nobody can see it', (tester) async {
+    // **This assertion exists because its opposite was shipped.** Before Globe, neither shared
+    // level had a surface and this note told the user that a public Moment was "still only
+    // visible to you". Globe is a tab now, so that sentence became false while sitting directly
+    // above the control that publishes - the worst place in the product for a stale promise.
+    await pumpScreen(tester);
+    await scrollTo(tester, find.byKey(const Key('visibility')));
+
+    await tester.tap(find.text('Public'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('appear on Globe'), findsOneWidget);
+    expect(find.textContaining('never your exact position'), findsOneWidget);
+    expect(find.textContaining('still only visible to you'), findsNothing);
+  });
+
+  testWidgets('choosing Earth Mates still says there is nowhere for it to go', (tester) async {
+    // The half of the old note that is still true (E-02): an Earth Mate Moment is stored with
+    // that setting and seen by nobody, because the surface does not exist.
+    await pumpScreen(tester);
+    await scrollTo(tester, find.byKey(const Key('visibility')));
+
+    await tester.tap(find.text('Earth Mates'));
+    await tester.pumpAndSettle();
+
     expect(find.textContaining('still only visible to you'), findsOneWidget);
   });
 

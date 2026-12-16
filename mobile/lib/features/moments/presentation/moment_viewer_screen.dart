@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/formatting/app_formats.dart';
 import '../../../data/local/app_database.dart';
 import '../../../design_system/components/notice_banner.dart';
 import '../../../design_system/components/state_views.dart';
@@ -11,7 +12,9 @@ import '../data/captured_moment_media.dart';
 import '../domain/moment.dart';
 import '../domain/moment_editability.dart';
 import '../domain/moment_limits.dart';
+import '../domain/moment_place.dart';
 import '../domain/moment_text.dart';
+import '../domain/published_disclosure.dart';
 import '../state/moment_providers.dart';
 import '../state/moment_viewer_controller.dart';
 
@@ -90,6 +93,7 @@ class _Body extends ConsumerWidget {
           const SizedBox(height: Spacing.md),
           _Visibility(moment: moment, state: state, controller: controller),
           const SizedBox(height: Spacing.md),
+          _Published(moment: moment),
           _Facts(moment: moment),
           const SizedBox(height: Spacing.lg),
           _DeleteButton(clientMomentId: clientMomentId, controller: controller),
@@ -626,9 +630,126 @@ class _Visibility extends StatelessWidget {
           // where they are is trapped with a published Moment they regret.
           onSelectionChanged: state.isBusy
               ? null
-              : (selected) => controller.setVisibility(selected.first),
+              : (selected) => _choose(context, selected.first),
         ),
       ],
+    );
+  }
+
+  /// Applies a choice, asking first if it is the one that cannot be undone.
+  ///
+  /// **Only the first public Moment at a place is asked about.** A place acquires its approximated
+  /// point the first time something at it becomes public and never loses it (D-73): the first
+  /// share is a permanent disclosure about a location, and the second discloses nothing that is
+  /// not already disclosed. Asking every time would train the user to dismiss the one that
+  /// mattered, and asking when unsharing would be asking permission to undo something - which
+  /// I-34 says must never be in the way.
+  Future<void> _choose(BuildContext context, MomentVisibility chosen) async {
+    final isFirstPublish = chosen == MomentVisibility.public &&
+        PublishedDisclosure.wouldPublishForTheFirstTime(moment);
+
+    if (isFirstPublish && !await _confirmFirstPublish(context)) {
+      // Declining is not a choice of "only me" - it is the absence of a choice, so the control
+      // springs back to what the Moment already was and nothing is sent.
+      return;
+    }
+
+    await controller.setVisibility(chosen);
+  }
+
+  /// What the user is agreeing to, in the words the consequence actually has.
+  ///
+  /// The dialog names the two things that are permanent and the one that is not: the place gets a
+  /// point, the point never moves or goes away, and the Moment itself can be made private again at
+  /// any time. The last line matters as much as the first - a warning that reads as "this is
+  /// forever" when the Moment is not forever would stop a user doing something they are allowed to
+  /// undo.
+  Future<bool> _confirmFirstPublish(BuildContext context) async {
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Put this place on Globe?'),
+        content: const Text(
+          'Globe will show this place to everybody, as an approximated point up to '
+          'about a kilometre from where you really were - never your exact position.\n\n'
+          'That point is created once and never moves or goes away, even if you make '
+          'this Moment private again or delete it. Other Moments you capture here will '
+          'share the same point.\n\n'
+          'Who can see this Moment is still yours to change at any time.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('viewer-publish-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep it private'),
+          ),
+          FilledButton(
+            key: const Key('viewer-publish-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Put it on Globe'),
+          ),
+        ],
+      ),
+    );
+
+    return agreed ?? false;
+  }
+}
+
+/// What Globe has published about this Moment's place, when there is anything to say.
+///
+/// **Here because this is where the decision is made.** D-78 gave the owner the published point so
+/// they could judge whether to publish again; part 6 drew it on the map and part 7 put it in the
+/// place sheet, both of which a user who never opens a map never sees - and the control that
+/// publishes is on this screen, a finger's width above. The place sheet answers "what does Globe
+/// show about this place"; this answers "what did *this* do".
+class _Published extends StatelessWidget {
+  const _Published({required this.moment});
+
+  final CapturedMoment moment;
+
+  @override
+  Widget build(BuildContext context) {
+    final disclosure = PublishedDisclosure.of(moment);
+
+    if (disclosure == PublishedDisclosure.neverPublished) {
+      // Most Moments. The thing worth saying about a private Moment is what publishing would do,
+      // and that is said by the dialog, at the moment it would happen.
+      return const SizedBox.shrink();
+    }
+
+    final offset = PublishedDisclosure.offsetMeters(moment);
+    final distance = offset == null ? null : AppFormats.distance(offset);
+    final publishedAt = moment.publicPublishedAt;
+
+    final body = switch (disclosure) {
+      PublishedDisclosure.publicAwaitingPoint => CapturedPlace.whatGlobeShows,
+      PublishedDisclosure.published =>
+        'Globe shows this place as a point ${distance ?? 'up to about a kilometre'} '
+            'from where you really were, inside a circle about a kilometre wide. It is '
+            'the same point for every Moment you capture here, and it never moves.',
+      PublishedDisclosure.publishedButPrivate =>
+        'This Moment is not public now, but this place was published once and Globe '
+            'still shows it${distance == null ? '' : ', $distance from where you really were'}. '
+            'A published point never moves and never goes away.',
+      PublishedDisclosure.neverPublished => '',
+    };
+
+    // The gap belongs to the banner rather than to the list, so that the ordinary case - a private
+    // Moment with nothing to say - leaves no hole between the control and the facts.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Spacing.md),
+      child: NoticeBanner(
+        key: const Key('viewer-published'),
+        icon: Icons.public,
+        tone: NoticeTone.neutral,
+        title: disclosure == PublishedDisclosure.publishedButPrivate
+            ? 'This place is still on Globe'
+            : 'What Globe shows',
+        body: publishedAt == null
+            ? body
+            : '$body Published ${AppFormats.date(publishedAt)}.',
+      ),
     );
   }
 }

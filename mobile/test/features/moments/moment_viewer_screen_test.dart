@@ -75,6 +75,9 @@ void main() {
     MediaOrientation? orientation,
     MomentVisibility visibility = MomentVisibility.onlyMe,
     DateTime? syncedAt,
+    double? publicLatitude,
+    double? publicLongitude,
+    DateTime? publicPublishedAt,
   }) async {
     await database.into(database.capturedMoments).insert(
           CapturedMomentsCompanion.insert(
@@ -91,6 +94,9 @@ void main() {
             mediaOrientation: Value(orientation?.index),
             isQueued: const Value(false),
             syncedAt: Value(syncedAt ?? DateTime.utc(2026, 12, 12, 10, 1)),
+            publicLatitude: Value(publicLatitude),
+            publicLongitude: Value(publicLongitude),
+            publicPublishedAt: Value(publicPublishedAt),
             createdAt: DateTime.utc(2026, 12, 12, 10),
           ),
         );
@@ -597,6 +603,187 @@ void main() {
 
       expect(queued, hasLength(1));
       expect(queued.single.operationType, MomentOperations.momentDelete);
+    });
+  });
+
+  group('what Globe published about this place', () {
+    /// About 739 m north of the capture: a plausible offset, and not a round number.
+    ///
+    /// The figure asserted below is the one the geodesic distance actually returns for this pair,
+    /// not the one the arithmetic above was aiming at - a degree of latitude is not exactly 111,320
+    /// metres, and a test that rounded its own input would be asserting the wrong thing twice.
+    const publishedLatitude = momentLatitude + 740 / 111320;
+
+    viewerTest('a private Moment at a place nothing was ever published from says nothing',
+        (tester) async {
+      // Most Moments. A notice on every private one would be noise, and what is worth saying about
+      // a private Moment is what publishing *would* do - which the dialog says, when it would.
+      await seed();
+      await pumpViewer(tester);
+
+      expect(find.byKey(const Key('viewer-published')), findsNothing);
+    });
+
+    viewerTest('a public Moment says how far Globe puts it from the truth', (tester) async {
+      // **The figure, not the bound.** "Up to about a kilometre" is what a stranger can infer; the
+      // owner is told theirs, because the distance is between two numbers they already hold.
+      await seed(
+        visibility: MomentVisibility.public,
+        publicLatitude: publishedLatitude,
+        publicLongitude: momentLongitude,
+        publicPublishedAt: DateTime.utc(2026, 12, 14, 9),
+      );
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-published')));
+
+      expect(find.textContaining('739 m from where you really were'), findsOneWidget);
+      expect(find.textContaining('never moves'), findsOneWidget);
+      expect(find.textContaining('Published 2026-12-14'), findsOneWidget);
+    });
+
+    viewerTest('a Moment made private again is told the point did not go with it', (tester) async {
+      // **The state a user is most likely to be wrong about.** A place never un-publishes (D-73),
+      // so unsharing withdraws the Moment and not the disclosure - and a user who is not told that
+      // believes something false about their own data.
+      await seed(
+        visibility: MomentVisibility.onlyMe,
+        publicLatitude: publishedLatitude,
+        publicLongitude: momentLongitude,
+        publicPublishedAt: DateTime.utc(2026, 12, 14, 9),
+      );
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-published')));
+
+      expect(find.text('This place is still on Globe'), findsOneWidget);
+      expect(find.textContaining('never goes away'), findsOneWidget);
+    });
+
+    viewerTest('a public Moment whose point has not arrived says that, not nothing',
+        (tester) async {
+      // The device cannot compute the point (D-73), so this is "something is published and this
+      // device has not been told where" - which must not look like "nothing is published".
+      await seed(visibility: MomentVisibility.public);
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-published')));
+
+      expect(find.textContaining('up to about a kilometre away'), findsOneWidget);
+      expect(find.textContaining('from where you really were'), findsNothing);
+    });
+
+    viewerTest('no coordinate is printed in any of those states', (tester) async {
+      // The same rule the facts block follows: a screenshot of this screen is a share, and the
+      // published point is still a coordinate even though it is an approximate one.
+      await seed(
+        visibility: MomentVisibility.public,
+        publicLatitude: publishedLatitude,
+        publicLongitude: momentLongitude,
+        publicPublishedAt: DateTime.utc(2026, 12, 14, 9),
+      );
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-published')));
+
+      expect(find.textContaining('23.81'), findsNothing);
+      expect(find.textContaining('90.41'), findsNothing);
+    });
+  });
+
+  group('the one thing on this screen that cannot be undone', () {
+    Future<void> tapPublic(WidgetTester tester) async {
+      await scrollTo(tester, find.byKey(const Key('viewer-visibility')));
+      await tester.tap(find.text('Public'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<MomentVisibility> visibilityOf(String id) async {
+      final row = await (database.select(database.capturedMoments)
+            ..where((row) => row.clientMomentId.equals(id)))
+          .getSingle();
+
+      return row.visibility;
+    }
+
+    viewerTest('the first public share of a place asks, and names what is permanent',
+        (tester) async {
+      await seed();
+      await pumpViewer(tester);
+      await tapPublic(tester);
+
+      expect(find.text('Put this place on Globe?'), findsOneWidget);
+
+      // All three facts, because a warning that omits the reversible part would stop a user doing
+      // something they are allowed to undo.
+      expect(find.textContaining('never your exact position'), findsOneWidget);
+      expect(find.textContaining('never moves or goes away'), findsOneWidget);
+      expect(find.textContaining('still yours to change at any time'), findsOneWidget);
+    });
+
+    viewerTest('declining changes nothing at all', (tester) async {
+      await seed();
+      await pumpViewer(tester);
+      await tapPublic(tester);
+
+      await tester.tap(find.byKey(const Key('viewer-publish-cancel')));
+      await tester.pumpAndSettle();
+
+      expect(await visibilityOf('m-1'), MomentVisibility.onlyMe);
+      expect(api.editCalls, isEmpty);
+    });
+
+    viewerTest('agreeing sends the change', (tester) async {
+      api.momentResult = testMoment(visibility: MomentVisibility.public);
+
+      await seed();
+      await pumpViewer(tester);
+      await tapPublic(tester);
+
+      await tester.tap(find.byKey(const Key('viewer-publish-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(api.editCalls, ['changeVisibility']);
+    });
+
+    viewerTest('a place that has already published is not asked about again', (tester) async {
+      // **The asymmetry is the decision.** The second public Moment at a place discloses nothing
+      // the first did not, so asking again would train the user to dismiss the question that
+      // mattered. The row having a point is what says the place has published.
+      api.momentResult = testMoment(visibility: MomentVisibility.public);
+
+      await seed(
+        visibility: MomentVisibility.onlyMe,
+        publicLatitude: momentLatitude + 740 / 111320,
+        publicLongitude: momentLongitude,
+        publicPublishedAt: DateTime.utc(2026, 12, 14, 9),
+      );
+
+      await pumpViewer(tester);
+      await tapPublic(tester);
+
+      expect(find.text('Put this place on Globe?'), findsNothing);
+      expect(api.editCalls, ['changeVisibility']);
+    });
+
+    viewerTest('unsharing is never asked about', (tester) async {
+      // I-34: a user who cannot unshare from where they are is trapped with a published Moment
+      // they regret, and a confirmation on the way out is a step in the way of undoing something.
+      api.momentResult = testMoment();
+
+      await seed(
+        visibility: MomentVisibility.public,
+        publicLatitude: momentLatitude + 740 / 111320,
+        publicLongitude: momentLongitude,
+      );
+
+      await pumpViewer(tester);
+      await scrollTo(tester, find.byKey(const Key('viewer-visibility')));
+      await tester.tap(find.text('Only me'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(api.editCalls, ['changeVisibility']);
     });
   });
 
