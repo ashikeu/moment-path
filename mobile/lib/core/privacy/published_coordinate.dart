@@ -20,11 +20,22 @@ abstract final class PublishedCoordinate {
 
   /// How far a published point can be from the capture it stands for, in metres.
   ///
-  /// The projector's one-kilometre disc plus the slack that rounding to three places adds.
-  /// **Drawn to scale on both maps**, which is the only way a user can be told that a marker is not
-  /// a position: a number in a caption is read once and forgotten, and a circle is there every time
-  /// they look.
-  static const double maxErrorMeters = 1080;
+  /// Three terms: the projector's one-kilometre disc, how far a place can sit from the centre of
+  /// its privacy cell, and the slack that rounding to three places adds. **Drawn to scale on both
+  /// maps**, which is the only way a user can be told that a marker is not a position: a number in
+  /// a caption is read once and forgotten, and a circle is there every time they look.
+  ///
+  /// **It was 1,080 m until D-84 added cells.** A published point is now a cell's point rather than
+  /// a place's, so the distance from a place in a corner of its cell to the point published for it
+  /// carries the cell's half-diagonal as well - about 315 m at the equator, where a degree of
+  /// longitude is widest. The offset itself is unchanged at a kilometre; the circle grew because
+  /// the honest figure grew, and a circle smaller than the real error is a map that lies about
+  /// itself.
+  ///
+  /// Rounded **up** from the server's 1,394.51 m, because a bound is a promise that nothing exceeds
+  /// it: half a metre of slack costs a user nothing, and half a metre short would draw a circle a
+  /// published point can fall outside of.
+  static const double maxErrorMeters = 1395;
 
   /// [maxErrorMeters] as a person says it, for the sentences that have to say it.
   ///

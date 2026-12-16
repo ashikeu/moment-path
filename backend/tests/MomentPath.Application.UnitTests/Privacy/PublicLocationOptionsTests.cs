@@ -118,9 +118,12 @@ public sealed class PublicLocationOptionsTests
         var place = Place();
         var other = MomentLocation.Create(place.UserId, 23.8103, 90.4125, Now);
 
-        // Same user, same coordinate, different anchor rows - so this is only equal if the key
-        // agrees and the identifier differs, which is exactly what it should be.
-        Assert.NotEqual(
+        // **This assertion was reversed by D-84, and the reversal is the feature.** Two anchor
+        // rows of one user at one coordinate are two places in one privacy cell, and two places in
+        // one cell publish one point - which is what stops a cluster of a user's nearby places
+        // being averaged into the neighbourhood they surround. Until then the key was the anchor
+        // and this demanded they differ.
+        Assert.Equal(
             new PublicLocationPublisher(options).Publish(place, Now),
             new PublicLocationPublisher(options).Publish(other, Now));
 

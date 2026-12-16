@@ -56,10 +56,58 @@ public static class PublicLocationProjector
     public const double OffsetRadiusMeters = 1_000;
 
     /// <summary>
-    /// The furthest a published point can be from the truth, offset and rounding together.
+    /// The side of the privacy cell, in degrees. About 445 m of latitude.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>Every place of one user inside one cell publishes the same point (D-84).</strong>
+    /// Keying the offset on the anchor stopped repetition at <em>one</em> place from averaging away
+    /// (D-72), but two anchors are two independent offsets, so a home, a cafe and a gym within a
+    /// few hundred metres were three independent samples around that cluster - averaging down as
+    /// roughly the radius over the square root of the count, about 500 m for four of them. Cells
+    /// collapse them to one point, and the mean of identical points is that point.
+    /// </para>
+    /// <para>
+    /// Not <see cref="GeoGrid.CellSizeDegrees"/>, which is four times finer and exists for an
+    /// entirely different job: that grid "never decides anything" and only narrows a lookup, while
+    /// this one decides what is published. Sharing a constant between them would tie a privacy
+    /// boundary to a query optimisation.
+    /// </para>
+    /// <para>
+    /// The size is a judgement, not a derivation: large enough to hold the handful of places a
+    /// person has around one neighbourhood, small enough that the bound below stays the "about a
+    /// kilometre" every screen states. A cell has edges, so two places either side of one publish
+    /// independently - the protection is uneven in a way a radius would not be, which D-84 records
+    /// as a cost rather than hiding.
+    /// </para>
+    /// </remarks>
+    public const double PrivacyCellDegrees = 0.004;
+
+    /// <summary>
+    /// How far a place can sit from the centre of its own cell, in metres.
+    /// </summary>
+    /// <remarks>
+    /// Half the diagonal, at the equator, where a degree of longitude is widest - so it is the
+    /// worst case everywhere. The published point is computed from the cell's centre rather than
+    /// from the place, which is what makes the points identical, so this distance is added to the
+    /// error the offset already carries.
+    /// </remarks>
+    public const double CellHalfDiagonalMeters =
+        PrivacyCellDegrees * MetersPerDegreeLatitude * 0.70710678118654752;
+
+    /// <summary>
+    /// The furthest a published point can be from the truth: offset, cell and rounding together.
+    /// </summary>
+    /// <remarks>
+    /// <strong>This grew from 1,080 m to about 1,395 m when cells arrived (D-84)</strong>, because
+    /// the point is now a cell's point rather than a place's. The offset is unchanged at a
+    /// kilometre; the extra is how far a place can be from the centre it is published from. Stated
+    /// honestly and drawn to scale rather than kept tidy: a circle smaller than the real error is a
+    /// map that lies about itself. Points published before cells keep their old, smaller error, and
+    /// a maximum remains true of them.
+    /// </remarks>
     public const double MaxPublishedErrorMeters =
-        OffsetRadiusMeters + PublicCoordinate.RoundingSlackMeters;
+        OffsetRadiusMeters + CellHalfDiagonalMeters + PublicCoordinate.RoundingSlackMeters;
 
     /// <summary>The shortest server secret this will accept, in bytes.</summary>
     /// <remarks>
@@ -98,7 +146,11 @@ public static class PublicLocationProjector
     /// The key. Never derived from anything a client sends, and never stored next to the published
     /// points it protects.
     /// </param>
-    /// <param name="locationId">The anchor's identifier - the place, not the Moment.</param>
+    /// <param name="userId">
+    /// The owner. Keyed per user so that two people capturing at one place still publish two
+    /// different points, which is what keeps this surface from cross-linking them - unchanged from
+    /// when the key was the anchor, and the reason the key is not the cell alone.
+    /// </param>
     /// <param name="latitude">The anchor's true latitude.</param>
     /// <param name="longitude">The anchor's true longitude.</param>
     /// <remarks>
@@ -117,7 +169,7 @@ public static class PublicLocationProjector
     /// </remarks>
     public static PublicCoordinate Project(
         ReadOnlySpan<byte> serverSecret,
-        Guid locationId,
+        Guid userId,
         double latitude,
         double longitude)
     {
@@ -127,9 +179,9 @@ public static class PublicLocationProjector
                 $"A public location secret must be at least {MinimumSecretBytes} bytes.");
         }
 
-        if (locationId == Guid.Empty)
+        if (userId == Guid.Empty)
         {
-            throw new DomainException("A public location needs the place it belongs to.");
+            throw new DomainException("A public location needs the user it belongs to.");
         }
 
         if (!Geo.IsValidLatitude(latitude) || !Geo.IsValidLongitude(longitude))
@@ -137,9 +189,24 @@ public static class PublicLocationProjector
             throw new DomainException("A public location needs a valid coordinate.");
         }
 
-        Span<byte> key = stackalloc byte[16];
+        // The cell the place falls in, and the centre it will be published from. Both axes are
+        // floored, so a cell owns its south-west corner and the arithmetic is the same either side
+        // of zero - a `(int)` cast would round towards zero instead and make the cells straddling
+        // the equator and the prime meridian twice the size of every other.
+        var latitudeIndex = (long)Math.Floor(latitude / PrivacyCellDegrees);
+        var longitudeIndex = (long)Math.Floor(longitude / PrivacyCellDegrees);
 
-        locationId.TryWriteBytes(key);
+        var cellLatitude = (latitudeIndex + 0.5) * PrivacyCellDegrees;
+        var cellLongitude = (longitudeIndex + 0.5) * PrivacyCellDegrees;
+
+        // User and cell, never the place: two places in one cell must produce identical bytes here,
+        // which is the whole mechanism. Thirty-two bytes, written big-endian so the key does not
+        // depend on the machine's byte order.
+        Span<byte> key = stackalloc byte[32];
+
+        userId.TryWriteBytes(key);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(key[16..24], latitudeIndex);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(key[24..32], longitudeIndex);
 
         Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
 
@@ -157,18 +224,22 @@ public static class PublicLocationProjector
         var northMeters = radius * Math.Cos(angle);
         var eastMeters = radius * Math.Sin(angle);
 
-        var offsetLatitude = latitude + (northMeters / MetersPerDegreeLatitude);
+        // From the cell's centre, not from the place. This is what makes every place in the cell
+        // publish one point; publishing from each place's own coordinate would share the offset
+        // *vector* instead, which keeps the points near their places but leaves their differences
+        // exactly equal to the true differences - the shape of a user's neighbourhood, published.
+        var offsetLatitude = cellLatitude + (northMeters / MetersPerDegreeLatitude);
 
         // Clamped rather than wrapped: a point pushed past a pole has not arrived on the other
         // side of the Earth, it has run out of latitude.
         offsetLatitude = Math.Clamp(offsetLatitude, Geo.MinLatitude, Geo.MaxLatitude);
 
         var cosine = Math.Max(
-            Math.Abs(Math.Cos(latitude * Math.PI / 180)),
+            Math.Abs(Math.Cos(cellLatitude * Math.PI / 180)),
             MinimumLatitudeCosine);
 
         var offsetLongitude =
-            longitude + (eastMeters / (MetersPerDegreeLatitude * cosine));
+            cellLongitude + (eastMeters / (MetersPerDegreeLatitude * cosine));
 
         return PublicCoordinate.Round(offsetLatitude, WrapLongitude(offsetLongitude));
     }

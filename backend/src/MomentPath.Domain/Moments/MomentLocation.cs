@@ -204,9 +204,14 @@ public sealed class MomentLocation
             return PublicCoordinate.Round(latitude, longitude);
         }
 
+        // The owner, not this place. Since D-84 the offset is keyed on the user and the privacy
+        // cell the place falls in, so every place of one user in one cell publishes one point - and
+        // a place's own identity is deliberately not part of it. What is stored here is still
+        // per-place and still permanent, so a place published before cells keeps the point it was
+        // given.
         var published = PublicLocationProjector.Project(
             serverSecret,
-            Id,
+            UserId,
             Latitude,
             Longitude);
 

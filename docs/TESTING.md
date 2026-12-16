@@ -1,6 +1,6 @@
 # Moment Path — Testing
 
-Last updated 2026-12-16 (Phase 8, part 14).
+Last updated 2026-12-16 (Phase 8, part 15).
 
 A rule that holds for every phase: **a test result is only recorded here after the command has
 actually been run, and the real output is what gets reported.** "Tested" is never written next
@@ -9,7 +9,7 @@ to something that was merely implemented.
 ## 1. How to run everything
 
 ```
-# Backend: 977 tests. Requires the local SQL Server instance to be running.
+# Backend: 980 tests. Requires the local SQL Server instance to be running.
 # Integration tests use a separate MomentPath_Tests database and migrate it themselves.
 cd backend
 dotnet test MomentPath.slnx
@@ -171,6 +171,56 @@ holding `build/native_assets/windows/sqlite3.dll`, after which the next run fail
 ```
 powershell -NoProfile -Command "Get-Process -Name flutter_tester -ErrorAction SilentlyContinue | Stop-Process -Force"
 ```
+
+### Results actually observed on 2026-12-16 (Phase 8, part 15)
+
+```
+dotnet build MomentPath.slnx   → Build succeeded. 0 Warning(s), 0 Error(s)
+dotnet test MomentPath.slnx    → 980 total, 0 failures (977 before, 3 new), run twice
+flutter analyze                → No issues found!
+flutter test                   → All tests passed!  792 tests (count unchanged)
+```
+
+| File | Tests | What it is really about |
+|---|---|---|
+| `Privacy/PublicLocationProjectorTests.cs` | 20 (+3, 2 rewritten) | That one user's nearby places publish one point, and that cells are independent of each other |
+| `Privacy/PublicLocationOptionsTests.cs` | 1 rewritten | Two anchor rows at one coordinate now agree, where they had to differ |
+| `PublicLocationTests.cs` | 1 rewritten | The stored point recomputed from the owner, since the anchor's identity left the key |
+
+### Three tests asserted the opposite of the approved decision
+
+This is the part worth reading. D-84's ruling inverts a property that three tests existed to pin, and
+the repair was not to delete them.
+
+`TwoPlacesDoNotShareAnOffset` demanded two anchors at one coordinate publish different points -
+false by design once a cell decides the point. The concern it was written for, though, is untouched:
+no globally shared offset, and no cross-linking of two people who capture at one cafe. It is now
+`TwoUsersAtOnePlaceDoNotShareAPoint` and asserts exactly that. `TwoPublishersOnOneKeyAgree` carried
+the same assertion and now asserts equality, with the reversal and its reason written on it.
+
+**`TheOffsetGoesInEveryDirection` is the one to learn from.** It counted how many offsets landed
+north of *the place*, and read 61% north once the point was offset from a cell centre sitting 33 m
+south of it. The derivation was fine; the test was measuring bearing from the wrong origin. "61%
+north" is also precisely what the correlated-angle bug this test exists to catch looks like, so the
+old reading is recorded in the test rather than quietly corrected.
+
+| Fault introduced on purpose | Tests that failed |
+|---|---|
+| The point offset from the place rather than the cell centre | `TwoPlacesOfOneUserInOneCellPublishOnePoint`, `TheOffsetGoesInEveryDirection` |
+| The bound left at 1,080 m, without the cell term | `ThePublishedPointStaysWithinTheStatedError`, `TheRadiusHoldsAtEveryLatitudeItIsUsedAt` at all four latitudes, `APlaceBesideTheAntimeridianPublishesAValidLongitude` |
+
+The second fault is why the bound is asserted from **all four corners** of a cell by the new
+`ThePointStaysInsideTheStatedErrorFromEveryCornerOfItsCell`, rather than from its centre: the centre
+is the one place in a cell where the old bound would still have held.
+
+### One flaky failure, reported rather than rounded to green
+
+In the run immediately after the first fault was reverted,
+`ThePublishedPointSurvivesTheColumnItIsStoredIn` failed once. Two complete runs afterwards passed,
+and the likely cause is the integration project being exercised against a binary from the faulted
+build before it rebuilt. It was **not** reproduced and is not understood with certainty. A single
+unexplained failure in the test that guards the stored published point is worth a paragraph rather
+than silence.
 
 ### Results actually observed on 2026-12-16 (Phase 8, part 14)
 

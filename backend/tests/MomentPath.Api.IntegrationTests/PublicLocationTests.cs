@@ -158,7 +158,7 @@ public sealed class PublicLocationTests(MomentPathApiFactory factory)
     /// The place itself: its identity and its real coordinate, which is what the published point is
     /// derived from.
     /// </summary>
-    private async Task<(Guid Id, double Latitude, double Longitude)> ReadAnchorAsync(
+    private async Task<(Guid Id, Guid UserId, double Latitude, double Longitude)> ReadAnchorAsync(
         string clientMomentId)
     {
         using var scope = factory.Services.CreateScope();
@@ -168,8 +168,9 @@ public sealed class PublicLocationTests(MomentPathApiFactory factory)
         return await db.Moments
             .AsNoTracking()
             .Where(moment => moment.ClientMomentId == clientMomentId)
-            .Select(moment => new ValueTuple<Guid, double, double>(
+            .Select(moment => new ValueTuple<Guid, Guid, double, double>(
                 moment.Location!.Id,
+                moment.Location.UserId,
                 moment.Location.Latitude,
                 moment.Location.Longitude))
             .SingleAsync();
@@ -311,9 +312,12 @@ public sealed class PublicLocationTests(MomentPathApiFactory factory)
             .Value
             .SecretBytes();
 
+        // The owner and the place's coordinate. Since D-84 the anchor's own identity is not part
+        // of the key at all - the cell the coordinate falls in is - so passing `anchor.Id` here
+        // would now be computing a different user's point and comparing it to this one.
         var expected = PublicLocationProjector.Project(
             secret,
-            anchor.Id,
+            anchor.UserId,
             anchor.Latitude,
             anchor.Longitude);
 

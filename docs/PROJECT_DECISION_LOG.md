@@ -2589,8 +2589,12 @@ See also [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-pe
 ## D-84 - Sensitive locations: options for I-09 and I-16
 
 - **Date:** 2026-12-16
-- **Status:** `AWAITING APPROVAL` - **an assistant recommendation, not a decision.** Nothing in this
-  entry is implemented and no code in this part depends on it.
+- **Status:** **`USER-APPROVED` 2026-12-16 - option D together with option B.** Written as
+  `AWAITING APPROVAL` in part 13 and ruled on by the user in part 15, unchanged in substance. The
+  options below are kept as they were written, because a decision log that edits away the
+  alternatives records a conclusion rather than a decision.
+- **Implemented:** **D in part 15** (`PublicLocationProjector` keys on user and privacy cell).
+  **B is approved and not yet built** - see "Still owed", below.
 - **Context:** S-06 ("sensitive locations such as home and workplace protected beyond a plain radius
   rule") is approved and blocked on I-09, which asks what the strategy should be. I-16 asks a
   narrower question - the home radius's default value, and whether the user can change it. Nothing
@@ -2663,6 +2667,43 @@ the anchor itself, so every place of one user within that cell publishes the *sa
   radius is not.
 - *I-16 under this option:* dissolves, and is better answered by the cell's size.
 
+### What was decided, and what the implementation found
+
+**D + B, as recommended.** Part 15 implements D. The offset is now keyed on
+`HMAC(secret, userId || cellLatitudeIndex || cellLongitudeIndex)` and applied to the **centre of the
+cell** rather than to the place, so every place of one user inside one cell publishes one identical
+point. `PrivacyCellDegrees` is 0.004, about 445 m of latitude - deliberately not `GeoGrid`'s
+0.001, which is four times finer and exists to narrow a lookup rather than to decide anything.
+
+**A variant was considered during implementation and rejected.** The offset vector could have been
+shared while each place kept its own base coordinate: the points would then stay near their own
+places, and averaging would yield the cluster's centroid *plus* the shared offset, which is still a
+kilometre of protection. It also preserves what a Globe marker means, which is D's main cost. It was
+rejected because the differences between the published points would equal the differences between
+the true ones exactly - the shape of a user's neighbourhood, published, and matchable against a
+street layout. Collapsing to one point leaks the count and nothing else.
+
+**The bound had to grow, and growing it was the honest option.** A published point is now a cell's
+point, so the distance from a place in the corner of its cell carries the cell's half-diagonal as
+well: `MaxPublishedErrorMeters` went from 1,080 m to about 1,394.5 m (1 km offset + 315 m + 80 m
+rounding). Both maps draw that circle to scale, so the circle grew. The alternative - shrinking the
+offset disc to keep the figure tidy - would have weakened the guarantee A-02 actually asks for in
+order to keep a number looking round. The phrase every screen states is still "about a kilometre",
+which part 12's range test (750-1,500 m) accepts without a copy change.
+
+**Points published before cells keep their old point.** `MomentLocation.PublishPublicLocation`
+returns a stored point if there is one (D-73), so nothing is recomputed and nothing moves. Two
+schemes therefore coexist, exactly as this entry warned; the maximum above remains true of both,
+because the older scheme's error is strictly smaller.
+
+**Three tests had to be rewritten, because the decision inverts what they asserted.**
+`TwoPlacesDoNotShareAnOffset` demanded that two anchors at one coordinate publish different points,
+which is now false by design; it is now `TwoUsersAtOnePlaceDoNotShareAPoint`, which carries the
+concern it was written for - no globally shared offset, and no cross-linking of two people at one
+cafe. `TwoPublishersOnOneKeyAgree` had the same assertion and now asserts equality.
+`TheOffsetGoesInEveryDirection` measured direction from the place and read 61% north once the point
+was offset from the cell centre 33 m south of it; it measures from the centre now.
+
 ### Recommendation, and what is not known
 
 **D, with B as a cheap complement** - D removes the density attack for everybody without asking
@@ -2685,8 +2726,23 @@ means accepting that points published before it keep their per-anchor offsets fo
 - **Affected components if approved:** `PublicLocationProjector` (D), `MomentService` at both publish
   doors (A, B, C), `MomentLocation` (B), a new user-level setting (A), the capture screen and the
   viewer (B), the public place sheet's copy and Globe's counts (D).
-- **Implementation status:** **Not implemented.** No part of this is written, and the register rows
-  stay open.
+- **Implementation status:** **D implemented in part 15** - 980 backend tests and 792 device tests
+  green, with the bound asserted from all four corners of a cell. **B not yet built.**
+
+### Still owed under this decision
+
+**Option B - the per-place never-publish flag - is approved and unbuilt.** It needs a flag on
+`MomentLocation`, a check at both publish doors in `MomentService`, and a control on the capture
+screen and the viewer. Nothing in part 15 blocks it.
+
+**The cell size is a judgement and has never been measured.** 0.004 degrees was chosen to hold the
+handful of places a person has around one neighbourhood while keeping the bound inside "about a
+kilometre". The input that would justify it - the real distribution of anchors per user - still does
+not exist, and this entry still says so.
+
+**Cells have edges.** Two places either side of a boundary publish independently however close they
+are, so the protection is uneven in a way a radius would not be. That was recorded as a cost before
+the decision and remains one after it.
 
 See also [D-49](#d-49---one-location-is-a-100-m-anchor-and-the-free-allowance-is-spent-once-per-place),
 [D-72](#d-72---the-public-point-belongs-to-the-place-because-a-point-per-moment-averages-away),

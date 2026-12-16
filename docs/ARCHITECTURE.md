@@ -1,6 +1,6 @@
 # Moment Path — Architecture
 
-Last updated 2026-12-16 (Phase 8, part 12).
+Last updated 2026-12-16 (Phase 8, part 15).
 
 **Status legend used throughout:** `APPROVED` (decided by the user) ·
 `PROPOSED` (assistant recommendation, awaiting approval) · `SCAFFOLDED PENDING APPROVAL`
@@ -115,6 +115,17 @@ place's published point, which is what the point query returns for it anyway. **
 set; a box narrows a coordinate**, which is why `GlobeFilter` needs no equivalent of `GlobeBounds`'
 warning and why nothing on it may ever become a radius or a centre.
 
+**Part 15 keys the offset on an area rather than on a place** (D-84, user-approved). Keying on the
+place stopped repetition at one place from averaging away, but two places were two independent
+offsets, so a user's home, cafe and gym - several anchors within a few hundred metres - were
+independent samples around that cluster, averaging down as roughly the radius over the square root of
+the count. The key is now `HMAC(secret, userId || cell)` applied to the **cell's centre**, so every
+place of one user inside one cell publishes one identical point and there is nothing to average. The
+cell is 0.004 degrees, deliberately not `GeoGrid`'s 0.001, which narrows a lookup rather than
+deciding anything. Two consequences are accepted rather than hidden: a Globe marker can now stand for
+several of one user's places, and the stated error grew to 1,394.5 m because a place in a corner of
+its cell is further from the point published for it.
+
 **Part 12 ties the words to the number** (D-83). Five surfaces stated the approximation bound in
 prose, each as its own literal, none referring to `PublishedCoordinate.maxErrorMeters` - so the
 figure could have changed without a single failure. `approximateBound` is now the one string the
@@ -150,7 +161,8 @@ themselves the two properties this whole section rests on: that every Moment at 
 point, and that the point never moves. Those were previously things to be believed.
 
 **Part 5 is where this reaches the eye** (D-76). The stored point is the thing a user actually sees,
-so the device never draws it as a point: a place is a circle of 1,080 m - the offset disc plus the
+so the device never draws it as a point: a place is a circle of 1,394.5 m since part 15 and was
+1,080 m before it - the offset disc, the privacy cell's half-diagonal (D-84) and the
 slack three decimal places add - measured in metres on the ground rather than pixels on the screen,
 so the uncertainty becomes *more* visible as the user zooms in, which is when a marker would
 otherwise start reading as an address. A cluster centroid gets no circle at all, because the mean of

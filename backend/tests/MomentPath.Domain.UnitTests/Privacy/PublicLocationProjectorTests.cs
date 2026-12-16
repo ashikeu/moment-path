@@ -36,12 +36,25 @@ public sealed class PublicLocationProjectorTests
         .Select(index => (byte)(index * 11))
         .ToArray();
 
+    /// <summary>The centre of the privacy cell <see cref="Latitude"/> falls in.</summary>
+    /// <remarks>
+    /// The point is offset from here rather than from the place (D-84), so every assertion about
+    /// *direction* has to be measured from here too. Measured from the place, the offsets look
+    /// biased by however far the place sits from its cell's centre - which is a real property of
+    /// the arrangement and not a flaw in the derivation.
+    /// </remarks>
+    private const double CellCentreLatitude =
+        (5952 + 0.5) * PublicLocationProjector.PrivacyCellDegrees;
+
+    private const double CellCentreLongitude =
+        (22603 + 0.5) * PublicLocationProjector.PrivacyCellDegrees;
+
     private static PublicCoordinate Project(
-        Guid locationId,
+        Guid userId,
         double latitude = Latitude,
         double longitude = Longitude,
         byte[]? secret = null) =>
-        PublicLocationProjector.Project(secret ?? Secret, locationId, latitude, longitude);
+        PublicLocationProjector.Project(secret ?? Secret, userId, latitude, longitude);
 
     private static double ErrorMeters(PublicCoordinate published, double latitude, double longitude) =>
         Geo.DistanceMeters(latitude, longitude, published.Latitude, published.Longitude);
@@ -67,14 +80,88 @@ public sealed class PublicLocationProjectorTests
     }
 
     [Fact]
-    public void TwoPlacesDoNotShareAnOffset()
+    public void TwoUsersAtOnePlaceDoNotShareAPoint()
     {
-        // The flip side: if every place were offset identically, the published map would be the
-        // true map translated, and one known place would uncover every other.
+        // The flip side: if every user were offset identically, the published map would be the true
+        // map translated, and one known place would uncover every other. It also keeps this surface
+        // from cross-linking two people who capture at the same cafe.
+        //
+        // **This test used to be about two places rather than two users**, and under D-84 that
+        // assertion is false by design: two places of one user in one cell publish one point. The
+        // concern it was written for is unchanged, so it now asserts the thing that still carries
+        // it.
         var first = Project(Guid.CreateVersion7());
         var second = Project(Guid.CreateVersion7());
 
         Assert.NotEqual(first, second);
+    }
+
+    [Fact]
+    public void TwoPlacesOfOneUserInOneCellPublishOnePoint()
+    {
+        // **The protection D-84 added, and the reason the key stopped being the anchor.** Keyed on
+        // the place, a user's home, cafe and gym were three independent offsets around one cluster,
+        // and the mean of n independent offsets converges on its centre as roughly the radius over
+        // the square root of n - about 500 m for four places, which is a neighbourhood. Collapsed
+        // to one point, there is nothing to average, exactly as there is nothing to average across
+        // Moments at a single place.
+        var user = Guid.CreateVersion7();
+
+        // Three coordinates a few hundred metres apart, all inside one cell of 0.004 degrees.
+        var home = Project(user, Latitude, Longitude);
+        var cafe = Project(user, Latitude + 0.0008, Longitude + 0.0005);
+        var gym = Project(user, Latitude - 0.0005, Longitude + 0.0012);
+
+        Assert.Equal(home, cafe);
+        Assert.Equal(home, gym);
+    }
+
+    [Fact]
+    public void TwoPlacesOfOneUserInDifferentCellsDoNotSharePoint()
+    {
+        // The limit of the protection, asserted so that it is not mistaken for a global shared
+        // offset: cells are independent of one another, so the published map is not the true map
+        // translated. It is also the uneven edge D-84 records as a cost - two places either side of
+        // a boundary are protected separately however close together they are.
+        var user = Guid.CreateVersion7();
+
+        var here = Project(user, Latitude, Longitude);
+        var farther = Project(user, Latitude + 0.02, Longitude + 0.02);
+
+        Assert.NotEqual(here, farther);
+    }
+
+    [Fact]
+    public void ThePointStaysInsideTheStatedErrorFromEveryCornerOfItsCell()
+    {
+        // **The bound is a claim about every place the cell covers, not about its centre.** The
+        // published point can be a kilometre from the centre and a place can be in a corner, so the
+        // circle drawn on both maps has to carry both terms - which is why MaxPublishedErrorMeters
+        // grew from 1,080 m to about 1,395 m when cells arrived. A circle smaller than the real
+        // error is a map that lies about itself.
+        var user = Guid.CreateVersion7();
+        const double cell = PublicLocationProjector.PrivacyCellDegrees;
+
+        // The cell's four corners, nudged inside so each still belongs to this cell.
+        var south = 5952 * cell;
+        var west = 22603 * cell;
+        const double inside = 1e-9;
+
+        foreach (var (latitude, longitude) in new[]
+                 {
+                     (south + inside, west + inside),
+                     (south + inside, west + cell - inside),
+                     (south + cell - inside, west + inside),
+                     (south + cell - inside, west + cell - inside),
+                 })
+        {
+            var published = Project(user, latitude, longitude);
+
+            Assert.InRange(
+                ErrorMeters(published, latitude, longitude),
+                0,
+                PublicLocationProjector.MaxPublishedErrorMeters);
+        }
     }
 
     [Fact]
@@ -123,8 +210,12 @@ public sealed class PublicLocationProjectorTests
         // - would still scatter points at plausible distances while leaving whole bearings empty.
         var place = Enumerable.Range(0, 2_000).Select(_ => Guid.CreateVersion7()).ToList();
 
-        var north = place.Count(id => Project(id).Latitude > Latitude);
-        var east = place.Count(id => Project(id).Longitude > Longitude);
+        // Against the cell's centre, which is what the offset is applied to. Against the place's
+        // own coordinate this reads 0.61 north, because this place sits 33 m north of its cell
+        // centre - the first thing D-84's change broke, and a true statement about the new design
+        // rather than a bug in it.
+        var north = place.Count(id => Project(id).Latitude > CellCentreLatitude);
+        var east = place.Count(id => Project(id).Longitude > CellCentreLongitude);
 
         Assert.InRange(north / (double)place.Count, 0.42, 0.58);
         Assert.InRange(east / (double)place.Count, 0.42, 0.58);

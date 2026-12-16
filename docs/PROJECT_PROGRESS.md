@@ -1,7 +1,7 @@
 # Moment Path — Project Progress
 
 Only work that has actually been executed and verified is recorded here.
-Last updated 2026-12-16 (Phase 8, part 14).
+Last updated 2026-12-16 (Phase 8, part 15).
 
 ---
 
@@ -3189,3 +3189,99 @@ measurement, and the live Google token path, which cannot be automated and is st
 manual device sign-in (I-21).
 
 **Everything parts 9 to 13 owed is unchanged**, including the decision D-84 asks for.
+
+### A user's neighbourhood stops being averageable, 2026-12-16 (part 15)
+
+**Status: D-84 was ruled on by the user - option D together with option B - and D is built.** The
+published point is now keyed on the user and the privacy cell the place falls in, and computed from
+the cell's centre, so every place of one user inside one cell publishes one identical point. Option
+B, the per-place never-publish flag, is approved and not yet written.
+
+| Side | What changed |
+|---|---|
+| Backend domain | `PublicLocationProjector` - `PrivacyCellDegrees`, `CellHalfDiagonalMeters`, a key of user + cell, a base of cell centre; `MaxPublishedErrorMeters` 1,080 m → 1,394.5 m |
+| Backend domain | `MomentLocation.PublishPublicLocation` passes `UserId`, not `Id` |
+| Device core | `PublishedCoordinate.maxErrorMeters` 1,080 → 1,395, rounded up on purpose |
+| Backend tests | Three rewritten because the decision inverts them, three added for the cell rule |
+
+### What the attack was, and why keying on the place did not stop it
+
+D-72 keyed the offset on the place rather than the Moment, so repetition at *one* place reveals
+nothing: a thousand Moments at home publish one point and the mean of identical points is that
+point. Two *different* places were two independent offsets again, and a user's home, cafe and gym
+are several anchors within a few hundred metres - published, they were independent samples around
+that cluster, averaging down as roughly the radius over the square root of the count. About 500 m
+for four of them, 220 m for twenty, with Globe's clustering doing the arithmetic on the observer's
+behalf.
+
+Cells collapse them. All of one user's places inside one cell publish the same point, so there is
+nothing to average, which is D-72's own argument applied one level up.
+
+### The variant that was considered and rejected mid-implementation
+
+The offset *vector* could have been shared while each place kept its own base coordinate. The points
+would stay near their own places, averaging would still leave a kilometre of error, and a Globe
+marker would still mean a place - which is D's main cost avoided.
+
+It was rejected because the differences between published points would then equal the differences
+between the true ones **exactly**: the shape of a user's neighbourhood, published, and matchable
+against a street layout by anyone with a map. Collapsing to one point leaks the count and nothing
+else. This is recorded because it is the more attractive option until that is noticed.
+
+### The circle on both maps got bigger, and that was the honest choice
+
+A published point is a cell's point now, so a place in the corner of its cell is further from it than
+a place at the centre: the bound carries the cell's half-diagonal as well, 1,080 m → 1,394.5 m. Both
+maps draw it to scale, so the circle grew by about a third.
+
+**Shrinking the offset disc to keep the number tidy was the alternative and would have been
+dishonest** - it weakens the guarantee A-02 asks for so that a figure stays round. The phrase every
+screen states is still "about a kilometre", which part 12's range test accepts with no copy change at
+all; the one number that moved is the one the server reports on every answer.
+
+### Three tests had to be rewritten, because the ruling inverts them
+
+`TwoPlacesDoNotShareAnOffset` asserted that two anchors at one coordinate publish different points.
+That is now false by design, and the honest repair was not to delete it: the concern it was written
+for - no globally shared offset, and no cross-linking of two people at one cafe - is carried by
+`TwoUsersAtOnePlaceDoNotShareAPoint`. `TwoPublishersOnOneKeyAgree` held the same assertion and now
+asserts equality, with the reversal and its reason written on it.
+
+`TheOffsetGoesInEveryDirection` is the interesting one. It counted how many offsets went north of
+**the place**, and read 61% once the point was offset from a cell centre sitting 33 m to the south.
+Nothing was wrong with the derivation; the test was measuring bearing from the wrong origin. It
+measures from the cell centre now, and the old reading is recorded on it, because "61% north" looks
+exactly like the correlated-angle bug the test exists to catch.
+
+### Verification
+
+- `dotnet build MomentPath.slnx` - 0 warnings, 0 errors
+- `dotnet test MomentPath.slnx` - **980 passed** (977 before, 3 new), run twice end to end
+- `flutter analyze` - "No issues found!"
+- `flutter test` - **792 passed**, unchanged in count; the new bound passes part 12's range test
+- Two faults introduced on purpose and confirmed to fail the right tests
+
+| Fault introduced | Tests that failed |
+|---|---|
+| The point offset from the place instead of the cell centre | `TwoPlacesOfOneUserInOneCellPublishOnePoint`, `TheOffsetGoesInEveryDirection` |
+| The bound left at 1,080 m, without the cell term | `ThePublishedPointStaysWithinTheStatedError`, `TheRadiusHoldsAtEveryLatitudeItIsUsedAt` at all four latitudes, `APlaceBesideTheAntimeridianPublishesAValidLongitude` |
+
+**One flaky failure is reported rather than hidden.** In the run immediately after restoring the
+first fault, `ThePublishedPointSurvivesTheColumnItIsStoredIn` failed once; two full clean runs
+afterwards passed. The likely cause is the integration project being tested against a binary from
+the faulted build, and it was not reproduced - but a single unexplained failure in the test that
+guards the stored point is worth writing down rather than rounding to green.
+
+### Still owed after part 15
+
+**Option B is approved and unbuilt**: a never-publish flag on the place, checked at both publish
+doors, with a control on the capture screen and the viewer.
+
+**The cell size is a judgement nobody has measured.** 0.004 degrees holds a neighbourhood and keeps
+the bound inside "about a kilometre"; the distribution of anchors per user that would justify it
+still does not exist.
+
+**Cells have edges**, so two places either side of a boundary publish independently however close
+they are. Recorded as a cost before the ruling, and still one.
+
+**Everything parts 9 to 14 owed is unchanged.**
